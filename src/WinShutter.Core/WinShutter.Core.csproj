@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <!-- UIA 客户端（System.Windows.Automation）在 Windows Desktop 框架里，所以 TFM 带 -windows 并开 UseWPF。
+         代价：跑这台机器要有 .NET Desktop Runtime（不只是基础运行时）。 -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AttnSoft.WinShutter.Core</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- 版本在 Directory.Packages.props 集中管（CPM） -->
+    <PackageReference Include="Microsoft.Diagnostics.Runtime" />
+    <!-- 引擎内部只用 Serilog 的静态日志门面（Log.Information 等），sink 由前端配置。
+         Compact 是 StderrSink 的 JSONL 渲染器，故跟着 Core 走；File sink 属于前端策略，在 Cli。 -->
+    <PackageReference Include="Serilog" />
+    <PackageReference Include="Serilog.Formatting.Compact" />
+  </ItemGroup>
+
+</Project>

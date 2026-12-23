@@ -1,0 +1,93 @@
+# WinShutter
+
+**Capture and drive .NET desktop apps from the outside — a process & UI inspector built for AI agents.**
+
+> 简体中文（主文档）：[README.md](README.md)
+
+WinShutter takes a *shutter* of a running .NET desktop application: its managed threads and stacks, lock/exception state, GDI/USER handle pressure, and its full control tree (names, values, geometry) — as structured JSON an AI agent can reason over. It targets the hard-to-reproduce class of desktop problems: *"the button does nothing"*, *"it gets slower the longer it runs"*, *"I closed the window but memory never comes back"* — where the symptom is transient and the logs are silent.
+
+> Status: **early / alpha.** The read path (inspect a live process or a crash dump) is the current focus. UI *automation* (set a control value, invoke a button) is planned behind an explicit, audited write layer — see [Safety](#safety--read-first).
+
+## Why
+
+Diagnosing a stuck or leaking WinForms/DevExpress desktop app usually means: guess → add logging → ship → wait days to reproduce. WinShutter collapses that to *point at the process, capture a JSON snapshot, read it*. It lines up two layers an ordinary debugger or a log file doesn't capture in one shot:
+
+- **Managed internals** via [ClrMD](https://github.com/microsoft/clrmd) — real thread stacks, per-thread lock counts, unhandled exceptions, and object state on the heap (control edit-values, bound data rows) — with **no breakpoint, no pause beyond a short snapshot, and no mutation**.
+- **The UI layer** via Win32 and UI Automation — the control tree with `AutomationId`, labels, `ControlType`, screen rectangles and per-node HWND — including menus and grid column headers that a pure Win32 walk misses.
+
+WinShutter is explicitly **not a debugger**: ClrMD is a *diagnostic*, not a debugging, API. For breakpoints/stepping use a real debugger.
+
+## What it can read
+
+| Subsystem | Source | What you get |
+|---|---|---|
+| Process | ClrMD | managed threads, full call stacks, `ManagedThreadId`, `LockCount`, current exception, GC/finalizer flags |
+| Resources | Win32 `GetGuiResources` | GDI / USER object counts **and their peak** (handle-leak signal) |
+| Windows tree | Win32 (`EnumThreadWindows` / `EnumChildWindows`) | every window with ancestor-aware real visibility, enabled state, class, rect |
+| UIA tree | UI Automation (`System.Windows.Automation`) | controls with `AutomationId` / `Name` / `ControlType` / rect / HWND, plus menus & grid column headers |
+| Dump | `--dump <dmp>` | the same process inspection offline, from a saved crash dump |
+
+Dual-bitness: ships **x86 and x64** builds, because a .NET inspector must match the target's bitness — an x64 reader cannot inspect an x86 process.
+
+## Architecture
+
+```
+WinShutter.Core   read-only engine (ClrMD + Win32 + UIA) — library; no stdout, no arg parsing
+WinShutter.Cli    thin console front-end: parse args → Core → JSON on stdout, log on stderr
+WinShutter.Mcp    stdio MCP server over the same Core — expose inspection as named tools
+```
+
+Both front-ends share `WinShutter.Core` and one stable JSON contract. `stdout` is reserved for machine output (result JSON / MCP frames); all diagnostics go to `stderr` — never mixed. Distribution is via self-contained single-file publish (no separate runtime install needed); NativeAOT is intentionally **not** a goal because ClrMD and the WPF UIA client are reflection/COM-based and do not support it.
+
+## Quick start
+
+```bash
+git clone https://github.com/liaiwu/AttnSoft.WinShutter
+cd AttnSoft.WinShutter
+dotnet build -c Release
+
+# snapshot a live process (result JSON on stdout, log on stderr)
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --ui --uia
+
+# offline from a dump
+dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
+```
+
+> A snapshot briefly suspends the target (tens to a few hundred ms). Treat inspecting a production process as a deliberate act.
+
+## Output (illustrative)
+
+One stable JSON document. `SchemaVersion` guards the contract; `_meta` reports what the tool actually covered (bitness, runtime flavor, per-subsystem timing/counts, and what was *not* read) so a consumer can tell "empty" from "not collected". **Sample values below are synthetic.**
+
+```json
+{
+  "SchemaVersion": 1,
+  "Mode": "snapshot",
+  "ProcessName": "MyApp",
+  "TargetBitness": "x86",
+  "ArchitectureMatch": true,
+  "Threads": [
+    { "ManagedThreadId": 1, "LockCount": 0,
+      "Stack": [
+        { "Text": "System.Windows.Forms.Application+ThreadContext.RunMessageLoopInner(...)" },
+        { "Text": "[InlinedCallFrame] UnsafeNativeMethods.WaitMessage" }
+      ] }
+  ],
+  "GdiObjects": 256, "UserObjects": 205, "GdiObjectsPeak": 265,
+  "_meta": { "Flavor": "Desktop", "ElapsedMs": 571, "UiaMs": 196, "Walker": "ControlView", "Unread": [], "NotApplicable": [] }
+}
+```
+
+## Safety & read-first
+
+- **Read-only by default.** No breakpoints, no single-stepping, no writes to target memory.
+- **Writes (planned, gated).** Driving UI — setting values, invoking buttons — will land behind an explicit permission model: environment tagging (production refused unless allowed), an operator/authorization source, preview → confirm → act → read-back, and a non-disableable audit log. A capture, not a command, is the default verb.
+- **PII.** Captures from a real process can contain usernames, account identifiers, business records and absolute source paths. Use `--redact` to strip free text before sharing, and never commit raw captures.
+
+## Roadmap
+
+Read engine → shared `Core` + CLI + MCP front-ends → control-value extraction → multi-snapshot diff (`--watch` / MCP `diff`) → crash-dump parity → **then** an audited UI-automation layer.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

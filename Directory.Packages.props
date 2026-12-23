@@ -1,0 +1,18 @@
+<Project>
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- ClrMD：读托管线程/栈/堆。位数敏感的 dac 是 native，工具位数须与目标一致。 -->
+    <PackageVersion Include="Microsoft.Diagnostics.Runtime" Version="4.2.751201" />
+
+    <!-- Serilog：引擎只用静态门面，sink 由前端配。 -->
+    <PackageVersion Include="Serilog" Version="4.2.0" />
+    <PackageVersion Include="Serilog.Sinks.File" Version="6.0.0" />
+    <PackageVersion Include="Serilog.Formatting.Compact" Version="2.0.0" />
+
+    <!-- MCP：stdio host。只用 Core 包（无 ASP.NET 依赖），2.3.0 起有 net10 目标。 -->
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.3.0" />
+  </ItemGroup>
+</Project>

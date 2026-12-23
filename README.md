@@ -1,1 +1,93 @@
-AttnSoft.WinShutter
+# WinShutter
+
+**从进程外部观察并驱动 .NET 桌面程序 —— 一个为 AI agent 造的进程与界面透视工具。**
+
+> English: [README.en.md](README.en.md)
+
+WinShutter 给运行中的 .NET 桌面程序按一次『快门』：托管线程与调用栈、锁与异常状态、GDI/USER 句柄压力、整棵控件树（名字、值、几何位置），输出成 AI agent 能直接推理的结构化 JSON。它对付的是最难复现那一类桌面问题——**"点了没反应"、"越用越慢"、"窗口关了内存不降"**：症状转瞬即逝，日志里又什么都没有。
+
+> 状态：**早期 / alpha。** 当前的重点是读取路径（透视活进程或崩溃转储）。界面**驱动**（给控件赋值、触发按钮）排在后面，必须先过一层显式、可审计的写权限模型——见[安全与只读优先](#安全与只读优先)。
+
+## 为什么要做这个
+
+诊断一个卡住或泄漏的 WinForms/DevExpress 桌面程序，通常意味着：猜 → 加日志 → 发版 → 等几天复现。WinShutter 把这一轮压成**指向进程、采一份 JSON 快照、读它**。它一次拿齐普通调试器或日志文件抓不到的两层：
+
+- **托管内部**，走 [ClrMD](https://github.com/microsoft/clrmd)：真实线程栈、每线程锁计数、未处理异常、堆上对象状态（控件编辑值、绑定的数据行）——**不下断点、除一次很短的快照外不暂停、不修改目标**。
+- **界面层**，走 Win32 与 UI Automation：控件树带 `AutomationId`、标签、`ControlType`、屏幕矩形和逐节点 HWND——还包括纯 Win32 遍历完全看不到的菜单与表格列头。
+
+WinShutter 明确**不是调试器**：ClrMD 是*诊断* API，不是调试 API。要断点请用真正的调试器。
+
+## 能读到什么
+
+| 子系统 | 来源 | 拿到什么 |
+|---|---|---|
+| 进程 | ClrMD | 托管线程、完整调用栈、`ManagedThreadId`、`LockCount`、当前异常、GC/终结器线程标记 |
+| 资源 | Win32 `GetGuiResources` | GDI / USER 对象数**及其历史峰值**（句柄泄漏的信号） |
+| 窗口树 | Win32（`EnumThreadWindows` / `EnumChildWindows`） | 每个窗口的祖先链真可见性、启用状态、类名、矩形 |
+| UIA 树 | UI Automation（`System.Windows.Automation`） | 控件的 `AutomationId` / `Name` / `ControlType` / 矩形 / HWND，外加菜单与表格列头 |
+| 转储 | `--dump <dmp>` | 同一套进程透视，离线从保存下来的崩溃转储读 |
+
+双位数：发布 **x86 与 x64** 两份产物，因为透视 .NET 进程的工具位数必须与目标一致——x64 读不了 x86 进程。
+
+## 架构
+
+```
+WinShutter.Core   只读引擎（ClrMD + Win32 + UIA）—— 类库；不写 stdout、不解析参数
+WinShutter.Cli    薄壳控制台前端：解析参数 → 调 Core → JSON 走 stdout，日志走 stderr
+WinShutter.Mcp    架在同一份 Core 上的 stdio MCP server —— 把透视能力暴露成具名工具
+```
+
+两个前端共用 `WinShutter.Core` 和同一份稳定的 JSON 契约。`stdout` 只留给机器输出（结果 JSON / MCP 帧），诊断信息一律走 `stderr`，**绝不混**。发布方式是 self-contained 单文件发布（不需要另装运行时）；NativeAOT 刻意**不是**目标，因为 ClrMD 与 WPF 的 UIA 客户端都依赖反射和 COM，不支持 AOT。
+
+## 快速开始
+
+```bash
+git clone https://github.com/liaiwu/AttnSoft.WinShutter
+cd AttnSoft.WinShutter
+dotnet build -c Release
+
+# 透视一个活进程（结果 JSON 走 stdout，日志走 stderr）
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --ui --uia
+
+# 离线，从崩溃转储读
+dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
+```
+
+> 快照会短暂挂起目标（几十到几百毫秒）。把透视生产进程当成一个需要刻意为之的动作。
+
+## 输出示例
+
+一份稳定的 JSON 文档。`SchemaVersion` 守住契约；`_meta` 报告工具这次**实际**覆盖到了什么（位数、运行时 flavor、各子系统耗时与计数、以及哪些**没读到**），让消费方能分清"确实是空"和"没去读"。**下面样例里的值全是编造的。**
+
+```json
+{
+  "SchemaVersion": 1,
+  "Mode": "snapshot",
+  "ProcessName": "MyApp",
+  "TargetBitness": "x86",
+  "ArchitectureMatch": true,
+  "Threads": [
+    { "ManagedThreadId": 1, "LockCount": 0,
+      "Stack": [
+        { "Text": "System.Windows.Forms.Application+ThreadContext.RunMessageLoopInner(...)" },
+        { "Text": "[InlinedCallFrame] UnsafeNativeMethods.WaitMessage" }
+      ] }
+  ],
+  "GdiObjects": 256, "UserObjects": 205, "GdiObjectsPeak": 265,
+  "_meta": { "Flavor": "Desktop", "ElapsedMs": 571, "UiaMs": 196, "Walker": "ControlView", "Unread": [], "NotApplicable": [] }
+}
+```
+
+## 安全与只读优先
+
+- **默认只读。** 不下断点、不单步、不写目标内存。
+- **写操作（计划中，有门槛）。** 驱动界面——赋值、触发按钮——会落在一层显式的权限模型之后：环境标记（生产环境默认拒绝，除非放行）、操作者/授权来源、预览 → 确认 → 执行 → 回读，以及一条关不掉的审计日志。**默认动词是采集，不是命令。**
+- **隐私数据。** 真实进程的采集结果可能含用户名、账号标识、业务记录和源码绝对路径。外发前用 `--redact` 抹掉自由文本，**原始采集件不要提交进仓库**。
+
+## 路线图
+
+读取引擎 → 共享 `Core` ＋ CLI ＋ MCP 两个前端 → 控件取值 → 多次快照对比（`--watch` / MCP `diff`）→ 崩溃转储对齐 → **然后**才是可审计的界面驱动层。
+
+## 许可证
+
+MIT —— 见 [LICENSE](LICENSE)。

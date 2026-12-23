@@ -1,0 +1,13 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/WinShutter.Core/WinShutter.Core.csproj" />
+    <Project Path="src/WinShutter.Cli/WinShutter.Cli.csproj" />
+    <Project Path="src/WinShutter.Mcp/WinShutter.Mcp.csproj" />
+  </Folder>
+  <!-- 靶进程与元工具：不连生产就能回归，答案已知，故一起进构建，防它们烂掉 -->
+  <Folder Name="/test/">
+    <Project Path="test/ThreadTarget/ThreadTarget.csproj" />
+    <Project Path="test/CtlTarget/CtlTarget.csproj" />
+    <Project Path="test/FieldProbe/FieldProbe.csproj" />
+  </Folder>
+</Solution>

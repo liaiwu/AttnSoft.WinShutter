@@ -1,0 +1,26 @@
+## .NET build output
+bin/
+obj/
+*.user
+.vs/
+artifacts/
+publish/
+
+## Test / capture output (may contain live-process data — never commit)
+*.shutter.json
+out/
+captures/
+
+## Local working notes — NEVER publish (may reference customer systems,
+## internal paths, live-process captures). Keep such notes outside the repo.
+docs/DEV-*
+
+## IDE / OS
+*.swp
+.DS_Store
+Thumbs.db
+
+# NOTE: any JSON captured from a real customer process can contain usernames,
+# company/account identifiers, business records and absolute source paths.
+# Such artifacts are deliberately NOT committed. Use `WinShutter --redact`
+# before sharing any capture, and keep real captures out of the repo.

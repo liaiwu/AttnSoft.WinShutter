@@ -1,0 +1,16 @@
+<Project>
+	<PropertyGroup>
+		<Version>0.1.0</Version>
+		<Product>WinShutter</Product>
+		<Description>Read-only inspector for running .NET desktop processes (threads, handles, UI trees) as JSON.</Description>
+		<Copyright>Copyright (c) 2026 LAW</Copyright>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+	</PropertyGroup>
+
+	<!--
+	  TFM 不在这里集中：Core/Cli 将来要加 net48，Mcp 只上 modern .NET（ModelContextProtocol 不带 Framework 目标），
+	  三个工程的目标框架不一致，写在这儿反而要为某个工程再条件化。
+	  刻意不开 PublishTrimmed / PublishAot：ClrMD 与 WPF 的 UIA 客户端都靠反射与 COM，这两条路走不通。
+	-->
+</Project>

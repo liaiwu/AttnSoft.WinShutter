@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- 纯托管靶，不碰 UI：net10.0 就够（不带 -windows，免得拖 Desktop 运行时）。 -->
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>ThreadTarget</AssemblyName>
+  </PropertyGroup>
+
+</Project>

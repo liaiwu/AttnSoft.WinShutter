@@ -1,0 +1,20 @@
+# test/ — 靶进程与元工具（**不是交付物**，也别当测试套件）
+
+这里的东西让"改完工具能不能自证没坏"这件事**不依赖任何生产进程**：靶子的答案写死在源码注释里，工具打出来对不上就是工具错。三个都进了 `AttnSoft.WinShutter.slnx`，`dotnet build -c Release` 一起编，防它们烂掉。
+
+| 目录 | 干什么 | 跑法（仓库根） |
+|---|---|---|
+| `ThreadTarget/` | 造出「等锁 / 永久等待 / 深调用栈」三种线程形态 | `./test/ThreadTarget/bin/Release/net10.0/ThreadTarget.exe &` 起来后 `./src/WinShutter.Cli/bin/Release/net10.0-windows/WinShutter.exe --pid <pid>` |
+| `CtlTarget/` | **假数据**的 WinForms 控件靶：装箱 `DateTime`、装箱 `int`、只有站点名没设 `Name` 的控件、空值各一个，期望输出在 `Program.cs` 头注释 | 起 `./test/CtlTarget/bin/Release/net10.0-windows/CtlTarget.exe`，再 `./test/FieldProbe/bin/Release/net10.0/FieldProbe.exe <pid> FakeEdit` |
+| `FieldProbe/` | 元工具：把活进程里某类型的**真实实例字段清单**沿基类链打出来 | `./test/FieldProbe/bin/Release/net10.0/FieldProbe.exe <pid> <类型名子串> [类型上限=5]` |
+
+`FieldProbe` 为什么单独存在：读私有字段前先用它钉名字，别凭记忆猜。取错字段名是**静默失败**（整批数据丢掉、不报错，结果看着像"这进程里没有这东西"），而跨框架名字还会变（.NET Framework 与 modern .NET 的 BCL 私有字段不同名，WinForms 的句柄布局在 Core 8 又变一次）。实测本机 .NET 10 靶：`Control` 侧是 `_window`，`Control+ControlNativeWindow` 里是 `<HWND>k__BackingField:Windows.Win32.Foundation.HWND`。
+
+两个注意点：
+
+- **位数**：探针与靶进程的位数必须一致，不匹配时 `FieldProbe` 会直接告诉你该 `dotnet publish -r win-x86` 还是 `win-x64`。
+- **挂起**：`FieldProbe` 与 WinShutter 默认都走快照模式，挂起目标几十至几百毫秒。
+
+## 真进程的采集件不放这儿
+
+从真实业务进程采到的 JSON 含用户名、账号、业务数据与绝对路径，**不要提交进仓库**。要留档或外发，先带 `--redact`；仓库内一律用 `CtlTarget` 这种答案已知的假数据靶做回归。

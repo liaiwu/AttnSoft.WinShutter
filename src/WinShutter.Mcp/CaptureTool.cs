@@ -1,0 +1,149 @@
+using System.Text.Json;
+using AttnSoft.WinShutter.Core;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
+using Serilog;
+using Serilog.Context;
+
+namespace AttnSoft.WinShutter.Mcp;
+
+/// <summary>capture 工具：把 Core 的采集能力接成一个 MCP 工具。
+/// 结果就是 <see cref="CaptureJson.Serialize"/> 那份字符串——与 CLI 的 stdout **逐字节同构**，
+/// 这样同一份读法（含 _meta 四态）两个前端共用，不会各出一套形状。</summary>
+internal static class CaptureTool
+{
+    public const string Name = "capture";
+
+    /// <summary>工具共用的说明走 server instructions，不塞进工具描述里复述。</summary>
+    public const string ServerInstructions =
+        "winshutter 只读取证运行中的 .NET 桌面进程：托管线程与调用栈、锁数与当前异常、GDI/USER 句柄数（含峰值）、"
+        + "Win32 窗口树、UIA 控件树。它不是调试器——不下断点、不单步、不写目标内存。\n"
+        + "读结果时先分辨\"真没有\"和\"没读到\"：_meta.unread 是这次没取的能力，_meta.notApplicable 是当前模式给不了"
+        + "（dump 没有窗口树、没有句柄数），字段里的空串是\"取到了，确实是空\"。\n"
+        + "快照会挂起目标几百毫秒，动生产进程前先取得现场同意。要外发或入库先带 redact=true。";
+
+    private static readonly Tool Definition = new()
+    {
+        Name = Name,
+        Title = "采一份进程快照",
+        Description =
+            "对目标进程采一份快照，返回单个 JSON（SchemaVersion 守契约，_meta 报这次读到了什么）。\n"
+            + "目标用 pid 给；离线崩溃转储用 dump 给，二者互斥；dump 场景位数只能由 arch 告知。\n"
+            + "ui=Win32 窗口树（快、零打扰，含祖先链算出的真可见性）；uia=UIA 控件树（慢一个数量级，"
+            + "多给控件真名 AutomationId、界面文字、菜单项与表格列头，节点带 NativeHwnd）。默认都不开。\n"
+            + "attach=true 用不挂起模式：不打扰目标，但绝大多数线程栈会是空的，只适合看\"卡死瞬间主线程在干什么\"。\n"
+            + "读不了会明确报错而不是给空结果：位数与目标不匹配（本进程位数必须与目标一致）、dac 取不到、进程不存在。",
+        InputSchema = ParseSchema(InputSchemaJson),
+        Annotations = new ToolAnnotations
+        {
+            ReadOnlyHint = true,
+            DestructiveHint = false,
+            // 两次快照本来就该不一样（线程数随时刻浮动），不是幂等
+            IdempotentHint = false,
+            OpenWorldHint = true,
+        },
+    };
+
+    private const string InputSchemaJson = """
+    {
+      "type": "object",
+      "properties": {
+        "pid":   { "type": "integer", "description": "活目标进程 pid。与 dump 二选一。" },
+        "dump":  { "type": "string",  "description": "离线崩溃转储路径。与 pid 二选一；此模式下窗口树与句柄数给不了。" },
+        "arch":  { "type": "string", "enum": [ "x86", "x64" ], "description": "仅 dump 用：由调用方告知目标位数，不给则无法确定该加载哪份 dac。" },
+        "dac":   { "type": "string",  "description": "手工指定 mscordacwks.dll，用于内网离线场景，避开公共符号服务器。" },
+        "attach":  { "type": "boolean", "description": "true=不挂起附加（栈可能不全），false=默认的一致性快照。" },
+        "ui":    { "type": "boolean", "description": "采 Win32 窗口树。" },
+        "uia":   { "type": "boolean", "description": "采 UIA 控件树。" },
+        "redact":{ "type": "boolean", "description": "抹掉窗口文本与 UIA Name 等自由文本，留结构、真名、句柄、矩形。" }
+      },
+      "additionalProperties": false
+    }
+    """;
+
+    public static McpServerHandlers CreateHandlers() => new()
+    {
+        ListToolsHandler = (request, cancellationToken) =>
+            new ValueTask<ListToolsResult>(new ListToolsResult { Tools = [Definition] }),
+
+        CallToolHandler = (request, cancellationToken) =>
+            new ValueTask<CallToolResult>(Run(request?.Params)),
+    };
+
+    private static CallToolResult Run(CallToolRequestParams? request)
+    {
+        // 每次采集一个 run：既进结果 _meta 也进这次调用的每一行日志，事后能把"这份结果"和"这段日志"对上。
+        string runId = Guid.NewGuid().ToString("N")[..8];
+        using IDisposable? scope = LogContext.PushProperty("run", runId);
+        try
+        {
+            if (request?.Name != Name) return Fail($"未知工具: {request?.Name ?? "(none)"}");
+
+            CaptureReport r = CaptureEngine.Capture(new CaptureOptions
+            {
+                Pid = ReadInt(request.Arguments, "pid"),
+                DumpPath = ReadString(request.Arguments, "dump"),
+                Arch = ReadString(request.Arguments, "arch")?.ToLowerInvariant(),
+                DacPath = ReadString(request.Arguments, "dac"),
+                Attach = ReadBool(request.Arguments, "attach"),
+                Ui = ReadBool(request.Arguments, "ui"),
+                Uia = ReadBool(request.Arguments, "uia"),
+                Redact = ReadBool(request.Arguments, "redact"),
+                RunId = runId,
+            });
+            Log.Information("完成 elapsed={Ms}ms 结果已随 tools/call 返回（warnings={W}, redacted={R}）",
+                r.Meta.ElapsedMs, r.Warnings.Count, r.Meta.Redacted);
+            return Ok(CaptureJson.Serialize(r));
+        }
+        catch (ArgumentException e)
+        {
+            return Fail(e.Message);   // 参数错：改了就能通，别混成"读不到"
+        }
+        catch (Exception e)
+        {
+            string m = $"{e.GetType().Name}: {e.Message}";
+            if (m.Contains("Mismatched architecture", StringComparison.OrdinalIgnoreCase))
+                m += " → 本 host 的位数与目标不一致：换与目标同位数的产物再起一个 host（x86 目标起 win-x86 那份）。";
+            return Fail(m);
+        }
+    }
+
+    private static CallToolResult Ok(string json) => new()
+    {
+        Content = [new TextContentBlock { Text = json }],
+    };
+
+    private static CallToolResult Fail(string message) => new()
+    {
+        IsError = true,
+        Content = [new TextContentBlock { Text = message }],
+    };
+
+    private static int ReadInt(IDictionary<string, JsonElement>? args, string key)
+    {
+        if (args is null || !args.TryGetValue(key, out JsonElement v) || v.ValueKind == JsonValueKind.Null) return 0;
+        if (!v.TryGetInt32(out int n)) throw new ArgumentException($"参数 {key} 需要整数，收到 {v.GetRawText()}");
+        return n;
+    }
+
+    private static string? ReadString(IDictionary<string, JsonElement>? args, string key)
+    {
+        if (args is null || !args.TryGetValue(key, out JsonElement v) || v.ValueKind == JsonValueKind.Null) return null;
+        if (v.ValueKind != JsonValueKind.String) throw new ArgumentException($"参数 {key} 需要字符串，收到 {v.GetRawText()}");
+        string s = v.GetString()!;
+        return s.Length == 0 ? null : s;
+    }
+
+    private static bool ReadBool(IDictionary<string, JsonElement>? args, string key)
+    {
+        if (args is null || !args.TryGetValue(key, out JsonElement v) || v.ValueKind == JsonValueKind.Null) return false;
+        return v.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => throw new ArgumentException($"参数 {key} 需要布尔，收到 {v.GetRawText()}"),
+        };
+    }
+
+    private static JsonElement ParseSchema(string json) => JsonDocument.Parse(json).RootElement.Clone();
+}

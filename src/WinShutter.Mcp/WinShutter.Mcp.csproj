@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- 与 Core 同 TFM。位数敏感的 self-contained 发布产物另事，这里先保证 net10.0-windows 单目标。 -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>AttnSoft.WinShutter.Mcp</RootNamespace>
+    <AssemblyName>WinShutter.Mcp</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\WinShutter.Core\WinShutter.Core.csproj" />
+  </ItemGroup>
+
+</Project>
