@@ -54,7 +54,12 @@ dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
 
 # offline from a dump
 dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
+
+# don't know the process name? discover first: pid / bitness / loaded CLR / window title / working set (touches no process)
+dotnet run --project src/WinShutter.Cli -- --list          # --list-all includes system noise; --redact masks window titles
 ```
+
+> Two common walls: **bitness** — an x86 target needs an x86 build (`dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained`); `--list` tells you which one you're facing. **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.
 
 > A snapshot briefly suspends the target (tens to a few hundred ms). Treat inspecting a production process as a deliberate act.
 

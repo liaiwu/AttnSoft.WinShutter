@@ -34,6 +34,9 @@
 - [x] fix-log-encoding —— complete（改动在工作区，未提交）
 - [ ] unify-log-emit: 一处写两汇（日志＋`Warnings`/`_meta`），格式补子系统段 ｜ 状态: 排队
 - [ ] keep-partial-uia-on-timeout: UIA 超时时保留"已采完的顶层窗口"子树（要周期性发布快照才不竞争）｜ 状态: 排队 ｜ 当前取舍见 `findings.md`〈三条采集路〉
+- [ ] name-visible-window-filter: `--name` 消歧时用"有无可见主窗"再筛一层（现在可见性只在 `--list` 里供人看）｜ 状态: 排队
+- [x] discover-targets —— complete（CLI `--list` ＋ MCP `targets`，改动在工作区未提交）
+- [x] one-line-permission-hint —— complete（拒绝访问不再甩堆栈，改动在工作区未提交）
 
 ## 验收标准
 - [x] MUST: `dotnet build -c Release` 0 警告 0 错误（六个工程）
@@ -60,7 +63,7 @@
 - [x] 逐帧比对基线各存一发（托管目标与 native 目标）
 - [x] 两个前端同构
 - [x] 日志档位与 runId 贯穿
-- [ ] 真实业务进程上验 ｜ 需单独获准，归 `dual-bitness-release`
+- [ ] 真实业务进程上验 ｜ 部分完成：`--list` 已认出目标（x86、有窗、工作集正常）但采集被完整性级别挡住，等用户以管理员身份跑一次
 
 ## 已做决策
 - D1: Core 不解析参数、不写 stdout、不配 sink，只用日志门面
@@ -81,8 +84,10 @@
 ## 下次会话交接
 > 覆盖重写，上限 15 行。写于 2026-12-23：当时为真，动手前先核对分支与未提交改动。
 
-1. 从 `doc/active/progress.md` 的〈仍然成立〉块接手，别翻历史节找现值。
-2. 下一步：`read-control-values`（值层直接写进 Core）。三条 `fix-*` 小债已做完，别再找它们。
-3. `47557bf` 已提交上一批小债；工作区现有本轮代码复核的未提交改动（Core/Cli/Mcp ＋ 三个 test 靶），提交需用户点头。
-4. 现在不该做的：写操作、把 `net48` 掺进别的事。
-5. 改 `ThreadInfo.LockCount` 或 `_meta` 语义前，先读 `findings.md`〈输出契约〉那两条——契约的约定是"字段缺席＝没读到"。
+1. **开工第一件事：把这批未提交改动落地**——经用户点头后按主题拆分提交，用**显式具名 `git add`**（别用 `git add -A`；务必带上 `ProcessProbe.cs`/`TargetScanner.cs`/`TargetsTool.cs` 三个新文件，漏了就编不过）→ 提交 → 推送。远端 tip 是 `d48dd7c`；这批内容：`--list`/MCP `targets` 发现动词、位数改用最小权利句柄、拒绝访问只给一行提示、`--list` 拒收采集开关、pid 不存在的文案修正、标题掩码接上 `--redact`、中英 README 与三件套同步。
+2. 现值全在 `doc/active/progress.md` 的〈仍然成立〉块，别翻历史节找答案。
+3. 下一刀候选：`read-control-values`（值层直接写进 Core）；小件 `name-visible-window-filter`、`keep-partial-uia-on-timeout`、`unify-log-emit`。
+4. 真实业务进程那一发**未闭环**：卡在完整性级别。要用户以**管理员**身份跑 x86 产物 `src\WinShutter.Cli\bin\Release\net10.0-windows\win-x86\publish\WinShutter.exe --name <目标> --ui --uia --redact`（目标是 x86），Phase 3 才算完。
+5. 两条口径已定死，别再来回：主窗标题**默认明文**（红线只在入库/外发，理由见 `findings.md`）；停靶只用 `stop.flag` 哨兵、**不用 kill**（已写进全局规则）。
+6. 不该做的：写操作、把 `net48` 掺进别的事、把内部上下文（客户串／内部工具名／私有框架细节）写进仓库——扫描词表在记忆，跑法在 `progress.md`。
+7. 待用户定：`--list --where <子串>` 要不要加；本文件〈验收标准〉仍带 `待确认`，逐条认可才能把 `split-core-cli-mcp` 判 complete。

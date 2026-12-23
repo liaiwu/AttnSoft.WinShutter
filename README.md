@@ -54,7 +54,12 @@ dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
 
 # 离线，从崩溃转储读
 dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
+
+# 不知道目标叫什么？先发现：列候选目标的 pid / 位数 / 是否 .NET / 窗口标题 / 工作集（不碰任何进程）
+dotnet run --project src/WinShutter.Cli -- --list          # --list-all 连系统噪声一起列；--redact 抹窗口标题
 ```
+
+> 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64，x86 目标要 `dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained` 出一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
 
 > 快照会短暂挂起目标（几十到几百毫秒）。把透视生产进程当成一个需要刻意为之的动作。
 

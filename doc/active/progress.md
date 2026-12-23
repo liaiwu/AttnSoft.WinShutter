@@ -5,7 +5,7 @@
 - 逐帧比对基线已建立：同一目标两发，两棵树的节点路径序列与线程栈全等（native 目标 129／277 节点，托管目标 5 线程 29 帧）
 - 两个前端出同一份契约：CLI 与 MCP 的键路径 **96/96 全等**（两棵树全展开时）
 - stdout 纪律守住：CLI 的 stdout 可直接 JSON 解析，MCP 的 stdout 每行都是合法协议帧
-- MCP host 端到端可用：`initialize` → `tools/list`＝`['capture']` → `tools/call`；**坏 pid 返回 `isError=true` 且 host 存活**
+- MCP host 端到端可用：`initialize` → `tools/list`＝`['capture','targets']` → `tools/call`；**坏 pid 返回 `isError=true` 且 host 存活**
 - runId 贯穿：每次采集的日志行 `[run]` 与结果 `_meta.RunId` 同号
 - Core 无入口（`grep Main src/WinShutter.Core` 命中 0），两个前端各恰好一处入口
 - 包版本中央管理（`Directory.Packages.props`）；TFM 刻意不集中——Core/Cli 要加 `net48`，MCP 只上 modern .NET
@@ -14,8 +14,15 @@
 - 位数不匹配不再裸崩：只跳托管那层，句柄数与两棵控件树照常交付（跨位数实测有效）；CLI 退出码 4 区别于 0/1/2
 - stderr 与协议帧通道已定 UTF-8 且**显式不要 BOM**（带 BOM 会把 stdout 开头的结果 JSON 与 MCP 首帧弄脏）
 - 控件靶必须走 `Application.Run`：只 `new Form` 或拿 `ManualResetEventSlim` 堵着都没有消息泵，界面层建不起来、UIA 0 节点
-- 未验范围：`--dump`、`--attach`、`net48`、真实业务进程；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）
-- 工作区有未提交的本轮复核改动（Core/Cli/Mcp ＋ 三个 test 靶，见 git diff）；上一批小债（位数前置检查、锁哨兵、编码、靶子消息泵）已在 `47557bf`
+- 工具自己能发现目标：CLI `--list [--list-all]`、MCP `targets`，默认只列"有可见主窗或已加载 CLR"（实测候选 32／全量 342），全程不挂起进程
+- 读位数只要 `PROCESS_QUERY_LIMITED_INFORMATION`；管理员目标读得到位数、读不到模块，`managed` 如实缺席不冒充"不是 .NET"
+- 真实业务进程卡在完整性级别（拒绝访问）：要读它得用户以管理员身份跑 x86 产物 `src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/WinShutter.exe`
+- `csc.exe 已退出，代码为 5` 且跨多工程零诊断 ⇒ 先怀疑 Roslyn 共享编译服务，`dotnet build-server shutdown` 后真错才露出来
+- 未验范围：`--dump`、`--attach`、`net48`；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）
+- 主窗标题**默认明文是有意决定**（用户定）：这些信息在任务栏/窗口上本来就看得见，列出来不算泄漏；红线在入库或贴工单那一刻，那时用 `--redact`（只抹标题）。不为此每次刷警告
+- `--list` 现在拒收 `--ui/--uia/--attach/--dac/--arch`（退出码 2）：`--redact` 被静默忽略就是这么来的，不收又不做事的参数必须报错
+- pid 不存在时不再说"多半是管理员"——先分辨"进程根本不在"与"在但完整性级别更高"，两条出路相反
+- **重启后第一动作**：把工作区这批未提交改动落地（经用户点头后按主题拆分提交、显式具名 `git add`——必须带上 `ProcessProbe.cs`/`TargetScanner.cs`/`TargetsTool.cs` 三个新文件，漏了就编不过 → 提交 → 推送）；远端 tip 是 `d48dd7c`，本批清单见 `plan.md`〈下次会话交接〉第 1 条
 
 ## 历史节（只增不改结构；与〈仍然成立〉冲突时以块为准并当场改节）
 
@@ -87,6 +94,38 @@
 | 一次哨兵放倒全部实例 | 过 ｜ 两实例并存时写一个 `stop.flag` → 2 秒内两个都退，文件保留 | 两个靶 Program.cs 的 mtime 循环 |
 | 旧哨兵不误杀新实例 | 过 ｜ 遗留 flag 存在时起的新实例活了 3 s 以上；再写一次（mtime 变新）才退 | 同上 |
 | 六工程编译 | 过 ｜ 0 警告 0 错误 | 本轮全部改动 |
+
+### 补"发现目标"这个动词 + 真机上一发被权限挡住
+
+- 新增 `ProcessProbe`（位数用最小权利句柄 `PROCESS_QUERY_LIMITED_INFORMATION`、CLR 判断从引擎里挪过来共用）、`TargetScanner`/`TargetReport`，前端各加一个入口：CLI `--list [--list-all]`、MCP `targets`（`all`）
+- `Win32Ui.ResolveTargetPtr` 改走 `ProcessProbe.Bitness`：原来用 `Process.Handle`（含 VM_READ）在管理员目标上白白报"拒绝访问"，实测同一目标换最小权利就读到了；Win32Ui 里那份 P/Invoke 与机器码常量随之删掉
+- 拒绝访问新增单独 catch 分支，只给一行出路提示（原形态是 `FTL` ＋ 堆栈，还会把开发机绝对路径带到使用者机器上）
+- 中英 README 补 `--list` 用法与"两堵墙"（位数、完整性级别）
+- 真实业务进程那一发：`--list` 认出了它（x86、工作集、窗口标题齐全，`managed` 因权限缺席），采集被拒绝访问挡住 → 需要用户以管理员身份跑；x86 版 CLI 已发布到 `src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/WinShutter.exe`
+- 一次编译事故记录：连报 `csc.exe 已退出，代码为 5`、覆盖四个工程且无任何源码诊断——不是代码错，是 Roslyn 共享编译服务卡住；`dotnet build-server shutdown` 之后立刻露出真正的 CS1010/CS0103 两处真错。**csc 崩溃码要先怀疑编译器服务器**
+
+验证结果（发现动词）：
+
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| CLI `--list` | 过 ｜ exit 0、30 条候选、用时约 2.1 s；13 条有可见主窗、20 条 `managed=true`、3 条 `managed` 缺席（读不到模块） | `TargetScanner`／`ProcessProbe` |
+| `--list` 认出现实目标 | 过 ｜ 真实业务进程被列出且 `bitness=x86`、工作集 286、`title` 有值、`managed` 缺席＝权限不够，没冒充"不是 .NET" | 同上 |
+| `--list-all` | 过 ｜ 342 条（候选 32 → 全量），说明默认过滤有效 | 同上 |
+| MCP `targets` | 过 ｜ `tools/list`＝`['capture','targets']`；返回同构 JSON；错参数名 `ll` → `isError=true`；host 退出码 0 | `TargetsTool`／`CaptureTool.Dispatch` |
+| 位数探测换最小权利 | 过 ｜ x86 目标报"工具=x86/目标=x86 匹配=True"（同目标在旧写法下是"拒绝访问→unknown"） | `Win32Ui.ResolveTargetPtr` |
+| 拒绝访问的形态 | 过 ｜ stderr 只有启动 INF ＋ 解析行 ＋ 一行 `ERR`，grep 堆栈与开发机路径命中 0，exit 1 | 引擎新增的 `Win32Exception(5)` catch |
+| 重构后采集回归 | 过 ｜ x64 CLI 打 x64 靶：exit 0、6 线程 30 帧、runtime `Core 10.0.1626.57010` | `ProcessProbe.Bitness` |
+| 真实业务进程的完整读取 | ⚠ 未过 ｜ 完整性级别不够，读不了 ⇒ 需用户以管理员身份跑一次（x86 产物路径见上） | 环境，非代码 |
+
+### 并行批次的收尾（标题口径、参数拒收、误导文案）
+
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| `--list --redact` 掩码全量生效 | 过 ｜ 候选 31、带标题 13 条，全部 `«redacted:N»` 形态 | `TargetScanner.Scan(all, redact)` |
+| `--list` 默认明文（有意） | 过 ｜ 13 条标题原样保留，且 WRN/ERR 级日志 0 条（提示降到 Debug） | `Cli/Program.cs` 的 list 分支 |
+| `--list` 拒收采集类开关 | 过 ｜ `--list --ui` → exit 2，文案点名五个开关 | `TryParse` 的 list 校验 |
+| 不存在的 pid 的文案 | 过 ｜ 报"pid=… 已不存在"，不再误指"多半是管理员" | `Win32Ui.ResolveTargetPtr` 的存活判断 |
+| 编译 | 过 ｜ 六工程 0 警告 0 错误 | 本轮全部改动 |
 
 ### 复跑
 ```bash
