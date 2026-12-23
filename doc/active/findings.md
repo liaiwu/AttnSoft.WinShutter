@@ -15,6 +15,7 @@
 - 私有字段名按 **(Flavor, 版本) 两维**选，不是 Framework/Core 一刀切：ADO 那套按 Flavor（`newRecord` / `_newRecord`）；WinForms 句柄在 Core 8 才变（`Control.window` + 包装对象里裸 nint `handle` → `Control._window` + `<HWND>k__BackingField`，内含单个 nint，按 8 字节直读）。
 - 每个档内留**候选名数组**；取不到就打印该类型的真实字段清单（`test/FieldProbe`），**绝不静默跳过**——取错字段名是静默失败：整批数据丢掉、不报错。
 - 选中的读取档要回显到 `_meta`，判错档会静默出歪数据。
+- **按进程名指定目标（`--name` / MCP `name`）**：0 个命中直接报错；1 个命中照用（非托管也允许，只是没有线程/栈，走"未发现 CLR"告警）；多个命中才按"已加载 CLR 模块"（`coreclr.dll`/`clr.dll`/`mscorwks.dll`/`mscoree.dll`）筛一层——恰好剩 1 个 .NET 就选中并记日志，其余情形（多个 .NET、掺着读不到模块的、全非 .NET）一律不猜、报错并列出 pid。**读不到模块算"无法判断"，不当成"不是 .NET"**（权限不足或进程刚退出都会读不到）。已知短板：**还没做"默认只匹配有可见主窗"**，所以隐藏的窗与启动残留的空壳都算命中候选。
 
 ## 三条采集路各自的能力边界
 | | Win32 | UIA | ClrMD 堆 |
@@ -30,6 +31,7 @@
 - 两棵树坐标系不同：UIA 给物理像素，Win32 对 DPI-unaware 进程给虚拟化坐标，实测差 2.0 倍；格式也不同。配对键用 `Path`，**别用 Name**——同一个中文串可能同时是 `TabItem`/`Pane`/`ListItem`。
 - UIA 的 `AutomationId` 里混着纯数字（宿主拿 HWND 顶上，每次运行都变），已按"全数字即非真名"标 `IsRealName`。
 - 匿名节点的 `类名#序号` 会随兄弟增删重排而漂，跨会话不可靠。
+- **UIA 超时当前的取舍**：整棵树都不输出并记 `unread: uia.ui`（旧写法是直接把还在被 worker 写的树序列化，是数据竞争，必须修）。代价是丢掉**已采完的顶层窗口**子树——多窗口场景（弹层那发 root 从 1 变 3）本来留得住前面几个窗口。要既保留又不竞争得周期性发布快照，归 Todo `keep-partial-uia-on-timeout`。
 - 右键弹层在 UIA 里是独立顶层 root，不在主窗子树内，且菜单项的 `ControlType` 是 `Button` 不是 `MenuItem`；Win32 路线对弹层 0 命中。
 - 工具栏/条上的按钮不是 `Control`（是组件），从控件树往下遍历永远找不到，要独立根去捞。
 - **被采的 GUI 进程必须在跑消息循环**：只 `new Form` 不 `Show`、或 `Show` 了却把主线程堵在等待句柄上，界面层根本没建立——UIA 一个节点都读不到，Win32 那边只剩非客户区的壳。自己的靶子就栽过一次（修成 `Application.Run` 后同一发从 UIA 0 节点变 13 节点）。

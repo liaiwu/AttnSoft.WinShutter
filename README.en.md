@@ -49,6 +49,9 @@ dotnet build -c Release
 # snapshot a live process (result JSON on stdout, log on stderr)
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --ui --uia
 
+# or locate the live target by process name (no .exe needed; ambiguous matches are first narrowed to .NET processes, then refused requiring --pid)
+dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
+
 # offline from a dump
 dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
 ```

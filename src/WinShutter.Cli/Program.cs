@@ -32,6 +32,7 @@ internal static class Program
             CaptureReport r = CaptureEngine.Capture(new CaptureOptions
             {
                 Pid = a.Pid,
+                ProcessName = a.ProcessName,
                 DumpPath = a.DumpPath,
                 DacPath = a.DacPath,
                 Arch = a.Arch,
@@ -41,12 +42,13 @@ internal static class Program
                 Redact = a.Redact,
                 RunId = runId,
             });
-            Console.WriteLine(CaptureJson.Serialize(r));
+            // 显式 LF 收尾：与 CaptureJson 的固定 LF 一致，别让 Console.WriteLine 在末尾再混进 CRLF。
+            Console.Write(CaptureJson.Serialize(r) + "\n");
             Log.Information("完成 elapsed={Ms}ms 结果已写 stdout（warnings={W}, redacted={R}）",
                 r.Meta.ElapsedMs, r.Warnings.Count, r.Meta.Redacted);
             // 位数不匹配：托管那层压根没读，结果只覆盖句柄数与控件树。退出码要区别于"成功"和"别的错"，
             // 不然脚本会把"读不了 x86 目标"当成一次正常采集继续往下走。
-            if (!r.ArchitectureMatch && r.TargetPtr != 0)
+            if (r.ArchitectureMatch == false)
             {
                 Log.Warning("退出码 4：位数不匹配，本发结果不含线程/栈");
                 return 4;
@@ -64,8 +66,10 @@ internal static class Program
     }
 
     private const string Usage =
-        "用法: WinShutter --pid <n> [--attach] [--ui] [--uia] [--dac <mscordacwks.dll>] [--redact]\n" +
+        "用法: WinShutter (--pid <n> | --name <进程名>) [选项]\n" +
         "      WinShutter --dump <crash.dmp> [--arch x86|x64]\n" +
+        "  选项: --attach | --ui | --uia | --dac <mscordacwks.dll> | --redact\n" +
+        "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错，请改用 --pid\n" +
         "  日志: --quiet(仅警告+) | --verbose(调试) | --log-json(JSONL) | --log-file <path>\n" +
         "输出: stdout 只有一份结果 JSON；运行日志一律走 stderr（或 --log-file），便于管道消费。\n" +
         "退出码: 0 成功 | 2 参数错 | 1 采集失败 | 4 位数不匹配（结果里没有线程/栈，只有句柄数与控件树）";
@@ -104,36 +108,81 @@ internal static class Program
     {
         a = new Args();
         err = "";
-        for (int i = 0; i < argv.Length; i++)
+        int i = 0;
+        // 选项带值时取下一个 argv；缺值返回 null（i 越界后循环自然结束）。
+        string? Next() => ++i < argv.Length ? argv[i] : null;
+        for (; i < argv.Length; i++)
         {
             switch (argv[i])
             {
-                case "--pid" when i + 1 < argv.Length:
-                    if (!int.TryParse(argv[++i], out a.Pid)) { err = "--pid 需要整数"; return false; }
+                case "--pid":
+                {
+                    string? v = Next();
+                    if (v is null || !int.TryParse(v, out a.Pid) || a.Pid <= 0) { err = "--pid 需要正整数"; return false; }
                     break;
-                case "--dump" when i + 1 < argv.Length: a.DumpPath = argv[++i]; break;
-                case "--dac" when i + 1 < argv.Length: a.DacPath = argv[++i]; break;
-                case "--arch" when i + 1 < argv.Length: a.Arch = argv[++i].ToLowerInvariant(); break;
+                }
+                case "--name":
+                {
+                    string? v = Next();
+                    if (string.IsNullOrWhiteSpace(v)) { err = "--name 需要进程名"; return false; }
+                    a.ProcessName = v.Trim();
+                    break;
+                }
+                case "--dump":
+                {
+                    string? v = Next();
+                    if (v is null) { err = "--dump 缺少参数值"; return false; }
+                    a.DumpPath = v;
+                    break;
+                }
+                case "--dac":
+                {
+                    string? v = Next();
+                    if (v is null) { err = "--dac 缺少参数值"; return false; }
+                    a.DacPath = v;
+                    break;
+                }
+                case "--arch":
+                {
+                    string? v = Next();
+                    if (v is null) { err = "--arch 缺少参数值"; return false; }
+                    string arch = v.ToLowerInvariant();
+                    if (arch is not ("x86" or "x64")) { err = $"--arch 只能是 x86 或 x64，收到 {v}"; return false; }
+                    a.Arch = arch;
+                    break;
+                }
                 case "--attach": a.Attach = true; break;
                 case "--ui": a.Ui = true; break;
                 case "--uia": a.Uia = true; break;
                 case "--redact": a.Redact = true; break;
                 case "--log-json": a.LogJson = true; break;
-                case "--log-file" when i + 1 < argv.Length: a.LogFile = argv[++i]; break;
+                case "--log-file":
+                {
+                    string? v = Next();
+                    if (v is null) { err = "--log-file 缺少参数值"; return false; }
+                    a.LogFile = v;
+                    break;
+                }
                 case "--quiet": a.Verbosity = Level.Warn; break;
                 case "--verbose": a.Verbosity = Level.Debug; break;
                 default: err = $"无法识别的参数: {argv[i]}"; return false;
             }
         }
 
-        if (a.DumpPath is null && a.Pid <= 0) { err = "必须给 --pid 或 --dump"; return false; }
-        if (a.DumpPath is not null && a.Pid > 0) { err = "--pid 与 --dump 二选一"; return false; }
+        bool hasPid = a.Pid > 0, hasName = a.ProcessName is not null, hasDump = a.DumpPath is not null;
+        if (!hasPid && !hasName && !hasDump) { err = "必须给 --pid、--name 或 --dump"; return false; }
+        if ((hasPid ? 1 : 0) + (hasName ? 1 : 0) + (hasDump ? 1 : 0) > 1)
+        {
+            err = "--pid、--name、--dump 三选一";
+            return false;
+        }
         return true;
     }
 
     private sealed class Args
     {
         public int Pid;
+        public string? ProcessName;
         public string? DumpPath;
         public string? DacPath;
         public string? Arch;

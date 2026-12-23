@@ -33,6 +33,7 @@
 - [x] fix-lockcount-sentinel —— complete（改动在工作区，未提交）
 - [x] fix-log-encoding —— complete（改动在工作区，未提交）
 - [ ] unify-log-emit: 一处写两汇（日志＋`Warnings`/`_meta`），格式补子系统段 ｜ 状态: 排队
+- [ ] keep-partial-uia-on-timeout: UIA 超时时保留"已采完的顶层窗口"子树（要周期性发布快照才不竞争）｜ 状态: 排队 ｜ 当前取舍见 `findings.md`〈三条采集路〉
 
 ## 验收标准
 - [x] MUST: `dotnet build -c Release` 0 警告 0 错误（六个工程）
@@ -82,6 +83,6 @@
 
 1. 从 `doc/active/progress.md` 的〈仍然成立〉块接手，别翻历史节找现值。
 2. 下一步：`read-control-values`（值层直接写进 Core）。三条 `fix-*` 小债已做完，别再找它们。
-3. 工作区里有一批未提交改动（`.gitattributes` ＋ 位数前置检查 ＋ 锁哨兵 ＋ 编码 ＋ 靶子消息泵），提交需用户点头；`9fad892` 之后没有新的提交或推送。
+3. `47557bf` 已提交上一批小债；工作区现有本轮代码复核的未提交改动（Core/Cli/Mcp ＋ 三个 test 靶），提交需用户点头。
 4. 现在不该做的：写操作、把 `net48` 掺进别的事。
 5. 改 `ThreadInfo.LockCount` 或 `_meta` 语义前，先读 `findings.md`〈输出契约〉那两条——契约的约定是"字段缺席＝没读到"。

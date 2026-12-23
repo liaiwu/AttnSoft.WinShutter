@@ -15,7 +15,9 @@ public sealed class CaptureReport
     public int TargetPtr { get; set; }
     public string ToolBitness => ToolIs64 ? "x64" : "x86";
     public string TargetBitness => TargetPtr switch { 8 => "x64", 4 => "x86", _ => "unknown" };
-    public bool ArchitectureMatch => TargetPtr == 0 || (TargetPtr == 8) == ToolIs64;
+    /// <summary>true=同位数，false=不匹配。null=目标位数没读到（dump 未给 arch 或探测失败），
+    /// 与 <see cref="TargetBitness"/> 的 "unknown" 对齐——序列化时按 null 省略，不伪装成 true。</summary>
+    public bool? ArchitectureMatch => TargetPtr == 0 ? null : (TargetPtr == 8) == ToolIs64;
     public int DeadThreadRecords { get; set; }
     public uint? GdiObjects { get; set; }
     public uint? UserObjects { get; set; }
@@ -93,7 +95,8 @@ public sealed class UiNode
     public List<UiNode> Children { get; set; } = [];
 }
 
-/// <summary>UIA 节点。与 UiNode（Win32）语义不同：真可见性在这儿是 IsOffscreen，且带 ControlType 与界面文字 Name。</summary>
+/// <summary>UIA 节点。与 UiNode（Win32）语义不同：带 ControlType 与界面文字 Name；
+/// 这里的 IsOffscreen 原样记录但不作可见性判据（实测不可信），真可见性只认 Win32 的 VisibleForReal。</summary>
 public sealed class UiANode
 {
     public string Path { get; set; } = "";
@@ -109,4 +112,13 @@ public sealed class UiANode
     public string Rect { get; set; } = "";
     public int ChildCount { get; set; }
     public List<UiANode> Children { get; set; } = [];
+}
+
+/// <summary>Path 的拼接约定：以 '/' 分段；段内的 '/' 换成 '∕'，否则一条路径会被拆成两段、
+/// 按 '/' 数出来的 Depth 也会错。脱敏后重建 Path 同样依赖"父子路径前缀"这条约定。</summary>
+internal static class NodePath
+{
+    public const char Sep = '/';
+    public static string Seg(string s) => s.Replace(Sep, '∕');
+    public static string Join(string parent, string seg) => parent.Length == 0 ? seg : $"{parent}{Sep}{seg}";
 }

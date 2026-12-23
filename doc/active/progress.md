@@ -15,7 +15,7 @@
 - stderr 与协议帧通道已定 UTF-8 且**显式不要 BOM**（带 BOM 会把 stdout 开头的结果 JSON 与 MCP 首帧弄脏）
 - 控件靶必须走 `Application.Run`：只 `new Form` 或拿 `ManualResetEventSlim` 堵着都没有消息泵，界面层建不起来、UIA 0 节点
 - 未验范围：`--dump`、`--attach`、`net48`、真实业务进程；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）
-- 工作区有未提交改动：`.gitattributes` 与 5 个源文件（位数前置检查、锁哨兵、编码、靶子消息泵）
+- 工作区有未提交的本轮复核改动（Core/Cli/Mcp ＋ 三个 test 靶，见 git diff）；上一批小债（位数前置检查、锁哨兵、编码、靶子消息泵）已在 `47557bf`
 
 ## 历史节（只增不改结构；与〈仍然成立〉冲突时以块为准并当场改节）
 
@@ -69,6 +69,24 @@
 | 两个前端同构（复跑） | 过 ｜ native 目标 96/96 路径全等、托管目标 50/50 全等（这一发覆盖 `LockCount` 缺席那条路径） | `CaptureJson`／`CaptureTool` |
 | MCP 遇位数不匹配 | 过 ｜ 工具结果正常返回（`isError` 为空）且结果自描述，坏 pid 仍 `isError=true` | `CaptureTool.Run` |
 | `.gitattributes` 无副作用 | 过 ｜ `git add --renormalize .` 后暂存区除新文件外零改动 | `.gitattributes` 内容 |
+
+### 复核并行批次（目标定位不甩堆栈、`--name` 按 .NET 过滤）＋ 修哨兵协议
+
+- 复读了这批改动的代码面：`TargetLookupException`（继承 `ArgumentException`）+ 引擎单列 catch 只记一行 `Log.Error`、其余异常仍走完整日志；`LooksManaged` 用已加载模块判 .NET，读不到模块记 `Unknown` 而不是冒充"非 .NET"——这个保守取向是对的
+- **我自己那套 stop.flag 被抓到真缺陷**：先轮询到的实例把哨兵删了，第二个实例永远等不到 → 一个 flag 只放倒一个进程（实测 `29000` 存活）。改成**mtime 协议**：哨兵写入时间晚于本进程启动才生效，且**不删文件**——一次写入放倒当时全部活实例，上一轮遗留的旧 flag 对新实例无效
+- 停靶全程没用任何 kill；混合同名场景用"一个 .NET 靶 ＋ 一个同名原生进程（Windows 自带工具，限时长运行、自己到点退）"造出来
+
+验证结果（复核批次）：
+
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 定位失败不再甩堆栈/本机路径 | 过 ｜ 两个同名 .NET 实例：exit 1、stderr 只有启动 INF ＋ 一行 `ERR`，grep `at AttnSoft\|E:\\APP` 命中 0 | `CaptureEngine` 的 `catch (TargetLookupException)` |
+| .NET 过滤的计数口径 | 过 ｜ 1 .NET + 2 原生同名 → 报"找到 2 个 .NET 进程（pid…；同名共 3 个）"时原生不计入 .NET 但计入总数 | `ResolveProcessName` |
+| 混合同名自动选中（原批次未实跑） | 过 ｜ 1 .NET + 2 原生 → 日志"同名进程 3 个，按 .NET 运行时过滤后唯一 → pid=26524"，exit 0、采到 5 线程、位数匹配 | 同上 |
+| 全同名原生（原批次未实跑） | 过 ｜ exit 1，文案点名四个 CLR 模块名并提示"如确要采非托管进程请改用 pid 指定" | 同上 |
+| 一次哨兵放倒全部实例 | 过 ｜ 两实例并存时写一个 `stop.flag` → 2 秒内两个都退，文件保留 | 两个靶 Program.cs 的 mtime 循环 |
+| 旧哨兵不误杀新实例 | 过 ｜ 遗留 flag 存在时起的新实例活了 3 s 以上；再写一次（mtime 变新）才退 | 同上 |
+| 六工程编译 | 过 ｜ 0 警告 0 错误 | 本轮全部改动 |
 
 ### 复跑
 ```bash

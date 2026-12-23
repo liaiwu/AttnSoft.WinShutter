@@ -14,6 +14,8 @@ public static class CaptureJson
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
+        // 固定 LF，别让同一份采集在不同机器设置下换行不同（两发比对对换行敏感）
+        NewLine = "\n",
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 

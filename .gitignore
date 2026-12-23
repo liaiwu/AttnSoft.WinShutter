@@ -1,3 +1,6 @@
+## WorkBuddy session-local notes (may contain local context — never commit)
+.workbuddy/
+
 ## .NET build output
 bin/
 obj/

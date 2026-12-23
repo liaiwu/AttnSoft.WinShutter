@@ -10,10 +10,11 @@
 
 `FieldProbe` 为什么单独存在：读私有字段前先用它钉名字，别凭记忆猜。取错字段名是**静默失败**（整批数据丢掉、不报错，结果看着像"这进程里没有这东西"），而跨框架名字还会变（.NET Framework 与 modern .NET 的 BCL 私有字段不同名，WinForms 的句柄布局在 Core 8 又变一次）。实测本机 .NET 10 靶：`Control` 侧是 `_window`，`Control+ControlNativeWindow` 里是 `<HWND>k__BackingField:Windows.Win32.Foundation.HWND`。
 
-两个注意点：
+三个注意点：
 
 - **位数**：探针与靶进程的位数必须一致，不匹配时 `FieldProbe` 会直接告诉你该 `dotnet publish -r win-x86` 还是 `win-x64`。
 - **挂起**：`FieldProbe` 与 WinShutter 默认都走快照模式，挂起目标几十至几百毫秒。
+- **收尾**：停靶不用 kill——在靶的 exe 同目录放一个 `stop.flag`（`test/ThreadTarget/bin/Release/net10.0/`、`test/CtlTarget/bin/Release/net10.0-windows/`），靶自己退出；控件靶也可以直接关窗口。判据是**哨兵的写入时间晚于该进程启动**、且文件不删：这样一次写入放倒当时所有活实例，而上一轮遗留的旧 flag 对新起的实例无效（若改成"见到就删"，一个 flag 只能放倒第一个轮询到的进程，实测过）。
 
 ## 真进程的采集件不放这儿
 

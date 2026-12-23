@@ -49,6 +49,9 @@ dotnet build -c Release
 # 透视一个活进程（结果 JSON 走 stdout，日志走 stderr）
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --ui --uia
 
+# 按进程名找活目标（可不带 .exe；同名多实例时先按是否 .NET 进程过滤，仍不唯一就报错要求改用 --pid）
+dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
+
 # 离线，从崩溃转储读
 dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
 ```

@@ -12,7 +12,7 @@
 using System.Diagnostics;
 using Microsoft.Diagnostics.Runtime;
 
-Console.OutputEncoding = System.Text.Encoding.UTF8;
+Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
 if (args.Length < 2 || !int.TryParse(args[0], out int pid))
 {
@@ -31,6 +31,11 @@ catch (Exception e) when (e.Message.Contains("Mismatched architecture", StringCo
 {
     Console.Error.WriteLine($"位数不匹配：本工具 {(Environment.Is64BitProcess ? "x64" : "x86")} 读不了目标 → 用 dotnet publish -r win-{(Environment.Is64BitProcess ? "x86" : "x64")} 出一份对应位数的再来。");
     return 3;
+}
+catch (Exception e)
+{
+    Console.Error.WriteLine($"无法附加目标 pid={pid}: {e.GetType().Name}: {e.Message}");
+    return 1;
 }
 
 using (dt)

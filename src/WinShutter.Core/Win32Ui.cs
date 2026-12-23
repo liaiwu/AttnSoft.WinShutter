@@ -157,6 +157,7 @@ internal static class Win32Ui
             if (raw.Count > EngineLimits.MaxNodes)
             {
                 r.Warnings.Add($"窗口节点 {raw.Count} 个超过上限 {EngineLimits.MaxNodes}，UI 树未输出。");
+                r.Meta.Unread.Add("win32.ui");
                 return;
             }
 
@@ -173,7 +174,7 @@ internal static class Win32Ui
                 w.Minimized = IsIconic(root.H);
             }
 
-            r.Ui = [.. topList.Select((h, i) => Build(raw[h], "", i))];
+            r.Ui = [.. topList.Select((h, i) => Build(raw[h], "", i, 0))];
             int real = raw.Values.Count(v => v.VisibleForReal);
             int fake = raw.Values.Count(v => v.SelfVisible && !v.VisibleForReal);
             r.Warnings.Add($"UI 树：顶层窗口 {topList.Count} 个、节点 {raw.Count} 个；其中真可见 {real} 个、" +
@@ -183,20 +184,21 @@ internal static class Win32Ui
         catch (Exception e)
         {
             r.Warnings.Add($"采集 UI 树失败（不影响取栈）: {e.GetType().Name}: {e.Message}");
+            r.Meta.Unread.Add("win32.ui");
         }
 
         // 不能声明成 static：它要闭包捕获 raw。
         // ordinal：匿名节点（没窗口文本的 panel 一类）在兄弟中的位置，拼成 Window.8#2 这样才可指位；
         // Win32 层拿不到控件 Name 的节点占大多数，不编号则整条路径全是重复的 Window.8，等于没说。
-        UiNode Build(Wnd w, string parentPath, int ordinal)
+        UiNode Build(Wnd w, string parentPath, int ordinal, int depth)
         {
-            string seg = w.Text.Length > 0 ? w.Text : $"{w.ShortClass}#{ordinal}";
-            string path = parentPath.Length == 0 ? seg : $"{parentPath}/{seg}";
+            string seg = NodePath.Seg(w.Text.Length > 0 ? w.Text : $"{w.ShortClass}#{ordinal}");
+            string path = NodePath.Join(parentPath, seg);
             List<UiNode> kids =
             [
                 .. raw.Values.Where(v => v.Parent?.H == w.H)
                              .OrderBy(v => v.Rc.Top).ThenBy(v => v.Rc.Left)
-                             .Select((v, i) => Build(v, path, i)),
+                             .Select((v, i) => Build(v, path, i, depth + 1)),
             ];
             return new UiNode
             {
@@ -204,13 +206,13 @@ internal static class Win32Ui
                 Hwnd = $"0x{w.H:x}",
                 Class = w.ShortClass,
                 Text = w.Text,
-                Depth = path.Count(c => c == '/'),
+                Depth = depth,
                 SelfVisible = w.SelfVisible,
                 VisibleForReal = w.VisibleForReal,
                 Enabled = w.Enabled,
                 Minimized = w.Minimized,
                 ChildCount = kids.Count,
-                Rect = $"{w.Rc.Width}x{w.Rc.Height}+{w.Rc.Left}+{w.Rc.Top}",
+                Rect = FormattableString.Invariant($"{w.Rc.Width}x{w.Rc.Height}+{w.Rc.Left}+{w.Rc.Top}"),
                 Children = kids,
             };
         }
@@ -246,14 +248,13 @@ internal static class Win32Ui
 
         // WinForms 子窗口类名一律是 WindowsForms10.Window.8.app.0.<hash>_rN_adM，
         // 去掉这层噪音只剩 Window.8 / EDIT / STATIC / .b. 之类，才认得出个大概。
-        public string ShortClass
+        public string ShortClass { get; } = Short(className);
+
+        private static string Short(string clazz)
         {
-            get
-            {
-                string s = Class.StartsWith("WindowsForms10.", StringComparison.Ordinal) ? Class[15..] : Class;
-                int cut = s.IndexOf(".app.", StringComparison.Ordinal);
-                return cut > 0 ? s[..cut] : s;
-            }
+            string s = clazz.StartsWith("WindowsForms10.", StringComparison.Ordinal) ? clazz[15..] : clazz;
+            int cut = s.IndexOf(".app.", StringComparison.Ordinal);
+            return cut > 0 ? s[..cut] : s;
         }
     }
 

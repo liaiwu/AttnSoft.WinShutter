@@ -6,8 +6,13 @@ namespace AttnSoft.WinShutter.Core;
 /// </summary>
 public sealed class CaptureOptions
 {
-    /// <summary>活目标进程 pid（与 <see cref="DumpPath"/> 二选一）。</summary>
-    public int Pid { get; init; }
+    /// <summary>活目标进程 pid。与 <see cref="ProcessName"/>、<see cref="DumpPath"/> 三选一；
+    /// 由 <see cref="ProcessName"/> 解析出 pid 后引擎会回填这里。</summary>
+    public int Pid { get; set; }
+
+    /// <summary>活目标进程名（可不带 .exe，大小写不敏感）。与 Pid、DumpPath 三选一；
+    /// 同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错要求改用 Pid。只对活进程有效，dump 用不了。</summary>
+    public string? ProcessName { get; init; }
 
     /// <summary>离线崩溃转储路径。</summary>
     public string? DumpPath { get; init; }

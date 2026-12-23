@@ -15,7 +15,7 @@
 // "UIA 的 Value 是显示文本、托管 EditValue 才是准的"那条差异。
 using System.ComponentModel;
 
-Console.OutputEncoding = System.Text.Encoding.UTF8;
+Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
 Container components = new Container();   // Container 不可用集合表达式初始化
 Form form = new() { Name = "ctlTargetForm", Text = "对照窗体" };
@@ -39,7 +39,28 @@ form.Controls.Add(panel);
 form.Controls.Add(sited);
 components.Add(sited, "editSited");          // 命名只挂在 Site 上
 
-Console.WriteLine($"CtlTarget pid={Environment.ProcessId}，窗口已显示，关窗口即退出");
+// 收尾：exe 同目录出现 stop.flag 就关窗退出——与 ThreadTarget 同一个约定，回归脚本不必 kill 进程。
+// 判据是"写入时间晚于本进程启动"且不删哨兵：删了就只能放倒第一个轮询到的实例（实测）。
+// Path/File 写全限定：TFM 带 -windows 后 System.IO 不在隐式 using 里。
+var startedAtUtc = DateTime.UtcNow;
+string stopFile = System.IO.Path.Combine(AppContext.BaseDirectory, "stop.flag");
+new System.Threading.Thread(() =>
+{
+    while (true)
+    {
+        try
+        {
+            if (System.IO.File.GetLastWriteTimeUtc(stopFile) >= startedAtUtc) break;
+        }
+        catch (FileNotFoundException) { }
+        catch (DirectoryNotFoundException) { }
+        System.Threading.Thread.Sleep(300);
+    }
+    form.BeginInvoke(new Action(() => form.Close()));
+})
+{ IsBackground = true }.Start();
+
+Console.WriteLine($"CtlTarget pid={Environment.ProcessId}，窗口已显示；关窗口或在同目录放 stop.flag 即退出");
 // 必须走 Application.Run：光 new Form 而不 Show、或 Show 了却堵在 ManualResetEventSlim 上，
 // 都没有消息泵——界面层压根没建立，UIA 一个节点都读不到（实测：窗口节点 2＝只有非客户区，UIA 节点 0）。
 Application.Run(form);

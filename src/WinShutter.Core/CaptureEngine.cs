@@ -12,13 +12,19 @@ namespace AttnSoft.WinShutter.Core;
 public static class CaptureEngine
 {
     /// <summary>采一次。返回的 <see cref="CaptureReport"/> 已补好 <c>_meta</c>（覆盖率、用时）并按需脱敏；
-    /// 目标读不了时抛异常（位数不匹配、dac 取不到、进程不存在），由前端决定退出码或 MCP 错误。</summary>
+    /// 位数不匹配不抛异常——返回只含句柄数与控件树的报告（Warnings 与 _meta.unread 自述）；
+    /// dac 取不到、进程不存在这类才抛异常，由前端决定退出码或 MCP 错误。</summary>
     public static CaptureReport Capture(CaptureOptions o)
     {
-        if (o.DumpPath is null && o.Pid <= 0) throw new ArgumentException("必须给 Pid 或 DumpPath");
-        if (o.DumpPath is not null && o.Pid > 0) throw new ArgumentException("Pid 与 DumpPath 二选一");
+        if (o.Pid < 0) throw new ArgumentException("Pid 必须为正整数");
+        string? procName = string.IsNullOrWhiteSpace(o.ProcessName) ? null : o.ProcessName.Trim();
+        int sources = (o.Pid > 0 ? 1 : 0) + (procName is not null ? 1 : 0) + (o.DumpPath is not null ? 1 : 0);
+        if (sources == 0) throw new ArgumentException("必须给 Pid、ProcessName 或 DumpPath 之一");
+        if (sources > 1) throw new ArgumentException("Pid、ProcessName、DumpPath 三选一，不能同时给");
+        if (o.Arch is not null && o.Arch is not ("x86" or "x64"))
+            throw new ArgumentException($"Arch 只能是 x86 或 x64，收到 {o.Arch}");
 
-        string runId = o.RunId.Length > 0 ? o.RunId : Guid.NewGuid().ToString("N")[..8];
+        string runId = string.IsNullOrEmpty(o.RunId) ? Guid.NewGuid().ToString("N")[..8] : o.RunId;
         Log.Information("WinShutter {Mode} 启动 run={RunId} 工具={Tool}",
             o.DumpPath is not null ? "dump" : o.Attach ? "attach" : "snapshot", runId,
             Environment.Is64BitProcess ? "x64" : "x86");
@@ -27,6 +33,8 @@ public static class CaptureEngine
         Stopwatch swAll = Stopwatch.StartNew();
         try
         {
+            if (procName is not null) ResolveProcessName(procName, o);
+
             CaptureReport r = new()
             {
                 Mode = o.DumpPath is not null ? "dump" : o.Attach ? "attach" : "snapshot",
@@ -37,11 +45,11 @@ public static class CaptureEngine
                 Meta = new CaptureMeta { RunId = runId, Redacted = o.Redact, Dac = o.DacPath ?? "auto" },
             };
             Log.Information("目标 {Name} pid={Pid} 位数 工具={Tool}/目标={Target} 匹配={Match}",
-                r.ProcessName, r.ProcessId, r.ToolBitness, r.TargetBitness, r.ArchitectureMatch);
+                r.ProcessName, r.ProcessId, r.ToolBitness, r.TargetBitness, r.ArchitectureMatch?.ToString() ?? "unknown");
 
             // 位数这道闸在建 DataTarget 之前判：不匹配时 ClrMD 连读都起不来（抛 Mismatched architecture），
             // 让它裸抛等于把整发采集打死。句柄数与两棵控件树走的是系统级 API、与位数无关，所以只跳过托管那层。
-            if (r.TargetPtr != 0 && !r.ArchitectureMatch)
+            if (r.ArchitectureMatch == false)
             {
                 CollectUiParts(o, r);
                 string m = $"位数不匹配：目标 {r.TargetBitness}、本工具 {r.ToolBitness}。ClrMD 要同位数才读得了托管层 → " +
@@ -83,7 +91,7 @@ public static class CaptureEngine
             r.Meta.Flavor = first.Flavor.ToString();
             // 读取档：快照/线程这层不读私有字段，真正的 Framework/Core 分档在值层（网格/编辑器子路径）；
             // 这里先如实记 Flavor 与"本次未用到字段档"，值层落地时把选中的 profile 填进来。
-            r.Meta.ReadProfile = first.Flavor.ToString() == "Desktop" ? "Framework" : "Core";
+            r.Meta.ReadProfile = first.Flavor == ClrFlavor.Desktop ? "Framework" : "Core";
             Log.Information("runtime {Flavor} {Ver} → 读取档 {Profile}（dac={Dac}）",
                 first.Flavor, first.Version, r.Meta.ReadProfile, o.DacPath ?? "auto");
 
@@ -159,6 +167,12 @@ public static class CaptureEngine
                 r.Threads.Count, r.Threads.Sum(t => t.Stack.Count), r.DeadThreadRecords);
             return Finalize(r, o, swAll);
         }
+        catch (TargetLookupException e)
+        {
+            // 目标定位失败是操作者可修正的（改名/改 pid），只给一句话；不记 Fatal、不甩堆栈与本机路径。
+            Log.Error("WinShutter 失败: {Message}", e.Message);
+            throw;
+        }
         catch (Exception e)
         {
             Log.Fatal(e, "WinShutter 失败: {Type}", e.GetType().Name);
@@ -208,23 +222,130 @@ public static class CaptureEngine
     /// <summary>
     /// 脱敏：抹自由文本 PII——UiNode.Text（窗口文本＝业务数据/账号/用户名/最近文件绝对路径的高发地）
     /// 与 UiANode.Name（显示标签，可能带业务值），留结构、真名（AutomationId）、句柄、矩形。保留长度提示够判读。
-    /// 已知短板：Path 段若由 Text/Name 拼成仍可能残留；给每段打 identityKind 标记后再精准抹 Path。
+    /// Path 是从 Text/Name 拼出来的，必须一并重建，否则自由文本会从 Path 原样漏出去。
     /// </summary>
     private static void RedactInPlace(CaptureReport r)
     {
-        static string Mask(string s) => s.Length == 0 ? "" : $"«redacted:{s.Length}»";
-        if (r.Ui is not null)
-            foreach (UiNode n in FlattenUi(r.Ui)) n.Text = Mask(n.Text);
-        if (r.UiA is not null)
-            foreach (UiANode n in FlattenUia(r.UiA)) n.Name = Mask(n.Name);
+        if (r.Ui is not null) RedactUi(r.Ui, "", "");
+        if (r.UiA is not null) RedactUia(r.UiA, "", "");
     }
-    private static IEnumerable<UiNode> FlattenUi(IEnumerable<UiNode> ns)
+    private static string Mask(string s) => s.Length == 0 ? "" : $"«redacted:{s.Length}»";
+
+    private static void RedactUi(List<UiNode> nodes, string oldParent, string newParent)
     {
-        foreach (UiNode n in ns) { yield return n; foreach (UiNode c in FlattenUi(n.Children)) yield return c; }
+        foreach (UiNode n in nodes)
+        {
+            string oldPath = n.Path;
+            string oldSeg = oldParent.Length == 0 ? oldPath : oldPath[(oldParent.Length + 1)..];
+            string oldText = n.Text;
+            string newSeg = oldSeg;
+            if (oldText.Length > 0)   // 有文本时段就是文本本身，文本抹了段跟着抹
+            {
+                n.Text = Mask(oldText);
+                newSeg = n.Text;
+            }
+            n.Path = NodePath.Join(newParent, newSeg);
+            RedactUi(n.Children, oldPath, n.Path);
+        }
     }
-    private static IEnumerable<UiANode> FlattenUia(IEnumerable<UiANode> ns)
+
+    private static void RedactUia(List<UiANode> nodes, string oldParent, string newParent)
     {
-        foreach (UiANode n in ns) { yield return n; foreach (UiANode c in FlattenUia(n.Children)) yield return c; }
+        foreach (UiANode n in nodes)
+        {
+            string oldPath = n.Path;
+            string oldSeg = oldParent.Length == 0 ? oldPath : oldPath[(oldParent.Length + 1)..];
+            string oldName = n.Name;
+            string newSeg = oldSeg;
+            if (oldName.Length > 0)
+            {
+                n.Name = Mask(oldName);
+                // 真名（AutomationId）在 Path 里占的是 id，不受 Name 影响；只有靠 Name 拼段的节点要跟着抹
+                if (!n.IsRealName) newSeg = n.Name;
+            }
+            n.Path = NodePath.Join(newParent, newSeg);
+            RedactUia(n.Children, oldPath, n.Path);
+        }
+    }
+
+    /// <summary>按进程名解析到 pid 并回填 <see cref="CaptureOptions.Pid"/>。目标必须在改名/改 pid 前可确定：
+    /// 0 个找不到；同名多个先按是否加载了 .NET 运行时过滤（coreclr/clr/mscorwks/mscoree），过滤后仍不唯一就拒绝——
+    /// 猜错了就是读错进程，让对方用 pid 指定。</summary>
+    private static void ResolveProcessName(string procName, CaptureOptions o)
+    {
+        string name = procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? procName[..^4] : procName;
+        Process[] ps = Process.GetProcessesByName(name);
+        try
+        {
+            if (ps.Length == 0)
+                throw new TargetLookupException($"未找到名为 '{name}' 的进程");
+            if (ps.Length == 1)
+            {
+                o.Pid = ps[0].Id;
+                Log.Information("按进程名 {Name} 解析到 pid={Pid}", name, o.Pid);
+                return;
+            }
+
+            // 同名多实例：先按"是不是 .NET 进程"筛一层。隐藏窗口/残留空壳/同名的本机工具都可能是干扰项，
+            // 但没加载 CLR 的过程 ClrMD 本来也读不到托管层。无法读模块（权限/已退出）的不当作"不是"，单独计。
+            List<Process> managed = [];
+            List<Process> unknown = [];
+            foreach (Process p in ps)
+            {
+                switch (LooksManaged(p))
+                {
+                    case ManagedLook.Yes: managed.Add(p); break;
+                    case ManagedLook.Unknown: unknown.Add(p); break;
+                }
+            }
+
+            if (managed.Count == 1 && unknown.Count == 0)
+            {
+                o.Pid = managed[0].Id;
+                Log.Information("同名进程 {Total} 个，按 .NET 运行时过滤后唯一：{Name} → pid={Pid}", ps.Length, name, o.Pid);
+                return;
+            }
+
+            string allPids = string.Join(", ", ps.Select(p => p.Id));
+            if (managed.Count == 0)
+                throw new TargetLookupException(unknown.Count > 0
+                    ? $"找到 {ps.Length} 个名为 '{name}' 的进程（pid: {allPids}），没有确认的 .NET 进程，其中 {unknown.Count} 个无法读取模块（权限不足或已退出）；同名多实例不猜，请改用 pid 指定"
+                    : $"找到 {ps.Length} 个名为 '{name}' 的进程（pid: {allPids}），均未发现 .NET 运行时（coreclr.dll/clr.dll/mscorwks.dll/mscoree.dll）；同名多实例不猜，如确要采非托管进程请改用 pid 指定");
+
+            string managedPids = string.Join(", ", managed.Select(p => p.Id));
+            string unknownNote = unknown.Count > 0 ? $"；另有 {unknown.Count} 个无法读取模块" : "";
+            throw new TargetLookupException(
+                $"找到 {managed.Count} 个名为 '{name}' 的 .NET 进程（pid: {managedPids}{unknownNote}；同名共 {ps.Length} 个），同名多实例不猜，请改用 pid 指定");
+        }
+        finally
+        {
+            foreach (Process p in ps) p.Dispose();
+        }
+    }
+
+    private enum ManagedLook { Yes, No, Unknown }
+
+    /// <summary>靠已加载模块判是否有 CLR：.NET Core 是 coreclr.dll，Framework 是 clr.dll/mscorwks.dll（另有 mscoree.dll shim）。
+    /// 只读 Toolhelp 模块快照，不挂起目标；枚举失败（权限/退出）返回 Unknown，不冒充"不是 .NET"。</summary>
+    private static ManagedLook LooksManaged(Process p)
+    {
+        try
+        {
+            foreach (ProcessModule m in p.Modules)
+            {
+                string? n = m.ModuleName;
+                if (n.Equals("coreclr.dll", StringComparison.OrdinalIgnoreCase)
+                    || n.Equals("clr.dll", StringComparison.OrdinalIgnoreCase)
+                    || n.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase)
+                    || n.Equals("mscoree.dll", StringComparison.OrdinalIgnoreCase))
+                    return ManagedLook.Yes;
+            }
+            return ManagedLook.No;
+        }
+        catch
+        {
+            return ManagedLook.Unknown;
+        }
     }
 
     /// <summary>进程名：活目标问系统，dump 用文件名。</summary>
@@ -232,7 +353,11 @@ public static class CaptureEngine
     {
         // 限定 System.IO.：TFM 换成 -windows（开 UseWPF）后 System.IO 不在隐式 using 里。
         if (o.DumpPath is not null) return System.IO.Path.GetFileNameWithoutExtension(o.DumpPath);
-        try { return Process.GetProcessById(o.Pid).ProcessName; }
+        try
+        {
+            using Process p = Process.GetProcessById(o.Pid);
+            return p.ProcessName;
+        }
         catch { return "(unknown)"; }
     }
 }
