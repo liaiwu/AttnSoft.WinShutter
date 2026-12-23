@@ -22,16 +22,16 @@
 - Out：`net48` 目标、双位数发布、控件值、采样对比、任何写操作
 
 ## Todo
-- [ ] split-core-cli-mcp（#1）: 三层骨架 + 引擎入 Core ｜ 状态: 在跑
+- [ ] split-core-cli-mcp（#1）: 三层骨架——Core 引擎库 ＋ CLI ＋ MCP ｜ 状态: 在跑
 - [ ] read-control-values（#2）: 读编辑器值与网格数据，写进 Core ｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
 - [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队 ｜ Blocked by: read-control-values
 - [ ] dual-bitness-release（#4）: x86/x64 自包含发布 ＋ 位数 launcher ＋ golden 回归 ｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
 - [ ] read-from-dump（#5）: 值层接到 dump ｜ 状态: 排队 ｜ Blocked by: read-control-values
 - [ ] ui-portrait（#6）: 单 JSON 画像 ｜ 状态: 排队 ｜ Blocked by: read-control-values, dual-bitness-release
 - [ ] add-net48-target: Core/Cli 加 `net48`（免装运行时，UIA 原生）｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
-- [ ] fix-arch-precheck: 位数不匹配改为前置检查＋跳过，不裸崩 ｜ 状态: 排队
-- [ ] fix-lockcount-sentinel: `LockCount` 的 `-1` 要按"未读"明标 ｜ 状态: 排队 ｜ 见 `findings.md`
-- [ ] fix-log-encoding: 两个前端把 stderr 编码定为 UTF8 ｜ 状态: 排队
+- [x] fix-arch-precheck —— complete（改动在工作区，未提交）
+- [x] fix-lockcount-sentinel —— complete（改动在工作区，未提交）
+- [x] fix-log-encoding —— complete（改动在工作区，未提交）
 - [ ] unify-log-emit: 一处写两汇（日志＋`Warnings`/`_meta`），格式补子系统段 ｜ 状态: 排队
 
 ## 验收标准
@@ -68,15 +68,20 @@
 - D4: 先单目标跑绿，`net48` 独立排队
 - D5: 回归靠"同一目标两发逐帧比"，不写自造单测
 - D6: 靶进程与元工具一起进解决方案，防它们烂掉
+- D7: `LockCount` 取不出＝字段缺席＋`_meta.unread`，沿用契约里既有的"缺席＝未读"约定，不跳 `SchemaVersion`
+- D8: 位数不匹配只跳托管那层——句柄数与两棵控件树是系统级 API，跨位数照常交付
 
 ## 遇到的错误与阻塞
 - SDK 11 下 `dotnet sln add` 报成功却写空文件，`dotnet build` 仍报成功 → 手写 `.slnx`。**构建绿了要核对真编了几个工程**
+- 控件靶缺消息泵（`new Form` 后堵在 `ManualResetEventSlim`），界面层根本没建立：UIA 0 节点。改 `Application.Run(form)` 后同一发拿到窗口 14／UIA 13
+- `Console.Error` 上没有 `OutputEncoding`（那是 `Console` 的静态属性）；且设 UTF8 必须显式不带 BOM，否则脏了 stdout 开头
 - 无阻塞
 
 ## 下次会话交接
 > 覆盖重写，上限 15 行。写于 2026-12-23：当时为真，动手前先核对分支与未提交改动。
 
 1. 从 `doc/active/progress.md` 的〈仍然成立〉块接手，别翻历史节找现值。
-2. 下一步：`read-control-values`（值层直接写进 Core），或先清三条小债 `fix-*`。
-3. 现在不该做的：写操作、把 `net48` 掺进别的事。
-4. 提交需用户点头，目前仓库里全部改动都未提交。
+2. 下一步：`read-control-values`（值层直接写进 Core）。三条 `fix-*` 小债已做完，别再找它们。
+3. 工作区里有一批未提交改动（`.gitattributes` ＋ 位数前置检查 ＋ 锁哨兵 ＋ 编码 ＋ 靶子消息泵），提交需用户点头；`9fad892` 之后没有新的提交或推送。
+4. 现在不该做的：写操作、把 `net48` 掺进别的事。
+5. 改 `ThreadInfo.LockCount` 或 `_meta` 语义前，先读 `findings.md`〈输出契约〉那两条——契约的约定是"字段缺席＝没读到"。

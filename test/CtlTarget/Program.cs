@@ -39,9 +39,10 @@ form.Controls.Add(panel);
 form.Controls.Add(sited);
 components.Add(sited, "editSited");          // 命名只挂在 Site 上
 
-Console.WriteLine($"CtlTarget pid={Environment.ProcessId}，等着被采集（Ctrl-C 结束）");
-GC.KeepAlive(form);
-new ManualResetEventSlim(false).Wait();      // 常驻，供快照采集
+Console.WriteLine($"CtlTarget pid={Environment.ProcessId}，窗口已显示，关窗口即退出");
+// 必须走 Application.Run：光 new Form 而不 Show、或 Show 了却堵在 ManualResetEventSlim 上，
+// 都没有消息泵——界面层压根没建立，UIA 一个节点都读不到（实测：窗口节点 2＝只有非客户区，UIA 节点 0）。
+Application.Run(form);
 
 /// <summary>刻意把字段名起成跟 DevExpress BaseEdit 一样的 `fEditValue`，用来验字段查找与装箱取值；
 /// `FieldName` 也照抄 IDbEdit 的 auto-property 形状（ClrMD 里看到的是 &lt;FieldName&gt;k__BackingField）。</summary>

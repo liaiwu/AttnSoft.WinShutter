@@ -7,7 +7,7 @@
 - stdout 只放结果 JSON／MCP 帧，日志只走 stderr，两者永不混。
 - 不 AOT、不 trim：ClrMD 与 WPF 的 UIA 客户端靠反射与 COM。
 - 快照模式挂起目标几十至几百毫秒；动别人的进程前先获同意。
-- 工具位数必须与目标位数一致：x64 读不了 x86，`DataTarget` 建不起来就抛 `Mismatched architecture`。
+- 工具位数必须与目标位数一致：x64 读不了 x86（ClrMD 在建 `DataTarget` 时就抛 `Mismatched architecture`）。这道闸放在建 `DataTarget` **之前**判：不匹配只跳托管那层，句柄数与两棵控件树照常交付（它们是系统级 API，跨位数实测有效），CLI 退出码 4 区别于 0/1/2。
 
 ## 位数与框架
 - 目标位数问 Win32 `IsWow64Process2`；**同位数时 `processMachine` 返回 0，必须用 `nativeMachine` 兜底**，否则 64 位目标静默判成 unknown。
@@ -32,6 +32,7 @@
 - 匿名节点的 `类名#序号` 会随兄弟增删重排而漂，跨会话不可靠。
 - 右键弹层在 UIA 里是独立顶层 root，不在主窗子树内，且菜单项的 `ControlType` 是 `Button` 不是 `MenuItem`；Win32 路线对弹层 0 命中。
 - 工具栏/条上的按钮不是 `Control`（是组件），从控件树往下遍历永远找不到，要独立根去捞。
+- **被采的 GUI 进程必须在跑消息循环**：只 `new Form` 不 `Show`、或 `Show` 了却把主线程堵在等待句柄上，界面层根本没建立——UIA 一个节点都读不到，Win32 那边只剩非客户区的壳。自己的靶子就栽过一次（修成 `Application.Run` 后同一发从 UIA 0 节点变 13 节点）。
 
 ## 控件的值
 - 编辑器的值在私有字段 `fEditValue`（DevExpress），getter 直接返回它，无间接层；装箱的 `DateTime`/`int` 都要能解出来。
@@ -45,7 +46,7 @@
 
 ## 输出契约
 - **四态必须长得不一样：真值 / 空串 / 未读 / 不适用。** 没去取＝`unread` 或字段缺席＋`_meta` 记一笔；取了确认是空＝`""`；该模式给不了＝`notApplicable`。**绝不让"没读"伪装成"空"。**
-- 现成的反例：`LockCount` 在本机 net10 靶上六条线程全是 `4294967295`（-1 转 uint），持锁那条也一样——快照模式根本没给数量，却输出得像"每人 42 亿把锁"。归 Todo `fix-lockcount-sentinel`。
+- `LockCount`：ClrMD 在 CoreCLR 上给不出锁计数，返回 `unchecked((uint)-1)`，实测连正持有 monitor 的线程也一样。按未读处理——字段缺席 ＋ `_meta.unread: clr.lockCount` ＋ 一条 warning；原样输出会显示成 `4294967295`，读起来像"这线程有 42 亿把锁"。`--attach` 模式另加一句"即使取到也不可信"（ClrMD 文档明写不停住就高度不一致）。
 - 每个子系统在 `_meta` 自述覆盖率：位数、Flavor＋版本＋选中的读取档、walker、用时、扫过/命中/丢弃的计数与原因、dac 来源、runId。工具自己没读全必须在输出里响。
 - `redact` 抹自由文本（窗口文本、UIA 显示名），留结构、真名、句柄、矩形，并对**日志一起抹**。
 - `SchemaVersion` 守契约，发布后不做破坏性改名。
@@ -58,7 +59,7 @@
 - 格式 `[HH:mm:ss.fff] [LV] [run] 正文`；`--log-json` 出 JSONL；`--log-file` 按天滚动、默认不落文件。runId 每次采集一个，同时进结果与日志。
 - stderr 汇自写：console sink 的重定向参数各版本签名不稳。
 - 坑：模板里 `{Level:u3}` 会走 `Enum.TryFormat`（枚举不认 `u3`）抛异常并被 sink 吞掉 → 级别字符串手动映射。
-- 坑：重定向后 .NET 裸写 stderr 的中文是系统 ANSI 码页（不是 UTF-8）。结果 JSON 与 JSONL 因序列化转非 ASCII 而幸免，受影响的只有人类可读档 → 归 Todo `fix-log-encoding`。
+- 坑：重定向后 .NET 写控制台用系统 ANSI 码页，机器侧按 UTF-8 解全成乱码。开关只有 `Console.OutputEncoding`（没有单独管 stderr 的），定 UTF-8 时**必须 `new UTF8Encoding(false)` 显式不要 BOM**——BOM 落在 stdout 开头会把结果 JSON 和 MCP 首帧弄脏。结果 JSON 与 JSONL 本身不受影响：`System.Text.Json` 默认把非 ASCII 转义，输出全 ASCII。
 
 ## MCP 前端
 - 不常驻：每个目标起一个 host、位数与目标一致，会话结束退。会话内多次快照与 `diff` 在进程内做。
@@ -66,5 +67,5 @@
 - 共用的说明走 server instructions，不在每个工具描述里复述。
 
 ## 待决问题
-- 位数不匹配要不要改成"前置检查＋跳过不崩"（多目标时第一个不匹配就中断整轮，很难用）。
+- `LockCount` 在 .NET Framework 目标上到底能不能给出真值：本地只有 net10 靶（全是 -1 哨兵），旧实测在 Framework 上见过 0，但没有"确实持锁"的样本来证伪。**这条没结论前，别把 Framework 上的 0 当"没持锁"下判断。**
 - `--diff` 与 MCP 的 `diff` 是否共用一个比较器实现。

@@ -27,12 +27,6 @@ public static class CaptureEngine
         Stopwatch swAll = Stopwatch.StartNew();
         try
         {
-            dt = o.DumpPath is not null
-                ? DataTarget.LoadDump(o.DumpPath)
-                : o.Attach
-                    ? DataTarget.AttachToProcess(o.Pid, suspend: false)
-                    : DataTarget.CreateSnapshotAndAttach(o.Pid);
-
             CaptureReport r = new()
             {
                 Mode = o.DumpPath is not null ? "dump" : o.Attach ? "attach" : "snapshot",
@@ -45,19 +39,33 @@ public static class CaptureEngine
             Log.Information("目标 {Name} pid={Pid} 位数 工具={Tool}/目标={Target} 匹配={Match}",
                 r.ProcessName, r.ProcessId, r.ToolBitness, r.TargetBitness, r.ArchitectureMatch);
 
-            Win32Ui.ResolveGuiResources(o, r);
-            if (o.Ui) { Stopwatch s = Stopwatch.StartNew(); Win32Ui.ResolveUi(o, r); r.Meta.UiMs = s.ElapsedMilliseconds; }
-            if (o.Uia) { Stopwatch s = Stopwatch.StartNew(); UiaWalker.Resolve(o, r); r.Meta.UiaMs = s.ElapsedMilliseconds; }
-
-            if (!r.ArchitectureMatch)
+            // 位数这道闸在建 DataTarget 之前判：不匹配时 ClrMD 连读都起不来（抛 Mismatched architecture），
+            // 让它裸抛等于把整发采集打死。句柄数与两棵控件树走的是系统级 API、与位数无关，所以只跳过托管那层。
+            if (r.TargetPtr != 0 && !r.ArchitectureMatch)
             {
-                string m = r.TargetPtr == 0
-                    ? "未能确定目标位数：dump 场景请用 --arch 指定，否则 ClrMD 可能加载错 dac。"
-                    : $"架构不匹配：目标 {(r.TargetPtr == 8 ? "x64" : "x86")}、本工具 {r.ToolBitness}。" +
-                      $"ClrMD 要加载同架构的 dac，请用 dotnet publish -r win-{(r.TargetPtr == 8 ? "x64" : "x86")} 重新发布。";
+                CollectUiParts(o, r);
+                string m = $"位数不匹配：目标 {r.TargetBitness}、本工具 {r.ToolBitness}。ClrMD 要同位数才读得了托管层 → " +
+                           $"用 dotnet publish -r win-{(r.TargetPtr == 8 ? "x64" : "x86")} --self-contained 出一份对应位数的产物再起一个。" +
+                           "本次只跳过了线程/栈，句柄数与控件树照常输出。";
+                Log.Warning(m);
+                r.Warnings.Add(m);
+                r.Meta.Unread.Add("clr.threads");
+                return Finalize(r, o, swAll);
+            }
+            if (o.DumpPath is not null && r.TargetPtr == 0)
+            {
+                string m = "未能确定目标位数：dump 场景请用 --arch 指定，否则 ClrMD 可能加载错 dac。";
                 Log.Warning(m);
                 r.Warnings.Add(m);
             }
+
+            dt = o.DumpPath is not null
+                ? DataTarget.LoadDump(o.DumpPath)
+                : o.Attach
+                    ? DataTarget.AttachToProcess(o.Pid, suspend: false)
+                    : DataTarget.CreateSnapshotAndAttach(o.Pid);
+
+            CollectUiParts(o, r);
 
             if (dt.ClrVersions.Length == 0)
             {
@@ -83,6 +91,7 @@ public static class CaptureEngine
                 ? first.CreateRuntime()
                 : first.CreateRuntime(o.DacPath);   // 内网离线时手工指定 dac，避开符号服务器
 
+            bool lockCountUnknown = false;
             foreach (ClrThread th in rt.Threads)
             {
                 // ClrMD 会把「未启动/已死」的 ClrThread 记录也枚举出来，判据就是 OSThreadId==0
@@ -100,11 +109,17 @@ public static class CaptureEngine
                     ManagedThreadId = th.ManagedThreadId,
                     IsGcThread = th.IsGc,
                     IsFinalizer = th.IsFinalizer,
-                    LockCount = th.LockCount,
                     Address = $"0x{th.Address:x16}",
                     StackBase = $"0x{th.StackBase:x16}",
                     StackLimit = $"0x{th.StackLimit:x16}",
                 };
+
+                // ClrMD 的 LockCount 是 uint，取不出真值时给 unchecked((uint)-1)（CoreCLR 上实测如此，连正持有
+                // monitor 的线程也是这个值）。原样输出的 4294967295 会被读成"这线程持有 42 亿把锁"，正是"没读到
+                // 伪装成真值"——按四态处理：字段缺席，并在 _meta 记一笔未读。
+                uint locks = th.LockCount;
+                if (locks == uint.MaxValue) lockCountUnknown = true;
+                else ti.LockCount = (int)locks;
 
                 if (th.CurrentException is ClrException ex)
                     ti.CurrentException = $"{ex.Type?.Name ?? "(无类型信息)"}  HRESULT=0x{ex.HResult:x8}";
@@ -128,6 +143,15 @@ public static class CaptureEngine
                 r.Threads.Add(ti);
             }
 
+            if (lockCountUnknown)
+            {
+                string m = "部分线程的 LockCount 取不出（ClrMD 给了 -1 哨兵），这些线程的输出里没有 LockCount 字段，别当成 0。" +
+                           (o.Attach ? " 另注意：attach 模式没停住目标，即使取到锁计数也高度不一致。" : "");
+                Log.Warning(m);
+                r.Warnings.Add(m);
+                r.Meta.Unread.Add("clr.lockCount");
+            }
+
             r.Warnings.Add($"活线程 {r.Threads.Count} 个、{r.Threads.Sum(t => t.Stack.Count)} 帧；" +
                            $"另有 {r.DeadThreadRecords} 条未启动/已死线程记录已跳过；" +
                            "栈按 ClrMD 报告顺序（栈顶在前），未过滤 runtime 内部帧。");
@@ -149,6 +173,14 @@ public static class CaptureEngine
         {
             dt?.Dispose();
         }
+    }
+
+    /// <summary>与位数无关的三块：GDI/USER 句柄数、Win32 窗口树、UIA 控件树。位数不匹配时也要单独跑一遍它们。</summary>
+    private static void CollectUiParts(CaptureOptions o, CaptureReport r)
+    {
+        Win32Ui.ResolveGuiResources(o, r);
+        if (o.Ui) { Stopwatch s = Stopwatch.StartNew(); Win32Ui.ResolveUi(o, r); r.Meta.UiMs = s.ElapsedMilliseconds; }
+        if (o.Uia) { Stopwatch s = Stopwatch.StartNew(); UiaWalker.Resolve(o, r); r.Meta.UiaMs = s.ElapsedMilliseconds; }
     }
 
     /// <summary>收尾统一入口：补 _meta 的覆盖率与 notApplicable、按 Redact 脱敏。日志与写 stdout 由前端做。</summary>

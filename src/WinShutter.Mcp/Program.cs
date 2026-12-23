@@ -16,6 +16,10 @@ internal static class Program
 {
     private static async Task<int> Main()
     {
+        // 控制台编码定成 UTF-8（宿主按 UTF-8 解日志与协议帧，重定向后默认的 ANSI 码页会把中文变成乱码）。
+        // 显式不要 BOM：stdio MCP 的 stdout 是帧通道，开头多三个字节就把第一条帧毁了。
+        Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+
         // stdio transport 一启动，stdout 就是 JSON-RPC 帧通道：本文件与引擎的诊断一律只写 stderr。
         // 级别固定 Info（MCP 场景没有 argv，--quiet/--verbose 那套是 CLI 前端的）。
         Log.Logger = new LoggerConfiguration()

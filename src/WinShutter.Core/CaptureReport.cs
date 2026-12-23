@@ -59,7 +59,9 @@ public sealed class ThreadInfo
     public int ManagedThreadId { get; set; }
     public bool IsGcThread { get; set; }
     public bool IsFinalizer { get; set; }
-    public uint LockCount { get; set; }
+    /// <summary>该线程当前持有几把托管锁（monitor）。取不出时字段缺席（见 _meta.unread 的 clr.lockCount），
+    /// 不是 0——ClrMD 在这档给的是 -1 哨兵，转成无符号会显示成 4294967295。</summary>
+    public int? LockCount { get; set; }
     public string Address { get; set; } = "";
     public string? CurrentException { get; set; }
     public string StackBase { get; set; } = "";

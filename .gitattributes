@@ -1,0 +1,9 @@
+# 仓库内一律 LF，检出也保持 LF：工具的输出与 golden 比对都对换行敏感，
+# 让 core.autocrlf 按机器改行会让"同一发采集"在不同人的工作区里字节不同。
+* text=auto eol=lf
+
+*.dll binary
+*.exe binary
+*.pdb binary
+*.dmp binary
+*.png binary
