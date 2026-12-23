@@ -10,14 +10,6 @@ namespace AttnSoft.WinShutter.Core;
 /// </summary>
 internal static class Win32Ui
 {
-    private const ushort IMAGE_FILE_MACHINE_UNKNOWN = 0;
-    private const ushort IMAGE_FILE_MACHINE_I386 = 0x014c;
-    private const ushort IMAGE_FILE_MACHINE_AMD64 = 0x8664;
-    private const ushort IMAGE_FILE_MACHINE_ARM64 = 0xAA64;
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern bool IsWow64Process2(IntPtr process, out ushort processMachine, out ushort nativeMachine);
-
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetGuiResources(IntPtr process, uint flags);
 
@@ -45,35 +37,27 @@ internal static class Win32Ui
     private const uint GR_GDIOBJECTS_PEAK = 2;
     private const uint GR_USEROBJECTS_PEAK = 4;
 
-    /// <summary>进程位数：attach 问操作系统，dump 只能由调用方告知（ClrMD 4.x 的 DataTarget 不暴露该信息）。</summary>
+    /// <summary>活目标的位数问操作系统（见 <see cref="ProcessProbe"/>，只要最小权利句柄），dump 只能由调用方告知
+    /// （ClrMD 4.x 的 DataTarget 不暴露该信息）。读不到返回 0，调用方按 "unknown" 处理。</summary>
     public static int ResolveTargetPtr(CaptureOptions o)
     {
         if (o.DumpPath is not null)
             return o.Arch switch { "x86" => 4, "x64" => 8, _ => 0 };
 
-        try
+        int? ptr = ProcessProbe.Bitness(o.Pid);
+        if (ptr is null)
         {
-            using Process p = Process.GetProcessById(o.Pid);
-            // IsWow64Process2 的语义（实测踩到）：目标与系统同位数（非 WOW64）时 processMachine 返回
-            // IMAGE_FILE_MACHINE_UNKNOWN，此时目标位数等于系统位数，必须用 nativeMachine 兜底，
-            // 否则 64 位目标一律被误判为"unknown"。
-            if (IsWow64Process2(p.Handle, out ushort processMachine, out ushort nativeMachine))
-            {
-                ushort m = processMachine != IMAGE_FILE_MACHINE_UNKNOWN ? processMachine : nativeMachine;
-                return m switch
-                {
-                    IMAGE_FILE_MACHINE_AMD64 or IMAGE_FILE_MACHINE_ARM64 => 8,
-                    IMAGE_FILE_MACHINE_I386 => 4,
-                    _ => 0,
-                };
-            }
+            // 同样是"读不到位数"，出路完全相反：进程根本不在（提权没用）vs 在但完整性级别更高。
+            // pid 不存在属于调用方指错了目标，走一行提示，不让后面的 ClrMD 抛裸栈（含本机路径）。
+            bool alive;
+            try { using Process p = Process.GetProcessById(o.Pid); alive = true; }
+            catch (ArgumentException) { alive = false; }
+            if (!alive)
+                throw new TargetLookupException($"pid={o.Pid} 已不存在（进程没在跑，或 pid 填错／已退出）");
+            Log.Warning("读不到 pid={Pid} 的位数——多半是目标以更高完整性级别运行（管理员），本工具不是；" +
+                        "请用管理员身份再起一个工具。", o.Pid);
         }
-        catch (Exception e)
-        {
-            Log.Warning("读取目标位数失败（不影响取栈）: {Type}: {Message}", e.GetType().Name, e.Message);
-        }
-
-        return 0;
+        return ptr ?? 0;
     }
 
     /// <summary>

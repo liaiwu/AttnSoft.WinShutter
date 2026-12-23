@@ -19,7 +19,8 @@ internal static class CaptureTool
 
     /// <summary>工具共用的说明走 server instructions，不塞进工具描述里复述。</summary>
     public const string ServerInstructions =
-        "winshutter 只读取证运行中的 .NET 桌面进程：托管线程与调用栈、锁数与当前异常、GDI/USER 句柄数（含峰值）、"
+        "winshutter 有两个工具：`targets` 先发现（列出可采进程，不挂起任何进程），`capture` 再采一份快照。\n"
+        + "只读取证运行中的 .NET 桌面进程：托管线程与调用栈、锁数与当前异常、GDI/USER 句柄数（含峰值）、"
         + "Win32 窗口树、UIA 控件树。它不是调试器——不下断点、不单步、不写目标内存。\n"
         + "读结果时先分辨\"真没有\"和\"没读到\"：_meta.unread 是这次没取的能力，_meta.notApplicable 是当前模式给不了"
         + "（dump 没有窗口树、没有句柄数），字段里的空串是\"取到了，确实是空\"。\n"
@@ -70,11 +71,18 @@ internal static class CaptureTool
     public static McpServerHandlers CreateHandlers() => new()
     {
         ListToolsHandler = (request, cancellationToken) =>
-            new ValueTask<ListToolsResult>(new ListToolsResult { Tools = [Definition] }),
+            new ValueTask<ListToolsResult>(new ListToolsResult { Tools = [Definition, TargetsTool.Definition] }),
 
         CallToolHandler = (request, cancellationToken) =>
-            new ValueTask<CallToolResult>(Run(request?.Params)),
+            new ValueTask<CallToolResult>(Dispatch(request?.Params)),
     };
+
+    private static CallToolResult Dispatch(CallToolRequestParams? request)
+    {
+        if (request is null) return Fail("缺少请求");
+        if (TargetsTool.Handles(request.Name)) return TargetsTool.Run(request.Arguments);
+        return Run(request);
+    }
 
     private static CallToolResult Run(CallToolRequestParams? request)
     {
@@ -121,12 +129,12 @@ internal static class CaptureTool
         }
     }
 
-    private static CallToolResult Ok(string json) => new()
+    internal static CallToolResult Ok(string json) => new()
     {
         Content = [new TextContentBlock { Text = json }],
     };
 
-    private static CallToolResult Fail(string message) => new()
+    internal static CallToolResult Fail(string message) => new()
     {
         IsError = true,
         Content = [new TextContentBlock { Text = message }],
@@ -158,5 +166,5 @@ internal static class CaptureTool
         };
     }
 
-    private static JsonElement ParseSchema(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    internal static JsonElement ParseSchema(string json) => JsonDocument.Parse(json).RootElement.Clone();
 }

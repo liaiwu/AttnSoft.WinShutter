@@ -29,6 +29,17 @@ internal static class Program
         Log.Logger = ConfigureLog(a, runId);
         try
         {
+            // 发现模式：只列候选目标，不碰任何进程（不挂起、不读内存），所以放在 Capture 之前独立返回。
+            if (a.List)
+            {
+                // 主窗标题默认明文：这些信息在任务栏和窗口上本来就看得见，列出来不算泄漏。
+                // 红线在"入库／贴进工单"那一刻——那时用 --redact 抹标题（其余字段都留着）。
+                if (!a.Redact)
+                    Log.Debug("本次未抹主窗标题（本地可见信息）；要外发或入库请加 --redact。");
+                Console.Write(CaptureJson.SerializeTargets(TargetScanner.Scan(a.ListAll, a.Redact)) + "\n");
+                return 0;
+            }
+
             CaptureReport r = CaptureEngine.Capture(new CaptureOptions
             {
                 Pid = a.Pid,
@@ -68,6 +79,7 @@ internal static class Program
     private const string Usage =
         "用法: WinShutter (--pid <n> | --name <进程名>) [选项]\n" +
         "      WinShutter --dump <crash.dmp> [--arch x86|x64]\n" +
+        "      WinShutter --list [--list-all] [--redact]   列出候选目标（pid/位数/是否 .NET/窗口标题/工作集），不碰进程；--redact 抹标题\n" +
         "  选项: --attach | --ui | --uia | --dac <mscordacwks.dll> | --redact\n" +
         "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错，请改用 --pid\n" +
         "  日志: --quiet(仅警告+) | --verbose(调试) | --log-json(JSONL) | --log-file <path>\n" +
@@ -152,6 +164,8 @@ internal static class Program
                     break;
                 }
                 case "--attach": a.Attach = true; break;
+                case "--list": a.List = true; break;
+                case "--list-all": a.List = true; a.ListAll = true; break;
                 case "--ui": a.Ui = true; break;
                 case "--uia": a.Uia = true; break;
                 case "--redact": a.Redact = true; break;
@@ -167,6 +181,17 @@ internal static class Program
                 case "--verbose": a.Verbosity = Level.Debug; break;
                 default: err = $"无法识别的参数: {argv[i]}"; return false;
             }
+        }
+
+        if (a.List)
+        {
+            // 发现模式跟这些选项毫无关系。必须报错而不是忽略——"--redact 被静默吞掉"就是这么来的：
+            // 参数收了、什么也没做，调用方以为生效了就把结果外发了。
+            if (a.Pid > 0 || a.ProcessName is not null || a.DumpPath is not null)
+            { err = "--list 不接受目标参数——它就是用来找目标的"; return false; }
+            if (a.Ui || a.Uia || a.Attach || a.DacPath is not null || a.Arch is not null)
+            { err = "--list 不接受 --ui/--uia/--attach/--dac/--arch（那是采集时的开关）"; return false; }
+            return true;
         }
 
         bool hasPid = a.Pid > 0, hasName = a.ProcessName is not null, hasDump = a.DumpPath is not null;
@@ -189,6 +214,8 @@ internal static class Program
         public bool Attach;
         public bool Ui;
         public bool Uia;
+        public bool List;       // 发现模式：只列候选目标，不采集
+        public bool ListAll;    // 连"无窗且非 .NET"的系统噪声一起列
         public bool Redact;     // 抹 Text/Name 等自由文本 PII（结果与日志一起脱敏）
         public bool LogJson;    // 运行日志走 JSONL（一行一事件），否则人类可读文本
         public string? LogFile; // 运行日志同时写文件（默认只 stderr）

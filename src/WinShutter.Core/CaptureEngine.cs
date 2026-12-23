@@ -173,6 +173,14 @@ public static class CaptureEngine
             Log.Error("WinShutter 失败: {Message}", e.Message);
             throw;
         }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 5)   // ERROR_ACCESS_DENIED
+        {
+            // 目标以更高完整性级别运行（管理员）。这是换台 shell 就能解决的事，不是崩溃：
+            // 堆栈里既没有原因也没有出路，而且会把开发机绝对路径带到使用者机器上。
+            Log.Error("打开目标进程被拒（Win32 错误 5＝拒绝访问）：目标多半以管理员身份运行，而本工具不是 → " +
+                      "用管理员身份再起一个；先用 --list 看目标位数，x86 目标要 win-x86 那份产物。");
+            throw;
+        }
         catch (Exception e)
         {
             Log.Fatal(e, "WinShutter 失败: {Type}", e.GetType().Name);
@@ -292,10 +300,10 @@ public static class CaptureEngine
             List<Process> unknown = [];
             foreach (Process p in ps)
             {
-                switch (LooksManaged(p))
+                switch (ProcessProbe.IsManaged(p))
                 {
-                    case ManagedLook.Yes: managed.Add(p); break;
-                    case ManagedLook.Unknown: unknown.Add(p); break;
+                    case true: managed.Add(p); break;
+                    case null: unknown.Add(p); break;
                 }
             }
 
@@ -320,31 +328,6 @@ public static class CaptureEngine
         finally
         {
             foreach (Process p in ps) p.Dispose();
-        }
-    }
-
-    private enum ManagedLook { Yes, No, Unknown }
-
-    /// <summary>靠已加载模块判是否有 CLR：.NET Core 是 coreclr.dll，Framework 是 clr.dll/mscorwks.dll（另有 mscoree.dll shim）。
-    /// 只读 Toolhelp 模块快照，不挂起目标；枚举失败（权限/退出）返回 Unknown，不冒充"不是 .NET"。</summary>
-    private static ManagedLook LooksManaged(Process p)
-    {
-        try
-        {
-            foreach (ProcessModule m in p.Modules)
-            {
-                string? n = m.ModuleName;
-                if (n.Equals("coreclr.dll", StringComparison.OrdinalIgnoreCase)
-                    || n.Equals("clr.dll", StringComparison.OrdinalIgnoreCase)
-                    || n.Equals("mscorwks.dll", StringComparison.OrdinalIgnoreCase)
-                    || n.Equals("mscoree.dll", StringComparison.OrdinalIgnoreCase))
-                    return ManagedLook.Yes;
-            }
-            return ManagedLook.No;
-        }
-        catch
-        {
-            return ManagedLook.Unknown;
         }
     }
 

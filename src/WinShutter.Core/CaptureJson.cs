@@ -20,4 +20,7 @@ public static class CaptureJson
     };
 
     public static string Serialize(CaptureReport report) => JsonSerializer.Serialize(report, Options);
+
+    /// <summary>候选目标枚举的结果，走同一份序列化配置（同一套"缺席＝读不到"与 LF 约定）。</summary>
+    public static string SerializeTargets(TargetReport report) => JsonSerializer.Serialize(report, Options);
 }
