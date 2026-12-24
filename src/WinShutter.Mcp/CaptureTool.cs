@@ -15,7 +15,7 @@ internal static class CaptureTool
     public const string Name = "capture";
 
     private static readonly HashSet<string> AllowedArgs =
-        new(["pid", "name", "dump", "arch", "dac", "attach", "ui", "uia", "redact"], StringComparer.Ordinal);
+        new(["pid", "name", "dump", "arch", "dac", "attach", "ui", "uia", "values", "redact"], StringComparer.Ordinal);
 
     /// <summary>工具共用的说明走 server instructions，不塞进工具描述里复述。</summary>
     public const string ServerInstructions =
@@ -37,6 +37,8 @@ internal static class CaptureTool
             + "ui=Win32 窗口树（快、零打扰，含祖先链算出的真可见性）；uia=UIA 控件树（慢一个数量级，"
             + "多给控件真名 AutomationId、界面文字、菜单项与表格列头，节点带 NativeHwnd）。默认都不开。\n"
             + "attach=true 用不挂起模式：不打扰目标，但绝大多数线程栈会是空的，只适合看\"卡死瞬间主线程在干什么\"。\n"
+            + "values=true 走值层：editors 给每个编辑器的值（带读取状态，别把「没读到」当「空」），tables 给网格背后的数据表（行列都是数据源那一层）；"
+            + "值与界面节点的配对键是 HWND。外发或入库前必须带 redact=true——值层是业务数据最大的一处。\n"
             + "位数与目标不匹配时不抛错也不伪装成完整结果：正常返回但 ArchitectureMatch=false、只有句柄数与控件树、"
             + "Warnings 说明原因、_meta.unread 含 clr.threads。dac 取不到、进程不存在这类才直接报错。",
         InputSchema = ParseSchema(InputSchemaJson),
@@ -62,7 +64,8 @@ internal static class CaptureTool
         "attach":  { "type": "boolean", "description": "true=不挂起附加（栈可能不全），false=默认的一致性快照。" },
         "ui":    { "type": "boolean", "description": "采 Win32 窗口树。" },
         "uia":   { "type": "boolean", "description": "采 UIA 控件树。" },
-        "redact":{ "type": "boolean", "description": "抹掉窗口文本与 UIA Name 等自由文本，留结构、真名、句柄、矩形。" }
+        "values":{ "type": "boolean", "description": "值层：读编辑器控件的值（托管侧存值字段，不是 UIA 显示文本）与网格背后的数据表（行×列，按网格自己的数据源认归属）。要扫一遍托管堆，跟线程共用同一份快照，不额外挂起目标。" },
+        "redact":{ "type": "boolean", "description": "抹掉窗口文本、UIA Name、编辑器值与表格单元格的值等自由文本，留结构、真名、句柄、矩形。" }
       },
       "additionalProperties": false
     }
@@ -109,6 +112,7 @@ internal static class CaptureTool
                 Attach = ReadBool(request.Arguments, "attach"),
                 Ui = ReadBool(request.Arguments, "ui"),
                 Uia = ReadBool(request.Arguments, "uia"),
+                Values = ReadBool(request.Arguments, "values"),
                 Redact = ReadBool(request.Arguments, "redact"),
                 RunId = runId,
             });

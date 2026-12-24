@@ -50,6 +50,24 @@
 - 窗口文本不是值的来源： DevExpress 的编辑器基本不走 `WM_GETTEXT`。
 - **真名 ↔ 托管值的连接键是 HWND**：UIA 节点的 `NativeHwnd` 与从 `Control` 挖出的句柄一跳相等（实测多组全等）。配不上不等于读错——未激活页里的控件根本不进 UIA 树。
 
+## 值层（2026-12-24 落地并实测）
+- **一次堆枚举够拿三样**（编辑器、网格连同它的数据源地址、DataRow 按 `_table` 归组）。旧探针跑两趟堆是"先按表名筛表"逼出来的假需求——按地址归组不要求表先被扫到。
+- **网格的数据源就是 `DataSource`，但它在哪儿要看框架**：DevExpress 的挂在 `GridControl` 上（`GridView` 是组件不是 Control，从 Control 派生对象里根本扫不到它）；WinForms 的 `DataGridView` 在 modern .NET 把字段藏进包装对象，net10 实测是 `<DataConnection>k__BackingField` → `<DataSource>k__BackingField`。ClrMD 调不了属性，只能读支撑字段，所以这两条路都得留。
+- **空单元格有两副面孔**：引用类型列（string/object）看数组元素本身是不是 null／`DBNull`；值类型列（int/decimal/DateTime/bool）在数组里存的是**默认值**，真空值记在 `DataStorage._dbNullBits` 那张位图上。漏读位图会把 NULL 报成 `0`——等于凭空造一个数。
+- **位图本体的字宽跨框架不同**：net10 是 `BitArray._array:Byte[]`（8 位一字），4.8 是 `m_array:Int32[]`（32 位一字）。按**数组元素类型**决定位移量，不按框架版本猜。
+- **modern .NET 的 `Control.Name` 不是明面字段**（net10 实测 Control 链上只有 `<Properties>k__BackingField`，Name 收在属性袋里），所以托管侧的控件真名**只能从站点 `_site` 取**，运行时创建的控件读不到。这不是缺陷：它的名字在 UIA 节点的 `AutomationId` 里，按 HWND 一跳配上即可（靶上实测 4/4）。
+- **三棵树的句柄形态不统一**：Win32 的 `UiNode.Hwnd` 是 `"0x…" **字符串**，UIA 的 `NativeHwnd` 与值层的 `EditorInfo.Hwnd` 是**整数**。配对时要换算，别以为配不上。（沿用既有契约，没为值层去改 Win32 那侧。）
+- **没解的类型显式说，不静默给空**：Guid 一类没有专用 storage 的列落到 `ObjectStorage`，值标 `«不会解»` 并进该表的 `Unread`；`--redact` 时这两个记号（`«不会解»`／`«没读到»`）**原样保留**——抹掉它等于把"这一格没取到"的证据销毁，使用者就分不清"脱敏后的值"和"没读到的值"。
+- **只报有网格指向的表**：真实进程堆上躺着几十张查表源/缓存表（实测 43 张候选表里只有几张是界面的），全打出来会淹掉结果；它们的总数进 `_meta.values.tablesSeen`，细节不出。
+- **值层的上限是四道闸**：编辑器 2000、表 40、列 300、每表行 200（实测真实网格 9 行 × 65 列、单据页 88 个编辑器）。超了写进 `Warnings` 与 `_meta.values.truncated`，不静默截。
+- **值层在线程那一趟的同一份快照上跑**，不额外挂起目标；位数不匹配时跟线程一起跳，`_meta.unread` 记 `values.editors`／`values.tables`（实测 x86 产物打 x64 靶：exit 4、无裸栈、窗口树照常）。
+- **读取档命中必须回显**：`_meta.values.fields` 给出每个槽位实际用的字段名，找过而没命中的标 `(未命中)`；靶上实测 20 个被查槽位里 19 个命中、`ctlhandledirect` 记 `(未命中)`（net10 走 `_window` 包装形态，预期如此）。判错档会静默出歪数据，所以这块跟着结果走，不能只在日志里说。
+- **`fields` 是"槽位 → 字段名数组"**（去重、Ordinal 排序）：同一槽位在不同类型上可以各命中一档——靶上同时放 DevExpress 形状的网格（直读 `dataSource`）与 `DataGridView`（`<DataSource>k__BackingField`），`gridsource` 就该出两个名字；只留一个等于把另一条档说假。没用上的槽位不出现，找过而一个都没命中的是 `["(未命中)"]`。
+- **编辑器是"收齐 → 排序 → 再截"**：截断若发生在堆枚举里（先到先留 2000），同一进程两发会各留一半，`--watch` 的 diff 凭空多出删增。靶上 `--many 2050` 实测：识别 2054、报出 2000、两发序列全等，`truncated` 与 `Warnings` 都带总数。
+- **靶子里冒充第三方类型不能用 `file` 修饰**：`file class` 会被编译器改名（同一个靶里的 `FakeEdit` 运行时全名是 `<Program>F14…__FakeEdit`），而值层认网格靠的正是"全名等于 `DevExpress.XtraGrid.GridControl`"，加了 `file` 就永远匹配不上。
+- **`--values` 在 dump 上没加闸也没测**：ClrMD 读堆这条路 dump 本来就给得了（见〈三条采集路〉表），所以刻意不拦，留给 `read-from-dump` 那一发实测；届时注意 dump 里没有活界面树，HWND 配对这一跳给不了。
+- **未验**：候选名里 .NET Framework 那一档是照旧实测登记的，本地没有 Framework 靶，没在活进程上复核；装箱枚举只给底层整数（成员名要读枚举元数据）。
+
 ## 输出契约
 - **四态必须长得不一样：真值 / 空串 / 未读 / 不适用。** 没去取＝`unread` 或字段缺席＋`_meta` 记一笔；取了确认是空＝`""`；该模式给不了＝`notApplicable`。**绝不让"没读"伪装成"空"。**
 - `LockCount`：ClrMD 在 CoreCLR 上给不出锁计数，返回 `unchecked((uint)-1)`，实测连正持有 monitor 的线程也一样。按未读处理——字段缺席 ＋ `_meta.unread: clr.lockCount` ＋ 一条 warning；原样输出会显示成 `4294967295`，读起来像"这线程有 42 亿把锁"。`--attach` 模式另加一句"即使取到也不可信"（ClrMD 文档明写不停住就高度不一致）。

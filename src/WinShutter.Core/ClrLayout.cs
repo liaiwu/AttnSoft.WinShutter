@@ -1,0 +1,341 @@
+using System.Globalization;
+using Microsoft.Diagnostics.Runtime;
+using Serilog;
+
+namespace AttnSoft.WinShutter.Core;
+
+/// <summary>
+/// 托管私有字段的「读取档」：每个逻辑槽位留一串候选名，命中哪个记哪个，并回显到 <c>_meta.values.fields</c>。
+/// 为什么必须带候选名而不是写死一个：同一条链在 .NET Framework 与 modern .NET 上名字不同
+/// （4.8 是 parent/columnCollection/values/newRecord，Core 起整条带下划线），
+/// 而 DataGridView 在 modern .NET 还把 DataSource 挪进了 DataConnection 包装对象（net10 实测）。
+/// <b>取错字段名是静默失败</b>——整批数据丢掉、不报错、结果看着像"这进程里没有这些东西"，
+/// 判错档比读不到更危险，所以命中情况必须让使用者看见。
+/// 候选名一律先用 <c>test/FieldProbe</c> 从活进程元数据打出来再登记，不凭记忆猜。
+/// </summary>
+internal sealed class ClrLayout
+{
+    public enum Slot
+    {
+        CtlSite, SiteName, CtlHandleDirect, CtlHandleWrap, HandleInWrap,
+        EditValue, FieldName,
+        GridSource, GridWrap,
+        TableName, TableColumns, ColList, ListItems, ColName, ColStorage, StorageValues,
+        RowTable, RowRecord, BitsMap, BitsData,
+    }
+
+    private static readonly Dictionary<Slot, string[]> Names = new()
+    {
+        // Control 的站点（设计期创建的控件才有）：modern .NET 的 Control.Name 收在 PropertyStore 里、
+        // 不是明面字段（net10 实测只看到 <Properties>k__BackingField），所以真名这条只能从站点取，
+        // 运行时创建的控件读不到 Name——它靠 HWND 跟 UIA 节点的 AutomationId 配。
+        [Slot.CtlSite] = ["site", "_site"],
+        [Slot.SiteName] = ["name", "_name", "nameValue"],
+        // WinForms 句柄三代：① Control.windowHandle 直接是 IntPtr（老式）
+        // ② window 是包装对象，里面是裸 nint handle（4.8 / Core 3.1–7）
+        // ③ _window 是包装对象，里面是 CsWin32 的 HWND 结构体（Core 8+，内含单个 nint）
+        [Slot.CtlHandleDirect] = ["windowHandle"],
+        [Slot.CtlHandleWrap] = ["window", "_window"],
+        [Slot.HandleInWrap] = ["_hwnd", "handle", "_handle", "windowHandle", "<HWND>k__BackingField"],
+        // DevExpress BaseEdit 的存值字段（DX 源码里 getter 就是 return fEditValue，无间接层）
+        [Slot.EditValue] = ["fEditValue"],
+        [Slot.FieldName] = ["<FieldName>k__BackingField", "FieldName", "fieldName", "_fieldName"],
+        [Slot.GridSource] = ["dataSource", "_dataSource", "dataSourceValue", "<DataSource>k__BackingField"],
+        [Slot.GridWrap] = ["<DataConnection>k__BackingField", "dataConnection", "_dataConnection"],
+        [Slot.TableName] = ["tableName", "_tableName"],
+        [Slot.TableColumns] = ["columnCollection", "_columnCollection"],
+        [Slot.ColList] = ["_list", "columns", "_columns", "list", "innerList"],
+        [Slot.ListItems] = ["_items", "items", "array"],
+        [Slot.ColName] = ["_columnName", "columnName"],
+        [Slot.ColStorage] = ["_storage", "storage"],
+        [Slot.StorageValues] = ["values", "_values"],
+        [Slot.RowTable] = ["_table", "table"],
+        // 4.8 的 DataRow 没有 _record（那是 DataRowBuilder 上的名字），值分 newRecord/oldRecord/tempRecord 三槽
+        [Slot.RowRecord] = ["newRecord", "_newRecord", "_record"],
+        // 值类型列的空值不占数组元素，记在这张位图上；位图本体 net10 是 _array:Byte[]，4.8 是 m_array:Int32[]
+        [Slot.BitsMap] = ["_dbNullBits", "dbNullBits"],
+        [Slot.BitsData] = ["_array", "m_array"],
+    };
+
+    private readonly Dictionary<string, ClrInstanceField?> _fields = [];
+    private readonly Dictionary<string, bool> _derives = [];
+    private readonly HashSet<string> _warned = [];
+    private readonly HashSet<Slot> _looked = [];
+
+    /// todo(claude): 候选名里 Framework（无下划线那一档）是照旧实测登记的，本地没有 .NET Framework 靶，未在活进程上复核。
+
+    private readonly Dictionary<string, SortedSet<string>> _hit = new(StringComparer.Ordinal);
+
+    /// <summary>槽位 → 这次命中的**全部**字段名（去重、按 Ordinal 排序）。用数组而不是单个名字，是因为同一槽位
+    /// 在不同类型上可以各命中一档：一个进程里同时有 DevExpress 网格（直读 <c>dataSource</c>）与 WinForms 的
+    /// <c>DataGridView</c>（<c>&lt;DataSource&gt;k__BackingField</c>）时，只留一个就把"到底按哪条档读的"说假了。
+    /// 找过但一次都没命中的槽位是 <c>["(未命中)"]</c>；**这次没用上的槽位不写**，免得"没用到"被读成"档对不上"。</summary>
+    public Dictionary<string, List<string>> Hit
+        => _hit.ToDictionary(kv => kv.Key, kv => kv.Value.ToList(), StringComparer.Ordinal);
+
+    private void AddHit(string key, string name)
+    {
+        if (!_hit.TryGetValue(key, out SortedSet<string>? set)) _hit[key] = set = new(StringComparer.Ordinal);
+        set.Add(name);
+    }
+
+    /// <summary>采集结束时调一次：把"找过、一次都没命中"的槽位显式标出来。必须放在所有 Find 之后
+    /// （建表阶段才查的那几档也要算进来）。</summary>
+    public void MarkMisses()
+    {
+        foreach (Slot s in _looked)
+            if (!_hit.ContainsKey(Key(s))) AddHit(Key(s), "(未命中)");
+    }
+
+    private static string Key(Slot s) => s.ToString().ToLowerInvariant();
+
+    /// <summary>沿基类链按候选名找实例字段（先派生后基类）。命中即记档；找不到返回 null。</summary>
+    public ClrInstanceField? Find(Slot slot, ClrType? t)
+    {
+        if (t is null) return null;
+        _looked.Add(slot);
+        string key = (t.Name ?? "?") + "|" + slot;
+        if (_fields.TryGetValue(key, out ClrInstanceField? cached)) return cached;
+
+        ClrInstanceField? hit = null;
+        for (ClrType? b = t; b is not null && hit is null; b = b.BaseType)
+        {
+            List<ClrInstanceField> fs;
+            try { fs = [.. b.Fields]; } catch { continue; }   // 个别类型元数据读不出，跳过这一层
+            foreach (string n in Names[slot])
+                if (fs.FirstOrDefault(f => f.Name == n) is ClrInstanceField h) { hit = h; break; }
+        }
+        _fields[key] = hit;
+        if (hit is not null) AddHit(Key(slot), hit.Name ?? "?");
+        return hit;
+    }
+
+    /// <summary>某类型（含基类链）的真实实例字段名——字段找不到时用它把现场摊出来，一次看清，不靠猜第二轮。</summary>
+    public static string FieldNames(ClrType? t, int cap = 40)
+    {
+        if (t is null) return "(类型读不出)";
+        List<string> all = [];
+        for (ClrType? b = t; b is not null; b = b.BaseType)
+        {
+            try { foreach (ClrInstanceField f in b.Fields) all.Add($"{f.Name}:{f.Type?.Name ?? "?"}"); }
+            catch { break; }
+            if (all.Count >= cap) break;
+        }
+        return string.Join(", ", all);
+    }
+
+    /// <summary>是不是从某个基类派生（按基类全名比）。按类型名缓存：堆枚举里同一类型会命中成千上万次。</summary>
+    public bool DerivesFrom(ClrType? t, string baseFullName)
+    {
+        if (t?.Name is not string leaf) return false;
+        string key = leaf + "|" + baseFullName;
+        if (_derives.TryGetValue(key, out bool v)) return v;
+
+        bool hit = false;
+        try { for (ClrType? b = t; b is not null; b = b.BaseType) if (b.Name == baseFullName) { hit = true; break; } }
+        catch { }
+        return _derives[key] = hit;
+    }
+
+    /// <summary>取 Control 的原生窗口句柄，认三代存法。0＝该控件的原生句柄本就未创建（真实状态，不是读不到）；
+    /// null＝连候选字段都没认出来（没见过的新 BCL 形状，必须响，不能混进"没有句柄"那一堆）。</summary>
+    public ulong? HandleOf(ClrObject ctl)
+    {
+        ClrType? t = ctl.Type;
+        bool sawDirectZero = false;
+        if (Find(Slot.CtlHandleDirect, t) is ClrInstanceField direct)
+        {
+            // 直读到 0 不就地返回：老形状里"没有"可能是这层压根没建句柄，也可能是这条路径不对，
+            // 继续往下试包装对象那条（旧实测就是这么落地的，别改成语义更强的早退）。
+            try
+            {
+                ulong dv = (ulong)direct.Read<nint>(ctl.Address, false);
+                if (dv != 0) return dv;
+                sawDirectZero = true;
+            }
+            catch { }
+        }
+        if (Find(Slot.CtlHandleWrap, t) is not ClrInstanceField winF)
+            return sawDirectZero ? 0 : null;   // direct 字段存在且值为 0＝确实没建句柄，不是布局不认识
+        ClrObject w;
+        try { w = winF.ReadObject(ctl.Address, false); } catch { return null; }
+        // 包装对象字段在、值为空：句柄本来就没创建（真实状态），按 0 报；不能算成"布局里有没认出的字段"。
+        if (w.IsNull || w.Type is null) return 0;
+
+        _looked.Add(Slot.HandleInWrap);
+        bool sawCandidate = false;
+        string? zeroCandidate = null;
+        foreach (string cand in Names[Slot.HandleInWrap])
+        {
+            ClrInstanceField? hf = FindFieldRaw(w.Type, cand);
+            if (hf is null) continue;
+            try
+            {
+                ulong v = (ulong)hf.Read<nint>(w.Address, false);
+                if (v != 0) { AddHit("handleinwrap", cand); return v; }   // 键名与 Find 的记法一致（槽位小写）
+                sawCandidate = true;   // 字段在、值是 0：原生句柄确实没创建
+                zeroCandidate ??= cand;
+            }
+            catch { }
+        }
+        if (sawCandidate && zeroCandidate is not null) AddHit("handleinwrap", zeroCandidate);
+        if (!sawCandidate && _warned.Add("hwndlayout"))
+            Log.Warning("{WrapType} 的 {Wrap} 包装对象里找不到句柄字段，它的真实字段：{Fields}",
+                w.Type.Name, winF.Name, FieldNames(w.Type));
+        return sawCandidate ? 0 : null;
+    }
+
+    public string ReadString(ClrInstanceField? f, ClrObject o)
+    {
+        if (f is null) return "";
+        try { return f.ReadString(o.Address, false) ?? ""; } catch { return ""; }
+    }
+
+    /// <summary>堆对象 → 可读文本 + 类型名 + 状态。四态在这里分死：value / null / dbnull / unsupported。</summary>
+    public (string? Text, string Type, string State, string? Note) ShowValue(ClrObject o)
+    {
+        if (o.IsNull) return (null, "", "null", null);
+        string tn = o.Type?.Name ?? "?";
+        if (tn == "System.DBNull") return (null, tn, "dbnull", null);
+        if (tn == "System.String") return ((string?)o ?? "", tn, "value", null);
+
+        if (o.IsBoxedValue)
+        {
+            // 编辑器的值多半是装箱的 DateTime/int/decimal，这些必须自己解出来，不能推给"不支持"
+            // 日期这一档不走泛型：契约里日期一律 yyyy-MM-dd HH:mm:ss，"G" 会出成 12/23/2026 07:47:30
+            if (tn.EndsWith("DateTime", StringComparison.Ordinal))
+            {
+                try { return (o.ReadBoxedValue<DateTime>().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), tn, "value", null); } catch { }
+            }
+            if (tn.EndsWith("Decimal", StringComparison.Ordinal) && TryBoxed<decimal>(o, out string m)) return (m, tn, "value", null);
+            if (tn.EndsWith("Double", StringComparison.Ordinal) && TryBoxed<double>(o, out string g)) return (g, tn, "value", null);
+            if (tn.EndsWith("Single", StringComparison.Ordinal) && TryBoxed<float>(o, out string f)) return (f, tn, "value", null);
+            if (tn.EndsWith("Boolean", StringComparison.Ordinal))
+            {
+                try { return (o.ReadBoxedValue<bool>().ToString().ToLowerInvariant(), tn, "value", null); } catch { }
+            }
+            if (tn.EndsWith("Int32", StringComparison.Ordinal) && TryBoxed<int>(o, out string i)) return (i, tn, "value", null);
+            if (tn.EndsWith("Int64", StringComparison.Ordinal) && TryBoxed<long>(o, out string l)) return (l, tn, "value", null);
+            if (tn.EndsWith("Int16", StringComparison.Ordinal) && TryBoxed<short>(o, out string s)) return (s, tn, "value", null);
+            if (tn.EndsWith("Byte", StringComparison.Ordinal) && TryBoxed<byte>(o, out string y)) return (y, tn, "value", null);
+            // 装箱枚举（CheckEdit 的值就是）：底层整数读得到，成员名要读枚举元数据，本档不给。
+            // 宁可显式说"不会解"并给到底层数，也不把 1 写成某个成员名——那是编造。（这一档本地无 DevExpress 靶，未实测）
+            ClrInstanceField? v = o.Type is null ? null : FindFieldRaw(o.Type, "value__");
+            if (v is not null)
+            {
+                try { return (null, tn, "unsupported", $"这一档不解枚举成员名，按底层整数读到 {v.Read<int>(o.Address, false).ToString(CultureInfo.InvariantCulture)}"); }
+                catch { }
+            }
+            return (null, tn, "unsupported", null);
+        }
+        return (null, tn, "unsupported", null);
+    }
+
+    private static bool TryBoxed<T>(ClrObject o, out string text) where T : unmanaged, IFormattable
+    {
+        try { text = o.ReadBoxedValue<T>().ToString("G", CultureInfo.InvariantCulture); return true; }
+        catch { text = ""; return false; }
+    }
+
+    /// <summary>网格单元格：storage 的 values 是**按 record 下标的带类型数组**（String[]、int[]、DateTime[]…），
+    /// 不是 object[]，所以按元素类型分开读。空值两样：引用类型列直接是 null 元素，值类型列靠 _dbNullBits 位图——
+    /// 漏了位图就会把 NULL 报成 0，等于凭空造数。</summary>
+    public (string? Text, string State) ReadCell(ClrObject storage, int record)
+    {
+        if (storage.IsNull || storage.Type is null) return (null, "unread");
+        if (IsNullCell(storage, record)) return (null, "dbnull");
+        if (Find(Slot.StorageValues, storage.Type) is not ClrInstanceField vf)
+            return (null, "unread");   // 这一档连 values 都不认得，交给调用方记进"没读到"，别给空串
+        ClrObject va;
+        try { va = vf.ReadObject(storage.Address, false); } catch { return (null, "unread"); }
+        if (va.IsNull || !va.IsArray) return (null, "unread");
+        ClrArray arr = va.AsArray();
+        if (record < 0 || record >= arr.Length) return (null, "unread");
+        ClrType? et = arr.Type.ComponentType;
+        try
+        {
+            switch (et?.ElementType)
+            {
+                case ClrElementType.String:
+                    ClrObject so = arr.GetObjectValue(record);
+                    return so.IsNull ? (null, "null") : ((string?)so ?? "", "value");
+                case ClrElementType.Boolean:
+                    return (arr.GetValue<bool>(record).ToString().ToLowerInvariant(), "value");
+                case ClrElementType.Int8: return (arr.GetValue<sbyte>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.UInt8: return (arr.GetValue<byte>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.Int16: return (arr.GetValue<short>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.UInt16: return (arr.GetValue<ushort>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.Int32: return (arr.GetValue<int>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.UInt32: return (arr.GetValue<uint>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.Int64: return (arr.GetValue<long>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.UInt64: return (arr.GetValue<ulong>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.Float: return (arr.GetValue<float>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.Double: return (arr.GetValue<double>(record).ToString(CultureInfo.InvariantCulture), "value");
+                case ClrElementType.Struct:
+                    // decimal 与 DateTime 都是内联结构，ClrElementType 里没有 Decimal 这一档，落到 Struct
+                    string ename = et.Name ?? "";
+                    if (ename.EndsWith("Decimal", StringComparison.Ordinal))
+                        return (arr.GetValue<decimal>(record).ToString(CultureInfo.InvariantCulture), "value");
+                    if (ename.EndsWith("DateTime", StringComparison.Ordinal))
+                        return (DateTime.FromBinary((long)arr.GetValue<ulong>(record)).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture), "value");
+                    return (null, "unsupported");
+                default:
+                    ClrObject o2 = arr.GetObjectValue(record);
+                    if (o2.IsNull) return (null, "null");
+                    return ShowValue(o2) is var sv && sv.State is "value" or "null" or "dbnull"
+                        ? (sv.Text, sv.State)
+                        : (null, "unsupported");
+            }
+        }
+        catch (Exception e)
+        {
+            if (_warned.Add("cell:" + et?.ElementType))
+                Log.Debug("单元格按 {Type} 读不出：{Err}", et?.ElementType.ToString() ?? "(无元素类型)", e.GetType().Name);
+            return (null, "unread");
+        }
+    }
+
+    /// <summary>DataStorage._dbNullBits 位图：置位＝这格是 DBNull。位图本体跨框架两种字宽（byte[] / int[]），
+    /// 按数组元素类型定，不靠版本猜。</summary>
+    private bool IsNullCell(ClrObject storage, int record)
+    {
+        if (Find(Slot.BitsMap, storage.Type) is not ClrInstanceField bitsF) return false;
+        ClrObject bits;
+        try { bits = bitsF.ReadObject(storage.Address, false); } catch { return false; }
+        if (bits.IsNull || bits.Type is null) return false;
+        if (Find(Slot.BitsData, bits.Type) is not ClrInstanceField dataF) return false;
+        ClrObject arrObj;
+        try { arrObj = dataF.ReadObject(bits.Address, false); } catch { return false; }
+        if (arrObj.IsNull || !arrObj.IsArray) return false;
+        ClrArray arr = arrObj.AsArray();
+        if (arr.Type.ComponentType is not ClrType et) return false;
+
+        int shift = et.ElementType switch
+        {
+            ClrElementType.Int32 or ClrElementType.UInt32 => 5,   // 32 位一字（4.8）
+            ClrElementType.UInt8 or ClrElementType.Int8 => 3,     // 8 位一字（net10）
+            _ => -1,
+        };
+        if (shift < 0) return false;
+        int word = record >> shift;
+        if (word < 0 || word >= arr.Length) return false;
+        try
+        {
+            int mask = 1 << (record & ((1 << shift) - 1));
+            int w = shift == 5 ? arr.GetValue<int>(word) : arr.GetValue<byte>(word);
+            return (w & mask) != 0;
+        }
+        catch { return false; }
+    }
+
+    /// <summary>不走槽位缓存的字段查找，只给"包装对象内部"这类一次性场合用（那些类型分布散，缓存没收益）。</summary>
+    private static ClrInstanceField? FindFieldRaw(ClrType t, string name)
+    {
+        for (ClrType? b = t; b is not null; b = b.BaseType)
+        {
+            try { foreach (ClrInstanceField f in b.Fields) if (f.Name == name) return f; }
+            catch { }
+        }
+        return null;
+    }
+}

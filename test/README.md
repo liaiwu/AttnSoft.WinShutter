@@ -5,7 +5,7 @@
 | 目录 | 干什么 | 跑法（仓库根） |
 |---|---|---|
 | `ThreadTarget/` | 造出「等锁 / 永久等待 / 深调用栈」三种线程形态 | `./test/ThreadTarget/bin/Release/net10.0/ThreadTarget.exe &` 起来后 `./src/WinShutter.Cli/bin/Release/net10.0-windows/WinShutter.exe --pid <pid>` |
-| `CtlTarget/` | **假数据**的 WinForms 控件靶：装箱 `DateTime`、装箱 `int`、只有站点名没设 `Name` 的控件、空值各一个，期望输出在 `Program.cs` 头注释 | 起 `./test/CtlTarget/bin/Release/net10.0-windows/CtlTarget.exe`，再 `./test/FieldProbe/bin/Release/net10.0/FieldProbe.exe <pid> FakeEdit` |
+| `CtlTarget/` | **假数据**的 WinForms 控件靶：装箱 `DateTime`、装箱 `int`、只有站点名没设 `Name` 的控件、空值各一个；另有一张 `DataGridView` + `DataTable` 的假网格（3 行 × 6 列：decimal 尾零、DateTime、bool、DBNull，还有一列 Guid 故意留成"不会解"）与两张**没有网格指向**的表。期望输出写死在 `Program.cs` 头注释，值全固定（不许 `Guid.NewGuid()`——两发逐帧比对是回归判据） | 起 `./test/CtlTarget/bin/Release/net10.0-windows/CtlTarget.exe`（记下它打的 pid）→ `./src/WinShutter.Cli/bin/Release/net10.0-windows/WinShutter.exe --pid <pid> --values --ui --uia`；字段名核对用 `./test/FieldProbe/bin/Release/net10.0/FieldProbe.exe <pid> FakeEdit`；验截断确定性加起 `CtlTarget.exe --many 2050`（期望 editors 恰 2000、editorValuesSeen=2054、两发序列全等） |
 | `FieldProbe/` | 元工具：把活进程里某类型的**真实实例字段清单**沿基类链打出来 | `./test/FieldProbe/bin/Release/net10.0/FieldProbe.exe <pid> <类型名子串> [类型上限=5]` |
 
 `FieldProbe` 为什么单独存在：读私有字段前先用它钉名字，别凭记忆猜。取错字段名是**静默失败**（整批数据丢掉、不报错，结果看着像"这进程里没有这东西"），而跨框架名字还会变（.NET Framework 与 modern .NET 的 BCL 私有字段不同名，WinForms 的句柄布局在 Core 8 又变一次）。实测本机 .NET 10 靶：`Control` 侧是 `_window`，`Control+ControlNativeWindow` 里是 `<HWND>k__BackingField:Windows.Win32.Foundation.HWND`。

@@ -54,10 +54,11 @@ public static class CaptureEngine
                 CollectUiParts(o, r);
                 string m = $"位数不匹配：目标 {r.TargetBitness}、本工具 {r.ToolBitness}。ClrMD 要同位数才读得了托管层 → " +
                            $"用 dotnet publish -r win-{(r.TargetPtr == 8 ? "x64" : "x86")} --self-contained 出一份对应位数的产物再起一个。" +
-                           "本次只跳过了线程/栈，句柄数与控件树照常输出。";
+                           "本次只跳过了线程/栈与值层，句柄数与控件树照常输出。";
                 Log.Warning(m);
                 r.Warnings.Add(m);
                 r.Meta.Unread.Add("clr.threads");
+                if (o.Values) r.Meta.Unread.AddRange(["values.editors", "values.tables"]);   // 值层也属托管那层，一起跳过就一起认
                 return Finalize(r, o, swAll);
             }
             if (o.DumpPath is not null && r.TargetPtr == 0)
@@ -81,6 +82,7 @@ public static class CaptureEngine
                 Log.Warning(m);
                 r.Warnings.Add(m);
                 r.Meta.Unread.Add("clr.threads");   // 四态：线程/栈这次没读到
+                if (o.Values) r.Meta.Unread.AddRange(["values.editors", "values.tables"]);
                 return Finalize(r, o, swAll);
             }
 
@@ -165,6 +167,20 @@ public static class CaptureEngine
                            "栈按 ClrMD 报告顺序（栈顶在前），未过滤 runtime 内部帧。");
             Log.Information("线程 活={Live} 帧={Frames} 已死记录跳过={Dead}",
                 r.Threads.Count, r.Threads.Sum(t => t.Stack.Count), r.DeadThreadRecords);
+
+            // 值层跟线程用同一份快照，所以不额外挂起目标；放在线程之后是因为它只读堆、不动栈。
+            if (o.Values)
+            {
+                if (o.Attach)
+                {
+                    string m = "attach 模式没停住目标：值层读到的编辑器值与表格行可能前后不是同一刻，别拿来做逐格对账。";
+                    Log.Warning(m);
+                    r.Warnings.Add(m);
+                }
+                Stopwatch s = Stopwatch.StartNew();
+                ValueReader.Collect(rt, o, r);
+                if (r.Meta.Values is not null) r.Meta.Values.ElapsedMs = s.ElapsedMilliseconds;
+            }
             return Finalize(r, o, swAll);
         }
         catch (TargetLookupException e)
@@ -231,13 +247,25 @@ public static class CaptureEngine
     /// 脱敏：抹自由文本 PII——UiNode.Text（窗口文本＝业务数据/账号/用户名/最近文件绝对路径的高发地）
     /// 与 UiANode.Name（显示标签，可能带业务值），留结构、真名（AutomationId）、句柄、矩形。保留长度提示够判读。
     /// Path 是从 Text/Name 拼出来的，必须一并重建，否则自由文本会从 Path 原样漏出去。
+    /// 值层是这类数据最大的一处：编辑器值与表格单元格全抹，列名/表名/字段名/HWND 留着（那是结构，也是配对的钥匙）。
     /// </summary>
     private static void RedactInPlace(CaptureReport r)
     {
         if (r.Ui is not null) RedactUi(r.Ui, "", "");
         if (r.UiA is not null) RedactUia(r.UiA, "", "");
+        if (r.Editors is not null)
+            foreach (EditorInfo e in r.Editors)
+                if (e.Value is string v) e.Value = Mask(v);
+        if (r.Tables is not null)
+            foreach (TableInfo t in r.Tables)
+                for (int i = 0; i < t.Rows.Count; i++)
+                    t.Rows[i] = [.. t.Rows[i].Select(c => c is string cell && !IsMarker(cell) ? Mask(cell) : c)];
     }
     private static string Mask(string s) => s.Length == 0 ? "" : $"«redacted:{s.Length}»";
+
+    /// <summary>«不会解»／«没读到» 是工具自述的记号，不是业务数据——抹掉它等于把"这一格没取到"的证据一起销毁，
+    /// 使用者就再分不清"脱敏后的值"和"没读到的值"。所以这两个串原样保留。</summary>
+    private static bool IsMarker(string s) => s is "«不会解»" or "«没读到»";
 
     private static void RedactUi(List<UiNode> nodes, string oldParent, string newParent)
     {

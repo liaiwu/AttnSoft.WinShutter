@@ -57,7 +57,19 @@ dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
 
 # don't know the process name? discover first: pid / bitness / loaded CLR / window title / working set (touches no process)
 dotnet run --project src/WinShutter.Cli -- --list          # --list-all includes system noise; --redact masks window titles
+
+# Read control values: editor values (editors) and the data tables behind grids (tables); they join the UI trees on HWND
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --redact
 ```
+
+> **The value layer reads the managed heap, not the screen.** A grid cell that never entered edit mode has no
+> editor instance — its value lives only in the source `DataTable`. Editors don't answer `WM_GETTEXT` either, and
+> UIA's `ValuePattern` returns *display text* (measured: a date cell reads back `12:00` while the managed value is
+> `00:00`). So `editors[].value` and `tables[].rows` are the accurate copies; match them to names in the `uia`
+> tree by `hwnd`, one hop. Every value carries a `valueState` — `value` / `null` / `dbnull` / `unsupported`
+> (this profile can't decode that type) / `nofield` / `unread` — never read "not fetched" as "empty".
+> **Always pass `--redact` before publishing or storing**: the value layer is the single biggest concentration of
+> business data (values get masked; column and table names stay, they're structure).
 
 > Two common walls: **bitness** — an x86 target needs an x86 build (`dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained`); `--list` tells you which one you're facing. **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.
 

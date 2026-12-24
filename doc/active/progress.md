@@ -1,6 +1,11 @@
 # 进度日志：split-core-cli-mcp
 
-## 仍然成立（当前值 · 上次核对 2026-12-23）
+## 仍然成立（当前值 · 上次核对 2026-12-24）
+- **值层已落地并实测打靶全中**：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 4 个编辑器（装箱 DateTime/String/Int32 + 确认空 null）、表 `样例表` 3 行 × 6 列逐格与写死的假数据一致，`--redact` 把值全抹而结构留，同一进程两发的值层子树全等（字节数随句柄值与堆内容浮动，只当"结构可比对"的证据，不当判据）
+- **值与界面树的连接键 HWND 实测有效**：`editors[].hwnd` 一跳配上 UIA 的 `AutomationId` 4/4；注意 Win32 那侧的 `Hwnd` 是 `"0x…"` 字符串，配时要换算
+- **空值两态读法已实测**：值类型列的 DBNull 靠 `DataStorage._dbNullBits` 位图（net10 位图本体是 `BitArray._array:Byte[]`，4.8 是 `m_array:Int32[]`，按元素类型定位宽）；不读位图就会把 NULL 报成 0
+- **读取档命中回显进 `_meta.values.fields`**（靶上 20 个被查槽位中 19 个命中、`ctlhandledirect` 记 `(未命中)`，含 DataGridView 在 modern .NET 的两跳 `<DataConnection>k__BackingField`→`<DataSource>k__BackingField`）；找过没命中的标 `(未命中)`
+- **`--help` 已补**（`--help`/`-h`/`-?`/`/?` → 说明写 stdout、exit 0；参数错仍走 stderr、exit 2）
 - 骨架成型且真跑绿：`AttnSoft.WinShutter.slnx` + `src/{Core,Cli,Mcp}` + `test/{ThreadTarget,CtlTarget,FieldProbe}`，`dotnet build -c Release` **0 警告 0 错误**
 - 逐帧比对基线已建立：同一目标两发，两棵树的节点路径序列与线程栈全等（native 目标 129／277 节点，托管目标 5 线程 29 帧）
 - 两个前端出同一份契约：CLI 与 MCP 的键路径 **96/96 全等**（两棵树全展开时）
@@ -10,19 +15,20 @@
 - Core 无入口（`grep Main src/WinShutter.Core` 命中 0），两个前端各恰好一处入口
 - 包版本中央管理（`Directory.Packages.props`）；TFM 刻意不集中——Core/Cli 要加 `net48`，MCP 只上 modern .NET
 - Core 8+ 的句柄字段形状（`Control._window` → `ControlNativeWindow.<HWND>k__BackingField`）已在 net10 靶上实测复核；Framework 侧老形状本地未复核
+- **modern .NET 的 `Control.Name` 不是明面字段**（在 PropertyStore 属性袋里），托管侧真名只能从站点 `_site` 取；运行时创建的控件 `siteName` 为空是正确结果，名字走 UIA
 - `LockCount` 取不出时按未读处理：字段缺席 + `_meta.unread` 记 `clr.lockCount`（原来的 -1 转 uint 会显示成 4294967295）
-- 位数不匹配不再裸崩：只跳托管那层，句柄数与两棵控件树照常交付（跨位数实测有效）；CLI 退出码 4 区别于 0/1/2
+- 位数不匹配不再裸崩：只跳托管那层（线程/栈与**值层**一起跳，`_meta.unread` 记 `values.editors`/`values.tables`），句柄数与两棵控件树照常交付；CLI 退出码 4 区别于 0/1/2
 - stderr 与协议帧通道已定 UTF-8 且**显式不要 BOM**（带 BOM 会把 stdout 开头的结果 JSON 与 MCP 首帧弄脏）
 - 控件靶必须走 `Application.Run`：只 `new Form` 或拿 `ManualResetEventSlim` 堵着都没有消息泵，界面层建不起来、UIA 0 节点
 - 工具自己能发现目标：CLI `--list [--list-all]`、MCP `targets`，默认只列"有可见主窗或已加载 CLR"（实测候选 32／全量 342），全程不挂起进程
 - 读位数只要 `PROCESS_QUERY_LIMITED_INFORMATION`；管理员目标读得到位数、读不到模块，`managed` 如实缺席不冒充"不是 .NET"
 - 真实业务进程卡在完整性级别（拒绝访问）：要读它得用户以管理员身份跑 x86 产物 `src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/WinShutter.exe`
 - `csc.exe 已退出，代码为 5` 且跨多工程零诊断 ⇒ 先怀疑 Roslyn 共享编译服务，`dotnet build-server shutdown` 后真错才露出来
-- 未验范围：`--dump`、`--attach`、`net48`；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）
+- 未验范围：`--dump`、`--attach`、`net48`；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）；值层候选名里 Framework 那一档（照旧实测登记，未在活进程复核）；装箱枚举只给底层整数
 - 主窗标题**默认明文是有意决定**（用户定）：这些信息在任务栏/窗口上本来就看得见，列出来不算泄漏；红线在入库或贴工单那一刻，那时用 `--redact`（只抹标题）。不为此每次刷警告
-- `--list` 现在拒收 `--ui/--uia/--attach/--dac/--arch`（退出码 2）：`--redact` 被静默忽略就是这么来的，不收又不做事的参数必须报错
+- `--list` 现在拒收 `--ui/--uia/--values/--attach/--dac/--arch`（退出码 2）：`--redact` 被静默忽略就是这么来的，不收又不做事的参数必须报错
 - pid 不存在时不再说"多半是管理员"——先分辨"进程根本不在"与"在但完整性级别更高"，两条出路相反
-- **重启后第一动作**：把工作区这批未提交改动落地（经用户点头后按主题拆分提交、显式具名 `git add`——必须带上 `ProcessProbe.cs`/`TargetScanner.cs`/`TargetsTool.cs` 三个新文件，漏了就编不过 → 提交 → 推送）；远端 tip 是 `d48dd7c`，本批清单见 `plan.md`〈下次会话交接〉第 1 条
+- **重启后第一动作**：把值层这批未提交改动落地（经用户点头后按主题拆分提交、显式具名 `git add`——必须带上 `ClrLayout.cs`/`ValueReader.cs` 两个新文件，漏了就编不过 → 提交 → 推送）；远端 tip `34f089b`，本批清单见 `plan.md`〈下次会话交接〉第 1 条
 
 ## 历史节（只增不改结构；与〈仍然成立〉冲突时以块为准并当场改节）
 
@@ -134,3 +140,67 @@ dotnet build -c Release
 ./test/FieldProbe/bin/Release/net10.0/FieldProbe.exe <pid> FakeEdit
 # 造位数不匹配：dotnet publish test/CtlTarget -c Release -r win-x86 --self-contained -o <dir>，起它再用 x64 CLI 打
 ```
+
+# 2026-12-24 `--help` 收口 ＋ 值层（编辑器值 / 网格数据表）
+
+### 做了什么
+- `--help`：`--help`/`-h`/`-?`/`/?` 把用法写 **stdout**、退出码 0（显式要帮助不是错误，`WinShutter --help > usage.txt` 要能用）；参数错仍走 stderr、退出码 2；`--help` 抢在"必须给目标"这类校验前，但循环里已撞上的解析错仍先返回
+- 新增 `ClrLayout.cs`：**读取档**＝逻辑槽位 → 候选名数组，命中哪个记哪个并回显 `_meta.values.fields`（找过没命中标 `(未命中)`）；含句柄三代、DataGridView 的两跳包装对象、DBNull 位图两种字宽
+- 新增 `ValueReader.cs`：一次堆枚举同时捞编辑器、网格（连数据源地址）、DataRow（按 `_table` 归组）；旧探针跑两趟堆是"先按表名筛表"逼出来的假需求
+- 契约新增 `editors[]`/`tables[]`/`_meta.values`；`ValueState` 六态把"真值/空引用/DBNull/不会解/无值字段/读不出"分死，`Value` 强制写出（null 有意义，不能被"字段缺席"顶掉）
+- 单元格三态：字符串＝值、`null`＝确认空、`«不会解»`/`«没读到»`＝没取到（原因在该表 `Unread`）；`--redact` **保留这两个记号**——抹掉等于销毁"这一格没取到"的证据
+- 只报**有网格指向**的表，其余进 `tablesSeen` 计数（实测靶 3 张表只报 1 张；真实进程 43 张候选表里只有几张是界面的）
+- 四道上限：编辑器 2000／表 40／列 300／每表行 200，超了写 `Warnings` + `_meta.values.truncated`
+- 靶 `CtlTarget` 加一张答案已知的假网格（3 行 × 6 列，decimal 尾零/DateTime/bool/DBNull/Guid 各占一档，两张没网格指向的表），值全部写死——`Guid.NewGuid()` 会让"两发逐帧一致"这条回归判据永远比不齐
+
+### 创建的文件
+`src/WinShutter.Core/ClrLayout.cs`、`src/WinShutter.Core/ValueReader.cs`
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 六工程编译 | 过 ｜ 0 警告 0 错误 | 本轮全部改动（靶进程占着 CtlTarget.exe 时会报 MSB3021/MSB3027 文件锁，停靶即好） |
+| 值层打靶：编辑器 | 过 ｜ 4 条：`START_DATE=2026-12-23 07:47:30`(装箱 DateTime)、`REM=示例客户甲`(string)、`CUSTOMER=null`(确认空、字段写出来)、`WAREHOUSE=1234`(装箱 int，`siteName=editSited`) | `ValueReader` 的编辑器分支／`ClrLayout.ShowValue` |
+| 值层打靶：网格表 | 过 ｜ `样例表` 3 行 × 6 列逐格对写死的假数据；`3000.50` 尾零保真；bool 出 `true/false`；日期 `yyyy-MM-dd HH:mm:ss` | `ValueReader.Columns`/`BuildTable`/`ClrLayout.ReadCell` |
+| DBNull 位图 | 过 ｜ 第三行 `CODE`/`TS` 出 `null`，不是编造的 `0`/`0001-01-01` | `ClrLayout.IsNullCell`（位图字宽按数组元素类型定） |
+| 不会解的档显式响 | 过 ｜ Guid 列落 `ObjectStorage` → 格标 `«不会解»` + `Unread` 点名这一列 | `ClrLayout.ReadCell` 的 default 分支 |
+| 归属过滤 | 过 ｜ `tables=1`、`tablesSeen=3`（速查表/缓存表没网格指向，细节不出） | `ValueReader.Collect` 的 owners 归组 |
+| 读取档命中 | 过 ｜ 20 个被查槽位中 19 个命中、`ctlhandledirect` 记 `(未命中)`，含 `gridwrap=<DataConnection>k__BackingField`→`gridsource=<DataSource>k__BackingField` 两跳 | `ClrLayout.Names` 候选名表 |
+| 值 ↔ UIA 真名一跳 | 过 ｜ 4/4 配上 `AutomationId`＝editA/editB/editNull/editSited | `HandleOf` 三代形状；配 Win32 树要先把 `"0x…"` 串换算 |
+| `--redact` 覆盖值层 | 过 ｜ 编辑器值与单元格全成 `«redacted:N»`，`null` 仍是 `null`，列名/表名/类型留，假数据 grep 不到；`«不会解»` 原样保留 | `CaptureEngine.RedactInPlace` 的 `IsMarker` |
+| 值层两发可比对 | 过 ｜ `editors`+`tables`+`_meta.values`（去计时）全等；输出顺序已按 hwnd→站点名→字段名、表名、网格标签、fields 键名排死 | 行序按 record 升序、表名与列序稳定；整份报告仍有跨发浮动项（栈基址、句柄数） |
+| 位数不匹配 + `--values` | 过 ｜ x86 产物打 x64 靶：exit 4、`unread=[clr.threads, values.editors, values.tables]`、`editors`/`tables` 缺席、窗口树 20 节点照常、stderr 零裸栈 | `CaptureEngine` 的架构分支 |
+| MCP `values` | 过 ｜ 参数名进 schema（10 个）；`isError` 空、返回 8928 字节；拼错 `valuez` → `isError=true`；host 退出码 0 | `CaptureTool` 的 AllowedArgs/InputSchema |
+| 两前端同构 | 过 ｜ 键路径 78/78 全等（带值层） | `CaptureJson`／契约类 |
+| `--help` 四种写法 | 过 ｜ 全 exit 0、说明只在 stdout（9 行）、stderr 零字节；无参数仍 exit 2；`--arch foo --help` 先报错 | `Cli/Program.cs` 的 `Help` 分支 |
+| `--list --values` 拒收 | 过 ｜ exit 2，文案点名六个开关 | `TryParse` 的 list 校验 |
+
+### 中途翻的两个小车
+- 装箱 `DateTime` 走了泛型 `TryBoxed<T>` 的 `"G"` 格式，打出来是 `12/23/2026 07:47:30`，跟契约里定的不变文化格式不符——日期这一档单独走 `yyyy-MM-dd HH:mm:ss`
+- `--values` 的 case 标签被重复插入一次（CS0152），`--help` 那段用法字符串里塞进了真换行（CS1010）；都是批量改字符串时的老毛病，改完必须重编一次而不是只看 diff
+
+### 复跑
+```bash
+dotnet build -c Release
+./test/CtlTarget/bin/Release/net10.0-windows/CtlTarget.exe &      # 记下 pid
+./src/WinShutter.Cli/bin/Release/net10.0-windows/WinShutter.exe --pid <pid> --values --ui --uia
+# 停靶：touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag（不用 kill）
+# 位数不匹配：dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained -o <dir>，用它打 x64 靶 → 期望 exit 4
+```
+
+### 同日外部审核：改掉的 5 处都是我的缺陷（自行复测确认）
+
+1. **`(未命中)` 是死代码**：`ClrLayout._looked` 只声明、`Find()` 里从没 `Add`，`MarkMisses()` 遍历空集。更该记的是流程教训——我在验证表里写"19 个槽位全命中"，这句话**本身为真**，却被我当成 miss 路径也工作了；那条路径根本没跑过，所以缺陷带着它通过了验证。以后"某机制在自述块里可见"必须正反两样都验一次（命中 + 故意未命中）。
+2. **`MarkMisses()` 调得太早**：在 `BuildTable` 之前，建表阶段才查的 `tablecolumns/collist/colname/colstorage/storagevalues` 永远进不了 `fields`——恰好是最需要自述的 ADO 那条链。
+3. **`HandleOf` 把"真没句柄"报成"布局没认出"**：包装对象 `_window` 为 null、或 direct 字段在但值为 0 且没有包装字段，原来都返回 `null`（触发告警 + 计入 `editorsNoHandle` 的错配语义）。现在这两种返回 0，只有连候选字段都不存在才 `null` 并告警。
+4. **非 CLR 目标那条早退漏记 unread**：位数不匹配分支我加了 `values.*`，`ClrVersions.Length == 0` 那条没加——同一条纪律只守了一半。
+5. **值层输出顺序跟着堆枚举走**：`editors`/`tables`/`grids`/`fields` 都没排序，`--watch`/`diff` 一上就是噪音。现已按 hwnd→站点名→字段名→类型→值、表名、网格标签、fields 键名（Ordinal）排死。
+
+**留下的两条已知限制**（未改，见 `findings.md`）：`fields` 每槽位只记最后一个命中的字段名，同一进程里同时有 DevExpress 与 DataGridView 两种网格时 `gridsource` 只能留一个名字；编辑器截断是"堆枚举里先到先留前 2000"，真要跨发展开对比得先排序再截。
+
+### 同日第二轮（照审核意见改的两处，均已实测）
+
+- `_meta.values.fields` 从"槽位 → 一个名字"改成 **槽位 → 名字数组**（去重、Ordinal 排序，`["(未命中)"]` 表示找过没命中）；靶里加一个全名等于 `DevExpress.XtraGrid.GridControl` 的假网格（数据源字段用 Framework 那档的裸名 `dataSource`）→ 实测 `gridsource = ["<DataSource>k__BackingField","dataSource"]`、表 2/4、`三方表` 归属正确。踩到的坑：**假第三方类型不能用 `file` 修饰**，`file` 类会被编译器改名（靶里 `FakeEdit` 的运行时全名就是 `<Program>F14…__FakeEdit`），加了 `file` 那一条匹配永远不成立——第一发就是这么"看着对、其实没跑到"。
+- 编辑器改成 **收齐 → 排序 → 再截**（原来是堆枚举里"先到先留 2000"），并新增 `_meta.values.editorValuesSeen` 报"识别到多少"（`editors` 是"报出多少"）。靶加 `--many <n>`（默认 0，只在堆上造假编辑器、不进 Controls）→ 实测 `--many 2050`：识别 2054、报出 2000、`truncated` 与 `Warnings` 都带总数、两发编辑器序列与整个值层子树全等；2050 个无句柄控件计入 `editorsNoHandle` 而**不**触发布局告警（审核第 3 条修复的连带验证）。
+- 顺带：`fields` 里 `(未命中)` 现在是 `["(未命中)"]`；`ctlhandledirect` 在 net10 上如实显示未命中（走包装对象那条），所以"19/20"这个数从此有了反例可查。
+- 停靶与编译顺序记一笔：**先 `touch stop.flag` 再 `dotnet build`**。靶进程占着自己的 exe，编译会报 MSB3021/MSB3027 文件锁（本轮就因此白跑了一发旧二进制，看起来"改了没生效"）。

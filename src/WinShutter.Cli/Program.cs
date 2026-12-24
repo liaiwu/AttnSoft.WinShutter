@@ -58,6 +58,7 @@ internal static class Program
                 Attach = a.Attach,
                 Ui = a.Ui,
                 Uia = a.Uia,
+                Values = a.Values,
                 Redact = a.Redact,
                 RunId = runId,
             });
@@ -88,7 +89,8 @@ internal static class Program
         "用法: WinShutter (--pid <n> | --name <进程名>) [选项]\n" +
         "      WinShutter --dump <crash.dmp> [--arch x86|x64]\n" +
         "      WinShutter --list [--list-all] [--redact]   列出候选目标（pid/位数/是否 .NET/窗口标题/工作集），不碰进程；--redact 抹标题\n" +
-        "  选项: --attach | --ui | --uia | --dac <mscordacwks.dll> | --redact\n" +
+        "  选项: --attach | --ui | --uia | --values | --dac <mscordacwks.dll> | --redact\n" +
+        "        --values 读编辑器控件的值与网格背后的数据表（值在托管堆上，界面上未进编辑态的格子本来就没有值可读）\n" +
         "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错，请改用 --pid\n" +
         "  日志: --quiet(仅警告+) | --verbose(调试) | --log-json(JSONL) | --log-file <path>\n" +
         "  帮助: --help（-h | -? | /?）把本说明写 stdout、退出码 0；参数错时说明写 stderr、退出码 2\n" +
@@ -177,6 +179,7 @@ internal static class Program
                 case "--list-all": a.List = true; a.ListAll = true; break;
                 case "--ui": a.Ui = true; break;
                 case "--uia": a.Uia = true; break;
+                case "--values": a.Values = true; break;
                 case "--redact": a.Redact = true; break;
                 case "--log-json": a.LogJson = true; break;
                 case "--log-file":
@@ -206,8 +209,8 @@ internal static class Program
             // 参数收了、什么也没做，调用方以为生效了就把结果外发了。
             if (a.Pid > 0 || a.ProcessName is not null || a.DumpPath is not null)
             { err = "--list 不接受目标参数——它就是用来找目标的"; return false; }
-            if (a.Ui || a.Uia || a.Attach || a.DacPath is not null || a.Arch is not null)
-            { err = "--list 不接受 --ui/--uia/--attach/--dac/--arch（那是采集时的开关）"; return false; }
+            if (a.Ui || a.Uia || a.Values || a.Attach || a.DacPath is not null || a.Arch is not null)
+            { err = "--list 不接受 --ui/--uia/--values/--attach/--dac/--arch（那是采集时的开关）"; return false; }
             return true;
         }
 
@@ -234,6 +237,7 @@ internal static class Program
         public bool Help;       // 只看用法：写 stdout、退出码 0，不采集
         public bool List;       // 发现模式：只列候选目标，不采集
         public bool ListAll;    // 连"无窗且非 .NET"的系统噪声一起列
+        public bool Values;     // 值层：读编辑器控件的值与网格背后的数据表（多扫一遍托管堆）
         public bool Redact;     // 抹 Text/Name 等自由文本 PII（结果与日志一起脱敏）
         public bool LogJson;    // 运行日志走 JSONL（一行一事件），否则人类可读文本
         public string? LogFile; // 运行日志同时写文件（默认只 stderr）

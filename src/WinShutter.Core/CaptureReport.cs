@@ -27,6 +27,11 @@ public sealed class CaptureReport
     public List<ThreadInfo> Threads { get; set; } = [];
     public List<UiNode>? Ui { get; set; }
     public List<UiANode>? UiA { get; set; }
+    /// <summary>编辑器控件的值（开了值层才有；整个字段缺席＝这次没跑值层，不是"这进程没有编辑器"）。
+    /// 与界面树的连接键是 <see cref="EditorInfo.Hwnd"/>。</summary>
+    public List<EditorInfo>? Editors { get; set; }
+    /// <summary>网格背后的数据表（同上；只报**有网格指向**的，堆上其它表的总数在 _meta.values.tablesSeen）。</summary>
+    public List<TableInfo>? Tables { get; set; }
     public List<string> Warnings { get; set; } = [];
     [JsonPropertyName("_meta")] public CaptureMeta Meta { get; set; } = new();
 }
@@ -45,8 +50,89 @@ public sealed class CaptureMeta
     public long? UiaMs { get; set; }
     public int? UiNodes { get; set; }
     public int? UiaNodes { get; set; }
-    public List<string> Unread { get; set; } = [];          // 这次没读到的（控件的值等，后续补上）
+    public List<string> Unread { get; set; } = [];          // 这次没读到的（值层的某一层、控件的值等）
     public List<string> NotApplicable { get; set; } = [];   // 本模式压根给不了（dump 下的 ui/uia/gdi）
+    /// <summary>值层的自述块。null＝这次没开值层——与"开了但一个都没读到"（里有计数与原因）不是一回事。</summary>
+    public ValuesMeta? Values { get; set; }
+}
+
+/// <summary>一个编辑器控件的值。读的是托管侧的存值字段，不是 UIA 的显示文本（两者对日期类就是有差别）。</summary>
+public sealed class EditorInfo
+{
+    /// <summary>原生窗口句柄，0＝这个控件的原生句柄没建（或未创建），也是真实状态。
+    /// 与 <see cref="UiANode.NativeHwnd"/>、<see cref="UiNode.Hwnd"/> 同一把钥匙，一跳配对界面节点。</summary>
+    public int Hwnd { get; set; }
+    public string Type { get; set; } = "";
+    /// <summary>设计期真名，来自控件的站点。modern .NET 的 Control.Name 收在属性袋里不是明面字段，
+    /// 所以运行时创建的控件这里为空——它的名字在 UIA 节点的 AutomationId 里，按 Hwnd 配。</summary>
+    public string? SiteName { get; set; }
+    /// <summary>框架自己存的数据库字段名（Db 编辑器的明面字段）。空＝这个类型没带字段名。</summary>
+    public string? FieldName { get; set; }
+    /// <summary>值的读取状态，四态在这里分死：value 真值 / null 取到了是空引用 /
+    /// dbnull 取到了是数据库空 / unsupported 取到了但这一档不会解它的类型 /
+    /// nofield 这个类型链上压根没有值字段 / unread 读取出错。</summary>
+    public string ValueState { get; set; } = "";
+    /// <summary>值的运行时类型名（装箱前的那一层）。</summary>
+    public string? ValueType { get; set; }
+    /// <summary>格式化后的值（不变文化：日期一律 yyyy-MM-dd HH:mm:ss，数字用 InvariantCulture）。
+    /// 强制写出：null 在这里是"确实读到了空"，跟字段缺席（没读）必须长得不一样。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
+    public string? Value { get; set; }
+    public string? ValueNote { get; set; }
+}
+
+/// <summary>一张网格背后的数据表。行列数都说的是**数据源**那一层，不是界面上实现了几个节点。</summary>
+public sealed class TableInfo
+{
+    public string Name { get; set; } = "";
+    /// <summary>哪些网格指向这张表（设计期真名，没有就用类型名）。归属就是这么认的，不是按行数猜的。</summary>
+    public List<string> Grids { get; set; } = [];
+    /// <summary>数据源行数（从堆上的 DataRow 实例归组数出来的）。界面上实现了几个行节点是另一回事。</summary>
+    public int RowCount { get; set; }
+    public int ColumnCount { get; set; }
+    public List<ColumnInfo> Columns { get; set; } = [];
+    /// <summary>行，按 record 号升序（堆枚举顺序不保证，这里固定下来才可比对）。
+    /// 单元格：字符串＝值，null＝确认是空（引用列的 null 或 DBNull），<c>«不会解»</c>/<c>«没读到»</c>＝这一格没取到，
+    /// 具体哪列为什么在 <see cref="Unread"/> 里。</summary>
+    public List<List<string?>> Rows { get; set; } = [];
+    /// <summary>这张表里没读到/不会解的东西，一条一句。</summary>
+    public List<string> Unread { get; set; } = [];
+}
+
+public sealed class ColumnInfo
+{
+    public string Name { get; set; } = "";
+    /// <summary>存储数组的元素类型名（如 System.String、System.Decimal）——值就是按它解的，解错了在这里能看出来。</summary>
+    public string? Type { get; set; }
+}
+
+/// <summary>值层自述：这次扫了多少、读到多少、哪些档对不上、有没有截。</summary>
+public sealed class ValuesMeta
+{
+    public long ElapsedMs { get; set; }
+    public int ControlsScanned { get; set; }
+    /// <summary>这次**报出来**的编辑器条数（受上限截断）。</summary>
+    public int Editors { get; set; }
+    /// <summary>识别到的编辑器**总数**（含被截断的、以及值读不出来的）。比 <see cref="Editors"/> 大就说明截了，
+    /// 截断原因同时进 <see cref="Truncated"/> 与 Warnings。</summary>
+    public int EditorValuesSeen { get; set; }
+    public int EditorValuesRead { get; set; }
+    public int EditorValuesUnsupported { get; set; }
+    /// <summary>没有原生句柄的编辑器数——这些在 UIA／Win32 树里本来就不出现，配对配不上不是 bug。</summary>
+    public int EditorsNoHandle { get; set; }
+    public int GridsFound { get; set; }
+    /// <summary>认出来了但没读到数据源、或数据源不是 DataTable 的网格数（原因在 Debug 日志）。</summary>
+    public int GridsUnresolved { get; set; }
+    /// <summary>堆上 DataTable 总数（含没人指向的查表源/缓存表——它们只进这个计数，不出细节）。</summary>
+    public int TablesSeen { get; set; }
+    public int Tables { get; set; }
+    public int RowsSeen { get; set; }
+    public int RowsSkipped { get; set; }
+    /// <summary>读取档命中回显：槽位 → 这次实际用上的字段名（去重、按 Ordinal 排序）；找过而一个都没命中的槽位是
+    /// <c>["(未命中)"]</c>，这次没用上的槽位不出现。一条链上不同网格可以各自命中一档，所以这里给数组而不是一个名字。
+    /// 判错档会静默出歪数据，所以这块必须跟着结果走。</summary>
+    public Dictionary<string, List<string>>? Fields { get; set; }
+    public List<string> Truncated { get; set; } = [];
 }
 
 public sealed class RuntimeInfo

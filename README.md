@@ -57,7 +57,17 @@ dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
 
 # 不知道目标叫什么？先发现：列候选目标的 pid / 位数 / 是否 .NET / 窗口标题 / 工作集（不碰任何进程）
 dotnet run --project src/WinShutter.Cli -- --list          # --list-all 连系统噪声一起列；--redact 抹窗口标题
+
+# 读控件的值：编辑器的值（editors）与网格背后的数据表（tables），跟界面树的配对键是 HWND
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --redact
 ```
+
+> **值层读的是托管堆，不是屏幕。** 未进编辑态的网格单元格里没有编辑器实例，值只在数据源那张表里；
+> 编辑器也不走窗口文本（`WM_GETTEXT` 多半是空的），UIA 的 `ValuePattern` 给的是**显示文本**
+> （日期格实测回读带 `12:00`，托管值是 `00:00`）。所以 `editors[].value` 与 `tables[].rows` 才是准的那一份，
+> 跟 `uia` 树里的名字按 `hwnd` 一跳配对。每个值都带 `valueState`——`value`／`null`／`dbnull`／
+> `unsupported`（这一档不会解它的类型）／`nofield`／`unread`，别把"没读到"当"空"。
+> **要外发或入库务必带 `--redact`**：值层是业务数据最大的一处（抹值、留列名与表名这些结构）。
 
 > 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64，x86 目标要 `dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained` 出一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
 

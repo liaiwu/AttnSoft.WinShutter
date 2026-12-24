@@ -32,6 +32,10 @@ public sealed class CaptureOptions
     /// <summary>是否采 UIA 控件树（比 Win32 慢一个数量级，所以是显式开关）。</summary>
     public bool Uia { get; init; }
 
+    /// <summary>是否走值层：读编辑器控件的值与网格背后的数据表。要多扫一遍托管堆，所以是显式开关；
+    /// 不额外挂起目标——用的还是线程那一趟的同一份快照。</summary>
+    public bool Values { get; init; }
+
     /// <summary>脱敏：抹掉窗口文本与 UIA Name 等自由文本，留结构与长度。</summary>
     public bool Redact { get; init; }
 
