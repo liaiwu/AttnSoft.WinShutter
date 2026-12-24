@@ -45,7 +45,7 @@
 - 网格单元格的值**不在**编辑器的值里：未进编辑态就没有编辑器实例，值只在数据源那张表里。归属要顺着网格的数据源字段找——同一进程里常同时躺着多张网格表，靠"堆上按行数猜"必错。
 - 行列数**别从 UIA 数**：可见行节点只是落在可视区的那部分；列分三层（数据源列 / 网格列 / 可见列），UIA 表头只是最里那层。
 - **`fieldName` 这一档已撤（2026-12-24）**：读的是自家控件库一个编辑器基类接口的明面属性，而**它不是数据绑定的来源**——界面上 `DataBindings.Add("EditValue", ds, "列名")` 绑的，这个属性多半空着，报出去会被误读成"这控件绑的是这一列"。撤掉的三层：靶的假属性、`ClrLayout.Slot.FieldName` 候选名、契约键 `editors[].fieldName`；连带 `ValueState` 的 `nofield` 一档也没了（认编辑器只剩 `fEditValue` 一条判据，没有值字段的对象根本不进 `editors`）。
-- 真要"这编辑器对应哪一列"，唯一正路是 **`DataBindings` 里 `PropertyName=="EditValue"` 那条的 `BindingMemberInfo.BindingField`**；Framework 与 Core 都把绑定收在 `Control` 的 PropertyStore 属性袋里，得先解那个袋子（Todo `read-binding-member`）。从控件名推列名是最后一档、且是猜的，只在读不到托管对象时用。
+- 真要"这编辑器对应哪一列"，唯一正路是 **`DataBindings` 里 `PropertyName=="EditValue"` 那条的 `BindingMemberInfo.BindingField`**；Framework 与 Core 都把绑定收在 `Control` 的 PropertyStore 属性袋里，得先解那个袋子（Todo `read-binding-member`）。现场写法是 `edit.DataBindings.Add("EditValue", ds, "SP_NO")`；**输出键已定名 `editors[].bindingMember`**（用户 2026-12-24）。`BindingMemberInfo` 会把路径拆开，所以要把**原始路径**一起报出来——数据源给的是 DataSet 时绑定常写 `Table.SP_NO`，只报解析后的列名等于把来源说假。从控件名推列名是最后一档、且是猜的，只在读不到托管对象时用。
 - 控件的设计期名不等于它绑定的字段名，两者可以完全不同；靠名字推字段只适用于按约定命名的界面。
 - UIA 侧也能取值（元素暴露 Value pattern），但**那是显示文本**：实测日期格 UIA 回读带 12:00，托管值是 00:00。读值以托管为准；写值只能走 UIA。
 - 窗口文本不是值的来源： DevExpress 的编辑器基本不走 `WM_GETTEXT`。

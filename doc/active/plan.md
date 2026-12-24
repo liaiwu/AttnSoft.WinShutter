@@ -28,7 +28,7 @@
 - [x] read-control-values（#2）—— complete｜ 值层实测见 `progress.md` 2026-12-24 节
 - [x] forms-ownership（#2 的延伸）—— complete｜ 表归属到窗体（owner/ownerTitle/forms/repeatedForms）＋ `--redact` 整体移除（破坏性口径变更，细节见〈下次会话交接〉第 1 条）
 - [ ] wire-list-controls: 把通用解析接到 ComboBox/ListView/TreeList（含 TreeList 自有 list）、补 GridControl 的 mainView→dataController 回退、解包 BindingSource、长列表条数不被列上限截 ｜ 状态: 排队
-- [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`——"这编辑器绑的是哪一列"的唯一正路（原先那档 `fieldName` 读的是自家控件库一个编辑器基类接口的明面属性、不是绑定来源，2026-12-24 已撤，见 `findings.md`〈控件的值〉） ｜ 状态: 排队
+- [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`——"这编辑器绑的是哪一列"的唯一正路（原先那档 `fieldName` 读的是自家控件库一个编辑器基类接口的明面属性、不是绑定来源，2026-12-24 已撤，见 `findings.md`〈控件的值〉）｜ **名字已定（用户 2026-12-24）：契约键 `editors[].bindingMember`**；现场的实际写法是 `edit.DataBindings.Add("EditValue", ds, "SP_NO")`，`BindingMemberInfo` 会把路径拆开，**要连原始路径一起报**（数据源是 DataSet 时绑定常写 `Table.SP_NO`，只报解析后的列名会让人以为列名就叫这个）；四态给法：解到属性袋且无 EditValue 绑定＝字段缺席＋计数，属性袋解不出＝进 `unread` ｜ 状态: 排队
 - [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队
 - [ ] dual-bitness-release（#4）: x86/x64 自包含发布 ＋ 位数 launcher ＋ golden 回归 ｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
 - [ ] read-from-dump（#5）: 值层接到 dump ｜ 状态: 排队
