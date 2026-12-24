@@ -8,9 +8,9 @@ namespace AttnSoft.WinShutter.Core;
 public static class TargetScanner
 {
     /// <summary>默认只列**可能被采**的：有可见主窗，或已加载 CLR（无窗的后台托管进程也算）。
-    /// 全量枚举会把几十个系统噪声进程一起塞给调用方。redact=true 时抹掉主窗标题（自由文本，常带业务/路径信息），
-    /// 留 pid/名字/位数/是否 .NET/工作集。</summary>
-    public static TargetReport Scan(bool all = false, bool redact = false)
+    /// 全量枚举会把几十个系统噪声进程一起塞给调用方。标题照原样给出（它本来就在任务栏上看得见）——
+    /// 本工具不做任何掩码。</summary>
+    public static TargetReport Scan(bool all = false)
     {
         Stopwatch sw = Stopwatch.StartNew();
         List<TargetInfo> list = [];
@@ -30,7 +30,7 @@ public static class TargetScanner
                 {
                     Pid = p.Id,
                     Name = p.ProcessName,
-                    Title = title.Length == 0 ? null : redact ? $"«redacted:{title.Length}»" : title,
+                    Title = title.Length == 0 ? null : title,
                     Bitness = ProcessProbe.Bitness(p.Id) switch { 4 => "x86", 8 => "x64", _ => null },
                     Managed = managed,
                     WorkingSetMb = ws,
@@ -45,8 +45,8 @@ public static class TargetScanner
         }
 
         list.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
-        Log.Information("候选目标枚举完成：{Count} 个（{Mode}{Redact}）用时 {Ms} ms", list.Count,
-            all ? "全量" : "只看可能有窗或托管", redact ? "，窗口标题已抹" : "", sw.ElapsedMilliseconds);
+        Log.Information("候选目标枚举完成：{Count} 个（{Mode}）用时 {Ms} ms", list.Count,
+            all ? "全量" : "只看可能有窗或托管", sw.ElapsedMilliseconds);
         return new TargetReport { Total = list.Count, ElapsedMs = sw.ElapsedMilliseconds, Targets = list };
     }
 }

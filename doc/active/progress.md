@@ -1,10 +1,13 @@
 # 进度日志：split-core-cli-mcp
 
 ## 仍然成立（当前值 · 上次核对 2026-12-24）
-- **值层已落地并实测打靶全中**：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 4 个编辑器（装箱 DateTime/String/Int32 + 确认空 null）、表 `样例表` 3 行 × 6 列逐格与写死的假数据一致，`--redact` 把值全抹而结构留，同一进程两发的值层子树全等（字节数随句柄值与堆内容浮动，只当"结构可比对"的证据，不当判据）
+- **值层已落地并实测打靶全中**：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 4 个编辑器（装箱 DateTime/String/Int32 + 确认空 null）、表 `样例表` 3 行 × 6 列逐格与写死的假数据一致；值层子树同一进程两发全等（字节数随句柄值浮动，只当"结构可比对"的证据）
 - **值与界面树的连接键 HWND 实测有效**：`editors[].hwnd` 一跳配上 UIA 的 `AutomationId` 4/4；注意 Win32 那侧的 `Hwnd` 是 `"0x…"` 字符串，配时要换算
 - **空值两态读法已实测**：值类型列的 DBNull 靠 `DataStorage._dbNullBits` 位图（net10 位图本体是 `BitArray._array:Byte[]`，4.8 是 `m_array:Int32[]`，按元素类型定位宽）；不读位图就会把 NULL 报成 0
 - **读取档命中回显进 `_meta.values.fields`**（靶上 20 个被查槽位中 19 个命中、`ctlhandledirect` 记 `(未命中)`，含 DataGridView 在 modern .NET 的两跳 `<DataConnection>k__BackingField`→`<DataSource>k__BackingField`）；找过没命中的标 `(未命中)`
+- **速查窗体"关窗不释放"只有单发证据，未定论**：需要趋势采集（连开连关多轮，比 `repeatedForms`／GDI／USER／工作集是否单调不回落）；堆上有已关闭的窗体实例仅说明"这一刻还没回收"
+- **表的归属能追到窗体**：`tables[].owner` 是 `顶层 › … › 网格`，`ownerTitle` 走系统侧 `GetWindowText`（关掉的窗体没句柄 → 字段缺席，这本身就是信息），`_meta.values.forms` 按类型数顶层窗体、重复类型进 `repeatedForms`；现网实测速查宿主窗体 5 个实例、4 个各带 740×4 结果表且全无句柄（关窗不释放的可数证据）
+- **`ReadString` 不再把"读不到"折成空串**（返回 null ⇒ 字段缺席）：`FieldName`/`SiteName`/标题这几处原来都混着，违反四态纪律
 - **`--help` 已补**（`--help`/`-h`/`-?`/`/?` → 说明写 stdout、exit 0；参数错仍走 stderr、exit 2）
 - **值层的网格归属已换成通用解析**：不再假设「DataSource 就是 DataTable」，按序试 DataTable／DataView／DataSet＋DataMember／包装对象两跳／对象列表，每张表带 `via`（走过的字段路径）与 `notes`；没解出的网格逐个进 `_meta.values.gridNotes` 并分种（`nullListSource`／`lazyList`／`typeSource`／`objectList`／`unresolved`），**没有一种被报成「表是空的」**（**"通用"现在只在两类网格上兑现**：ComboBox／ListView／TreeList 未接线，另有四条缺口见 `findings.md`〈通用解析层现在还不能说「接完」〉）
 - **Framework 候选名已实测复核**（此前是唯一一条"未验"）：4.8 活进程命中 `dbNullBits`/`m_array`/`newRecord`/`values`/`tableName`/`tables`，与 net10 的带下划线一档并存；未命中只剩 `ctlhandledirect` 与 `listsize`，都符合预期
@@ -25,13 +28,14 @@
 - 控件靶必须走 `Application.Run`：只 `new Form` 或拿 `ManualResetEventSlim` 堵着都没有消息泵，界面层建不起来、UIA 0 节点
 - 工具自己能发现目标：CLI `--list [--list-all]`、MCP `targets`，默认只列"有可见主窗或已加载 CLR"（实测候选 32／全量 342），全程不挂起进程
 - 读位数只要 `PROCESS_QUERY_LIMITED_INFORMATION`；管理员目标读得到位数、读不到模块，`managed` 如实缺席不冒充"不是 .NET"
-- 真实业务进程卡在完整性级别（拒绝访问）：要读它得用户以管理员身份跑 x86 产物 `src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/WinShutter.exe`
+- **完整性级别这堵墙只对「目标以管理员启动」成立，不等于"现网读不了"**：2026-12-24 已在非管理员下读通现网 4.8 活进程（runtime Desktop 4.8.10008.0，控件 400／编辑器 69／网格 5→表 3，见历史节）；真遇管理员目标才吃 Win32 错误 5，出路是以管理员再起工具、且位数与目标一致
+- ⚠ **`src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/` 那份 x86 产物是 2026-12-23 14:12 编的**：里面**没有 `--values`、还收 `--redact`**。要走现网值层，先重新 `dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained -o <那个目录>`（文档别再指路到旧产物）
 - `csc.exe 已退出，代码为 5` 且跨多工程零诊断 ⇒ 先怀疑 Roslyn 共享编译服务，`dotnet build-server shutdown` 后真错才露出来
 - 未验范围：`--dump`、`--attach`、`net48`；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）；装箱枚举只给底层整数；`listsize` 在 4.8 未命中（条数仍有 CollectionOf 兜住）
-- 主窗标题**默认明文是有意决定**（用户定）：这些信息在任务栏/窗口上本来就看得见，列出来不算泄漏；红线在入库或贴工单那一刻，那时用 `--redact`（只抹标题）。不为此每次刷警告
-- `--list` 现在拒收 `--ui/--uia/--values/--attach/--dac/--arch`（退出码 2）：`--redact` 被静默忽略就是这么来的，不收又不做事的参数必须报错
+- **工具不做掩码，`--redact` 已移除**（用户 2026-12-24 定）：抓到什么报什么。红线只在"写进仓库/工单/对话"那一刻，由我扫描+人工摘；不再让工具去决定抹什么——抹掉就证明不了"本来有没有值"
+- `--list` 现在拒收 `--ui/--uia/--values/--attach/--dac/--arch`（退出码 2）：参数收了又不做事，调用方就会以为它生效了，所以必须报错
 - pid 不存在时不再说"多半是管理员"——先分辨"进程根本不在"与"在但完整性级别更高"，两条出路相反
-- **重启后第一动作**：把值层这批未提交改动落地（经用户点头后按主题拆分提交、显式具名 `git add`——必须带上 `ClrLayout.cs`/`ValueReader.cs` 两个新文件，漏了就编不过 → 提交 → 推送）；远端 tip `34f089b`，本批清单见 `plan.md`〈下次会话交接〉第 1 条
+- **值层三个清单都是收齐→排序→再截**（编辑器／表／顶层窗体）：截断若发生在堆枚举里，同一进程两发会各留一半，`--watch` 的 diff 凭空多出删增。靶 `CtlTarget.exe --many-forms 65` 用**倒序发放的站点名**做判别——留下的必是最后创建的那批（`bulkForm0000…0057`），代码退化回"先到先留"就会留下 `bulkForm0064…0005`，一眼可辨。副作用：`forms` 的排序把 `Hwnd` 非 0 的排最后，所以顶层窗体超 60 个时先被截掉的是**有句柄的活窗体**；想反过来改排序键，别改截断位置
 
 ## 历史节（只增不改结构；与〈仍然成立〉冲突时以块为准并当场改节）
 
@@ -249,3 +253,60 @@ dotnet build -c Release
 审核方另提到曾把 DataView 的 `rowFilter` 判断误改成按字符串读、随即回退——实测 `_rowFilter` 是 `System.Data.IFilter` 对象（不是串），"非空即设了过滤"才是对的判据，`过滤表` 的 note 已恢复。
 
 **下一批必须做的四条**已写进 `findings.md`〈通用解析层现在还不能说「接完」〉：GridControl 缺 `mainView→dataController` 一跳、`BindingSource` 未解包、ComboBox/ListView/TreeList 未接线（含 TreeList 自有 `list`）、无计数字段的长列表条数会被列上限截到 300。
+
+### 同日口径变更：把 `--redact` 从工具里删掉（用户定）
+
+`--redact` 存在的全部理由都是"外发时别带 PII"，而这件事的正确位置是**写文件那一步**，不是采集那一步：工具一旦抹掉某个字段，就再也无法证明"这里本来有没有值"，恰好砸掉本报告最要命的四态纪律。所以整条撤掉，不保留、不留兼容开关。
+
+删的范围：`CaptureOptions.Redact`、`CaptureReport._meta.redacted`、引擎里 `RedactInPlace`/`RedactUi`/`RedactUia`/`Mask`/`IsMarker`（63 行）、CLI `--redact` 与用法行、`TargetScanner.Scan(all, redact)`、MCP `capture.redact` 与 `targets.redact`（参数名一并从白名单与 schema 里去掉）、中英 README 的"外发务必带 --redact"承诺、`test/README` 与三件套里相关表述。
+留下的两处易混物，都不是脱敏：`«不会解»`/`«没读到»`（工具自述记号）、`--values` 等的参数拒收（原来拿 `--redact` 举的例句换成了 `values`）。
+
+替代它的流程约束（写进 README 与 `findings.md`〈输出契约〉）：仓库里只放答案已知的假数据靶；现场采集件留在本机；由我在提交前跑红线扫描（词表 + 本机路径 + 业务真值三段）并人工核对将入库的每一个字。本轮实测已经证明这条会真的咬人——靶里的料号、金额、列名，以及现网输出的内部类型名，全是在扫描那一步被拦下的。
+
+### 同日：表归属追到窗体（`owner` / `ownerTitle` / `forms` / `repeatedForms`）
+
+新增 `CtlParent` 槽位（4.8 `parent`、net10 `_parent`，两边活进程都钉过）＋ `Win32Ui.WindowTitle(hwnd)`；值层给每张表算父链、给每个顶层窗体登记类型/句柄/标题，重复类型另列一份。
+**原本计划的 `Disposed` 槽位没做，因为读不出来**：`System.ComponentModel.Component` 在 net10 只有 `_site` 与 `_events` 两个字段，`IsDisposed` 埋在 `Control` 的 `state/BitVector32` 里、位值随版本变。按"不猜"的规矩改成报三件站得住的事实：`parent` 为空、有没有句柄、在不在界面树里，结论由人下。
+
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 靶·顶层窗体清单 | 过 ｜ `System.Windows.Forms.Form`(有句柄，标题「对照窗体」)＋`PickForm`×2（已关，句柄 0、标题缺席） | `ValueReader` 的 forms 块、`Win32Ui.WindowTitle` |
+| 靶·重复类型计数 | 过 ｜ `repeatedForms=['堆上同时有 2 个 PickForm 顶层窗体实例']` | 同上 |
+| 靶·归属链 | 过 ｜ 主窗两张表 `owner='Form › DataGridView'`；弹窗两张只剩 `GridControl`——**`Form.Close()` 会 Dispose，Dispose 清空孩子的 `parent`，这条链注定接不回去**，工具如实退化而非硬凑 | `CtlParent` 槽位；退化行为是设计 |
+| 现网·窗体计数 | 过 ｜ 14 个顶层窗体；`repeatedForms` 点名速查宿主类型 **5 个实例** | 环境相关 |
+| 现网·表归属 | 过 ｜ 单据明细 4×65 与派车 1×24 带主窗标题且有句柄；四张 740×4 与那张 737×4 **标题缺席、句柄全无** ⇒ 属已关的速查窗体，"开一次刷一次不释放"被量化 | 同上 |
+| `ReadString` 语义修正 | 过 ｜ 读不到返回 null（JSON 里字段缺席），标题/站点名/字段名三处不再把"没读到"伪装成空串 | `ClrLayout.ReadString` |
+| 两发一致 | 过 ｜ 值层子树（含 forms/repeatedForms/owner）两发全等 | 排序键（forms 按类型→句柄） |
+| 参数面 | 过 ｜ `--redact` 现在报"无法识别的参数"exit 2；`--help` exit 0；`--list --values` exit 2 | `Cli/Program.cs` |
+| MCP 同构 | 过 ｜ `capture` 参数已无 `redact`（9 个）；键路径 96/96 全等；host 退出码 0 | `CaptureTool`/`TargetsTool` schema |
+| 六工程编译 | 过 ｜ 0 警告 0 错误 | 全部改动（顺序仍是 停靶→build→起靶） |
+
+# 2026-12-24 复核收口：窗体截断、孤儿注释、文档里那两处自相矛盾
+
+### 做了什么
+- `forms` 从"堆枚举里先到先留 60"改成**收齐→排序→再截**，与编辑器同一套。截断判据改用 `vm.Forms.Count`，`formTotal` 随之成为孤儿删掉
+- 三处 XML 注释由"为空"改成"字段缺席"（`EditorInfo.SiteName`／`EditorInfo.FieldName`／`FormInfo.SiteName`）：`ReadString` 已改返回 null，"为空"是它留下的孤儿描述，按 CLAUDE.md「修改导致原有注释过时必须处理」收掉
+- 靶加 `--many-forms <n>`：造 n 个**不 Show** 的顶层窗体（无句柄、不进两棵树，只多堆上实例），站点名**倒序发放**——这样"先到先留"与"排完再留"留下的是两批不同的窗体，回归才有判别力（正序发放的话两种写法碰巧都过）
+- 文档同步三处矛盾：`progress.md`〈仍然成立〉里"现网卡在完整性级别"改成"只对以管理员启动的目标成立"（12-24 已非管理员读通现网 4.8）；删掉「重启后第一动作＋远端 tip `34f089b`」那条（动作只留 `plan.md` 一份，第二份交接必然腐烂）；新增一条 x86 发布产物过期的告警。`plan.md` 验收表"真实业务进程上验"判过，`wire-list-controls` 等三条的 `Blocked by: read-control-values` 解除（该任务已 complete）
+- `findings.md`〈输出契约〉补一句 `--redact`/`_meta.redacted` 的形状变更记录，同时定下 **SchemaVersion 不跳号**
+
+### 另一路复核（仓库外的一条线）的事实核对
+那条线报告"已就地修复 6 处"，逐条查过：这些内容本工作区**本来就有**（`Cli/Program.cs`、`ClrLayout.cs`、`ValueReader.cs`、`README*.md` 的 mtime 全是上一轮收尾的 10:01:30/31，早于它出报告），它的编辑没有落进来，所以提交说明里不记它。README 那两处"拼接残句"在这份树里不存在（中文 `README.md:111`、英文 `README.en.md:117` 都是整句）。它引用的行号取自 HEAD `ca42917`，比工作区差 1；其中"`plan.md` 第 90 行写着没有待落地的改动"是 HEAD 的原文，工作区那行已经是"这批 19 个文件仍未提交"。它的会话件目录早被 `.gitignore` 挡住，不会进提交。它同意的三条里，"移除 `--redact` 属破坏性变更要写进提交说明"与"`Owner`/`GridHwnd` 多网格共表只取排序后第一个"两条成立，后者记进〈下次会话交接〉待后续拆。
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 六工程编译 | 过 ｜ `dotnet build -c Release` 与 `-t:Rebuild` 各一发，均 0 警告 0 错误 | 本轮全部改动 |
+| 改前基线（先采后改） | 过 ｜ 旧二进制打靶：`Forms` 3 条（PickForm×2 无句柄＋主窗）、表 7 张、`GridsUnresolved=4`；先存 `R:\claude-tmp\formsfix\old1.json` 再动代码 | 环境相关 |
+| 改后没退化 | 过 ｜ 默认靶的 `Forms`／`RepeatedForms`／七张表的 `Owner`/`OwnerTitle`/`OwnerHasHandle` 与改前逐条一致（只去计时与句柄数值） | `ValueReader` 的 forms 块 |
+| 截断路径（61+ 窗体） | 过 ｜ `--many-forms 65`：`Forms` 恰 60＝PickForm×2＋`bulkForm0000…0057`（＝**最后创建**那批，倒序发放故可判别）、主窗（有句柄）被截掉、`Truncated` 与 `Warnings` 都带「识别到 68 个」 | 排序键或截断位置任一改动 |
+| 两发可比对 | 过 ｜ 默认靶与 65 窗体靶各两发：整份 `_meta.Values`＋`editors`＋`tables` 去计时/句柄后**逐字节全等** | 任何跟着堆枚举顺序走的地方 |
+| 停靶 | 过 ｜ 三次都用 `stop.flag` 停（25136/25568/25260 各 exit 0），无 kill；会话前就在的 pid 12876 未动 | 哨兵 mtime 协议 |
+
+### 复跑
+```bash
+# 截断判别（默认靶的 forms 只有 3 条，够不着上限）
+./test/CtlTarget/bin/Release/net10.0-windows/CtlTarget.exe --many-forms 65 &
+./src/WinShutter.Cli/bin/Release/net10.0-windows/WinShutter.exe --pid <pid> --values --quiet | python -c "import json,sys;v=json.load(sys.stdin)['_meta']['Values'];print(len(v['Forms']),v['Truncated'])"
+touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag
+```

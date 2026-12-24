@@ -56,10 +56,10 @@ dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
 dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
 
 # 不知道目标叫什么？先发现：列候选目标的 pid / 位数 / 是否 .NET / 窗口标题 / 工作集（不碰任何进程）
-dotnet run --project src/WinShutter.Cli -- --list          # --list-all 连系统噪声一起列；--redact 抹窗口标题
+dotnet run --project src/WinShutter.Cli -- --list          # --list-all 连系统噪声一起列
 
 # 读控件的值：编辑器的值（editors）与网格背后的数据表（tables），跟界面树的配对键是 HWND
-dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --redact
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia
 ```
 
 > **值层读的是托管堆，不是屏幕。** 未进编辑态的网格单元格里没有编辑器实例，值只在数据源那张表里；
@@ -67,7 +67,9 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --red
 > （日期格实测回读带 `12:00`，托管值是 `00:00`）。所以 `editors[].value` 与 `tables[].rows` 才是准的那一份，
 > 跟 `uia` 树里的名字按 `hwnd` 一跳配对。每个值都带 `valueState`——`value`／`null`／`dbnull`／
 > `unsupported`（这一档不会解它的类型）／`nofield`／`unread`，别把"没读到"当"空"。
-> **要外发或入库务必带 `--redact`**：值层是业务数据最大的一处（抹值、留列名与表名这些结构）。
+> **本工具抓到什么就报什么，不做任何掩码。** 窗口文本、控件显示名、编辑器值、表格单元格里就是界面上的真实内容
+> （用户名、账号、单据号、金额都在这儿）。红线在"把结果写进文件、工单或对话"那一刻——那时由使用者自己摘，
+> 工具不替你决定抹掉什么，因为它一旦抹了就无法证明"这里本来有没有值"。
 
 > 网格归属是**自证**的，不靠猜：每张表带 `via`（实际走过的字段路径，如 `dataSource→tables[明细B]`、
 > `dataConnection→dataSource→table`）与 `notes`（例："行集合是 DataView 且设了 RowFilter，DataTable 是全量、界面只是子集"）。
@@ -106,7 +108,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --red
 
 - **默认只读。** 不下断点、不单步、不写目标内存。
 - **写操作（计划中，有门槛）。** 驱动界面——赋值、触发按钮——会落在一层显式的权限模型之后：环境标记（生产环境默认拒绝，除非放行）、操作者/授权来源、预览 → 确认 → 执行 → 回读，以及一条关不掉的审计日志。**默认动词是采集，不是命令。**
-- **隐私数据。** 真实进程的采集结果可能含用户名、账号标识、业务记录和源码绝对路径。外发前用 `--redact` 抹掉自由文本，**原始采集件不要提交进仓库**。
+- **隐私数据。** 真实进程的采集结果含用户名、账号标识、业务记录和绝对路径，而工具**不做掩码**：把结果写进文件、工单或聊天之前，摘要由使用者自己做。仓库里只放答案已知的假数据靶；**原始采集件不要提交进仓库**。
 
 ## 路线图
 

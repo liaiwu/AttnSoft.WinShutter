@@ -11,7 +11,7 @@ internal static class TargetsTool
 {
     public const string Name = "targets";
 
-    private static readonly HashSet<string> AllowedArgs = new(["all", "redact"], StringComparer.Ordinal);
+    private static readonly HashSet<string> AllowedArgs = new(["all"], StringComparer.Ordinal);
 
     internal static readonly Tool Definition = new()
     {
@@ -22,7 +22,7 @@ internal static class TargetsTool
             + "不知道目标叫什么就从这儿开始；默认只列**有可见主窗或已加载 CLR**的，`all=true` 才连系统噪声一起列。\n"
             + "读不到的项字段直接缺席：位数读不到多半是目标以更高完整性级别运行（管理员），这时 capture 也会拒绝访问，"
             + "别把缺席当成\"不是 .NET\"或\"没有窗口\"。\n"
-            + "主窗标题是自由文本（常带业务名/路径/账号），外发前带 redact=true 抹掉，留 pid/名字/位数/是否 .NET/工作集。\n"
+            + "主窗标题按原样给出（它本来就在任务栏上看得见）。\n"
             + "不挂起任何进程，可随时调用。",
         InputSchema = CaptureTool.ParseSchema(SchemaJson),
         Annotations = new ToolAnnotations
@@ -39,8 +39,7 @@ internal static class TargetsTool
     {
       "type": "object",
       "properties": {
-        "all": { "type": "boolean", "description": "true=连无窗且非 .NET 的系统进程一起列；默认只列可能被采的。" },
-        "redact": { "type": "boolean", "description": "true=抹掉主窗标题（自由文本），留 pid/名字/位数/是否 .NET/工作集。" }
+        "all": { "type": "boolean", "description": "true=连无窗且非 .NET 的系统进程一起列；默认只列可能被采的。" }
       },
       "additionalProperties": false
     }
@@ -56,12 +55,10 @@ internal static class TargetsTool
 
         bool all = ReadBool(args, "all", out string? bad);
         if (bad is not null) return Fail(bad);
-        bool redact = ReadBool(args, "redact", out bad);
-        if (bad is not null) return Fail(bad);
 
         try
         {
-            return Ok(CaptureJson.SerializeTargets(TargetScanner.Scan(all, redact)));
+            return Ok(CaptureJson.SerializeTargets(TargetScanner.Scan(all)));
         }
         catch (Exception e)
         {

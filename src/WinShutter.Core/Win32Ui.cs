@@ -25,6 +25,15 @@ internal static class Win32Ui
     [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint threadId, EnumProc proc, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr parent, EnumProc proc, IntPtr lParam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hWnd, StringBuilder text, int maxCount);
+    /// <summary>按句柄取窗口标题（跨进程读标准窗口的标题是允许的）。hwnd=0 或读不到一律返回 null——不是空串。</summary>
+    public static string? WindowTitle(ulong hwnd)
+    {
+        if (hwnd == 0) return null;   // 窗体已关/未显示：没有句柄就没有标题，这本身是条信息
+        StringBuilder sb = new(512);
+        try { return GetWindowText(new IntPtr((long)hwnd), sb, sb.Capacity) > 0 ? sb.ToString() : null; }
+        catch { return null; }
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder className, int maxCount);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern uint GetWindowLong(IntPtr hWnd, int index);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);

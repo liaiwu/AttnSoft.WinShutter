@@ -12,4 +12,5 @@ internal static class EngineLimits
     public const int MaxTables = 40;
     public const int MaxColumns = 300;
     public const int MaxRowsPerTable = 200;
+    public const int MaxForms = 60;
 }

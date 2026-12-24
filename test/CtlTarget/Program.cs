@@ -21,6 +21,11 @@
 //       AAA-0001       | 1.25         | 12         | true        | 2026-12-23 07:47:30 | 3f2504e0-…-01
 //       BBB-0002 乙型   | 3000.50      | 0          | false       | 2026-12-23 00:00:00 | 3f2504e0-…-02
 //       （空）          | 0            | -1         | true        | （空）              | 3f2504e0-…-03
+//     `CtlTarget.exe --many-forms 65`（默认 0）再造 65 个**不 Show** 的顶层窗体（各带唯一站点名 bulkForm0000…，
+//       没有句柄、不进两棵树），用来验窗体清单的截断是确定的：期望 Forms 恰 60 条 = PickForm×2 + bulkForm0000…
+//       bulkForm0057（按 Type→Hwnd→SiteName 排，主窗句柄非 0 排在最后、被截掉），`Truncated` 带「识别到 68 个」
+//       （65 + 主窗 + PickForm×2），且同一进程两发的 Forms 序列完全相同。站点名是**倒着发**的，所以
+//       bulkForm0000…0057 恰好是**最后创建**的那一批：代码若退化成"先到先留"，留下的就是 bulkForm0064…0005，一眼可辨。
 //     `CtlTarget.exe --many 2050`（默认 0）再多加 2050 个只存在于堆上的假编辑器（不进 Controls，别把两棵树撑爆），
 //       用来验"收齐→排序→再截"：期望 editors 恰 2000 条、editorValuesSeen 仍是 2054、truncated 带总数，
 //       且同一进程两发的编辑器序列完全相同（截断若跟着堆枚举顺序走，这条就会翻）。
@@ -145,6 +150,26 @@ empty.Columns.Add("ID", typeof(int));
 List<object> roots = [lookup, empty, dxGrid, dxTable, filterTbl, dv, ds, aTbl, bTbl, dxMember, dxFirst, dxWrong, dxPoco, dxBind, dxEmptyList, poco, blist, pocoEmpty];
 form.Tag = roots;
 
+// ---- 关掉但还有人引用的弹窗：验"顶层窗体清单 + 标题 + 有没有句柄"这三件事 ----
+// 现网速查每开一次就刷一份结果表、窗体不释放，工具要能把"几个窗体还活着、各自挂哪张表"说出来。
+// 这里刻意开两个同名弹窗（各带一份表），关掉后仍被 roots 引用。
+PickForm popA = new() { Text = "速查（样例弹窗甲）" };
+DataTable pickA = new();                       // 与现网一样：结果表不起名字，只能靠所属窗体区分
+pickA.Columns.Add("K", typeof(string));
+pickA.Rows.Add("S-A1");
+pickA.Rows.Add("S-A2");
+DevExpress.XtraGrid.GridControl popGridA = new() { dataSource = pickA };
+popA.Controls.Add(popGridA);
+PickForm popB = new() { Text = "速查（样例弹窗乙）" };
+DataTable pickB = new();
+pickB.Columns.Add("K", typeof(string));
+pickB.Rows.Add("S-B1");
+DevExpress.XtraGrid.GridControl popGridB = new() { dataSource = pickB };
+popB.Controls.Add(popGridB);
+roots.AddRange(new object[] { popA, popB, popGridA, popGridB, pickA, pickB });
+popA.Show(); popA.Close();                     // Close 会销毁句柄：值层应当报「顶层窗体 + 无句柄」
+popB.Show(); popB.Close();
+
 // ---- 可选：`--many <n>` 批量造假编辑器，验截断是不是确定的 ----
 // 截断如果发生在堆枚举里（"先到先留 2000"），同一进程两发可能各留一半，--watch 的 diff 会凭空多出删增。
 // 期望：n 大于上限时 editors 恰为上限条数、editorValuesSeen 仍是 n，且两发的编辑器集合完全相同。
@@ -159,6 +184,24 @@ if (many > 0)
         bulk.Add(fe);
     }
     roots.Add(bulk);   // 不进 Controls：只要堆上活着就够，挂上去反而把两棵树撑爆
+}
+
+// ---- 可选：`--many-forms <n>` 批量造顶层窗体，验窗体清单的截断是确定的 ----
+// 不 Show：这样没有句柄、不进 Win32/UIA 两棵树，只在堆上多 n 个"parent 为空的 Form"。
+// 每个都挂唯一站点名，排序（Type→Hwnd→SiteName→Text）才认得出留下的是哪几个。
+// 站点名**故意倒着发**（最先 new 的那个拿到最大号）：这样堆枚举顺序与排序顺序相反，
+// "先到先留"与"排完再留"就会留下两批不同的窗体——这条测试才真有判别力，否则两种写法都碰巧留下同一批。
+int manyForms = args.Length > 1 && int.TryParse(args[1], out int mf) && args[0] == "--many-forms" ? mf : 0;
+if (manyForms > 0)
+{
+    List<Form> bulkForms = [];
+    for (int i = 0; i < manyForms; i++)
+    {
+        Form bf = new();
+        components.Add(bf, $"bulkForm{manyForms - 1 - i:D4}");
+        bulkForms.Add(bf);
+    }
+    roots.Add(bulkForms);
 }
 
 // 收尾：exe 同目录出现 stop.flag 就关窗退出——与 ThreadTarget 同一个约定，回归脚本不必 kill 进程。
@@ -205,6 +248,9 @@ namespace DevExpress.XtraGrid
 
 /// <summary>刻意把字段名起成跟 DevExpress BaseEdit 一样的 `fEditValue`，用来验字段查找与装箱取值；
 /// `FieldName` 也照抄 IDbEdit 的 auto-property 形状（ClrMD 里看到的是 &lt;FieldName&gt;k__BackingField）。</summary>
+/// <summary>速查弹窗的样子：顶层窗体，标题是人看的，表体挂一份不起名的结果表。</summary>
+class PickForm : Form { }
+
 /// <summary>对象列表的行形状：值层看得见"有 2 条"，但它的"列"不是堆上现成的表，只能报形状与条数。</summary>
 record PocoRow(string Code, int Qty);
 

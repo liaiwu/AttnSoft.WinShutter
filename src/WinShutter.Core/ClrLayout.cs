@@ -21,6 +21,7 @@ internal sealed class ClrLayout
         EditValue, FieldName,
         GridSource, GridWrap, DataMember, DataController, ListSource, CurrencyManager,
         WeakTarget, DataViewTable, DataViewSort, DataViewFilter, DataSetTables, LazyList, LazyArray, ListSize,
+        CtlParent,
         TableName, TableColumns, ColList, ListItems, ColName, ColStorage, StorageValues,
         RowTable, RowRecord, BitsMap, BitsData,
     }
@@ -63,6 +64,10 @@ internal sealed class ClrLayout
         [Slot.LazyList] = ["list", "_list"],
         [Slot.LazyArray] = ["array", "_array"],
         [Slot.ListSize] = ["_size", "size"],
+        // 父子链：4.8 是 parent，net10 是 _parent（两边都在活进程上实测过）。注意 WinForms 的 IsDisposed
+        // 没有明面字段——它埋在 Control 的 state/BitVector32 里，位值随版本变，所以本工具不读它，
+        // 只报「顶层窗体 + 有没有句柄 + 在不在界面树里」这三件站得住的事。
+        [Slot.CtlParent] = ["_parent", "parent"],
         [Slot.TableName] = ["tableName", "_tableName"],
         [Slot.TableColumns] = ["columnCollection", "_columnCollection"],
         [Slot.ColList] = ["_list", "columns", "_columns", "list", "innerList"],
@@ -243,10 +248,13 @@ internal sealed class ClrLayout
         return sawCandidate ? 0 : null;
     }
 
-    public string ReadString(ClrInstanceField? f, ClrObject o)
+    /// <summary>读字符串字段。<b>null＝没读到</b>（字段不存在，或读抛出）；空串＝真的读到空串。
+    /// 这两件事绝不能合并——本仓库的四态纪律就在这类地方漏气（原来返回 ""，
+    /// 让"字段读不出"和"这就是个空标题"在 JSON 里长得一模一样）。</summary>
+    public string? ReadString(ClrInstanceField? f, ClrObject o)
     {
-        if (f is null) return "";
-        try { return f.ReadString(o.Address, false) ?? ""; } catch { return ""; }
+        if (f is null) return null;
+        try { return f.ReadString(o.Address, false); } catch { return null; }
     }
 
     /// <summary>堆对象 → 可读文本 + 类型名 + 状态。四态在这里分死：value / null / dbnull / unsupported。</summary>

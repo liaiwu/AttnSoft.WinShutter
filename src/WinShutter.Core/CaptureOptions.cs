@@ -36,9 +36,6 @@ public sealed class CaptureOptions
     /// 不额外挂起目标——用的还是线程那一趟的同一份快照。</summary>
     public bool Values { get; init; }
 
-    /// <summary>脱敏：抹掉窗口文本与 UIA Name 等自由文本，留结构与长度。</summary>
-    public bool Redact { get; init; }
-
     /// <summary>日志关联用的运行号；留空则引擎自己生成。</summary>
     public string RunId { get; init; } = "";
 }

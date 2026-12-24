@@ -56,10 +56,10 @@ dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
 dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
 
 # don't know the process name? discover first: pid / bitness / loaded CLR / window title / working set (touches no process)
-dotnet run --project src/WinShutter.Cli -- --list          # --list-all includes system noise; --redact masks window titles
+dotnet run --project src/WinShutter.Cli -- --list          # --list-all includes system noise
 
 # Read control values: editor values (editors) and the data tables behind grids (tables); they join the UI trees on HWND
-dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --redact
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia
 ```
 
 > **The value layer reads the managed heap, not the screen.** A grid cell that never entered edit mode has no
@@ -68,8 +68,11 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --red
 > `00:00`). So `editors[].value` and `tables[].rows` are the accurate copies; match them to names in the `uia`
 > tree by `hwnd`, one hop. Every value carries a `valueState` — `value` / `null` / `dbnull` / `unsupported`
 > (this profile can't decode that type) / `nofield` / `unread` — never read "not fetched" as "empty".
-> **Always pass `--redact` before publishing or storing**: the value layer is the single biggest concentration of
-> business data (values get masked; column and table names stay, they're structure).
+> **This tool reports what it reads — it masks nothing.** Window text, control display names, editor values and grid
+> cells contain exactly what's on screen (usernames, accounts, document numbers, amounts). The line is drawn when the
+> output is written into a file, a ticket or a chat: strip it there, by hand. A tool that blanks a field can no longer
+> prove whether that field ever had a value — and "we didn't read it" vs. "it's empty" is the one distinction this
+> report must keep honest.
 
 > Grid ownership is **self-evidenced**, never guessed: every table carries `via` (the actual field path walked,
 > e.g. `dataSource→tables[明细B]`, `dataConnection→dataSource→table`) and `notes` (e.g. "the row set is a DataView
@@ -111,7 +114,7 @@ One stable JSON document. `SchemaVersion` guards the contract; `_meta` reports w
 
 - **Read-only by default.** No breakpoints, no single-stepping, no writes to target memory.
 - **Writes (planned, gated).** Driving UI — setting values, invoking buttons — will land behind an explicit permission model: environment tagging (production refused unless allowed), an operator/authorization source, preview → confirm → act → read-back, and a non-disableable audit log. A capture, not a command, is the default verb.
-- **PII.** Captures from a real process can contain usernames, account identifiers, business records and absolute source paths. Use `--redact` to strip free text before sharing, and never commit raw captures.
+- **PII.** Captures from a real process contain usernames, account identifiers, business records and absolute paths — and the tool **masks nothing**: stripping before the output leaves the machine is the operator’s job. Only answer-known fake targets live in this repo; never commit raw captures.
 
 ## Roadmap
 

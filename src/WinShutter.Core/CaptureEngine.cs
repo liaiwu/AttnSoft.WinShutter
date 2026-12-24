@@ -42,7 +42,7 @@ public static class CaptureEngine
                 ProcessName = ResolveName(o),
                 ToolIs64 = Environment.Is64BitProcess,
                 TargetPtr = Win32Ui.ResolveTargetPtr(o),
-                Meta = new CaptureMeta { RunId = runId, Redacted = o.Redact, Dac = o.DacPath ?? "auto" },
+                Meta = new CaptureMeta { RunId = runId, Dac = o.DacPath ?? "auto" },
             };
             Log.Information("目标 {Name} pid={Pid} 位数 工具={Tool}/目标={Target} 匹配={Match}",
                 r.ProcessName, r.ProcessId, r.ToolBitness, r.TargetBitness, r.ArchitectureMatch?.ToString() ?? "unknown");
@@ -221,7 +221,7 @@ public static class CaptureEngine
         if (o.Uia) { Stopwatch s = Stopwatch.StartNew(); UiaWalker.Resolve(o, r); r.Meta.UiaMs = s.ElapsedMilliseconds; }
     }
 
-    /// <summary>收尾统一入口：补 _meta 的覆盖率与 notApplicable、按 Redact 脱敏。日志与写 stdout 由前端做。</summary>
+    /// <summary>收尾统一入口：补 _meta 的覆盖率与 notApplicable。日志与写 stdout 由前端做。</summary>
     private static CaptureReport Finalize(CaptureReport r, CaptureOptions o, Stopwatch swAll)
     {
         swAll.Stop();
@@ -236,73 +236,12 @@ public static class CaptureEngine
         if (r.Mode == "dump")   // 四态：dump 下这些能力给不了，明标而非留空混淆
             r.Meta.NotApplicable.AddRange(["win32.ui", "uia.ui", "gdi.handle"]);
 
-        if (o.Redact) RedactInPlace(r);
         return r;
     }
 
     private static int CountUi(UiNode n) => n.Children.Sum(c => 1 + CountUi(c));
     private static int CountUia(UiANode n) => n.Children.Sum(c => 1 + CountUia(c));
 
-    /// <summary>
-    /// 脱敏：抹自由文本 PII——UiNode.Text（窗口文本＝业务数据/账号/用户名/最近文件绝对路径的高发地）
-    /// 与 UiANode.Name（显示标签，可能带业务值），留结构、真名（AutomationId）、句柄、矩形。保留长度提示够判读。
-    /// Path 是从 Text/Name 拼出来的，必须一并重建，否则自由文本会从 Path 原样漏出去。
-    /// 值层是这类数据最大的一处：编辑器值与表格单元格全抹，列名/表名/字段名/HWND 留着（那是结构，也是配对的钥匙）。
-    /// </summary>
-    private static void RedactInPlace(CaptureReport r)
-    {
-        if (r.Ui is not null) RedactUi(r.Ui, "", "");
-        if (r.UiA is not null) RedactUia(r.UiA, "", "");
-        if (r.Editors is not null)
-            foreach (EditorInfo e in r.Editors)
-                if (e.Value is string v) e.Value = Mask(v);
-        if (r.Tables is not null)
-            foreach (TableInfo t in r.Tables)
-                for (int i = 0; i < t.Rows.Count; i++)
-                    t.Rows[i] = [.. t.Rows[i].Select(c => c is string cell && !IsMarker(cell) ? Mask(cell) : c)];
-    }
-    private static string Mask(string s) => s.Length == 0 ? "" : $"«redacted:{s.Length}»";
-
-    /// <summary>«不会解»／«没读到» 是工具自述的记号，不是业务数据——抹掉它等于把"这一格没取到"的证据一起销毁，
-    /// 使用者就再分不清"脱敏后的值"和"没读到的值"。所以这两个串原样保留。</summary>
-    private static bool IsMarker(string s) => s is "«不会解»" or "«没读到»";
-
-    private static void RedactUi(List<UiNode> nodes, string oldParent, string newParent)
-    {
-        foreach (UiNode n in nodes)
-        {
-            string oldPath = n.Path;
-            string oldSeg = oldParent.Length == 0 ? oldPath : oldPath[(oldParent.Length + 1)..];
-            string oldText = n.Text;
-            string newSeg = oldSeg;
-            if (oldText.Length > 0)   // 有文本时段就是文本本身，文本抹了段跟着抹
-            {
-                n.Text = Mask(oldText);
-                newSeg = n.Text;
-            }
-            n.Path = NodePath.Join(newParent, newSeg);
-            RedactUi(n.Children, oldPath, n.Path);
-        }
-    }
-
-    private static void RedactUia(List<UiANode> nodes, string oldParent, string newParent)
-    {
-        foreach (UiANode n in nodes)
-        {
-            string oldPath = n.Path;
-            string oldSeg = oldParent.Length == 0 ? oldPath : oldPath[(oldParent.Length + 1)..];
-            string oldName = n.Name;
-            string newSeg = oldSeg;
-            if (oldName.Length > 0)
-            {
-                n.Name = Mask(oldName);
-                // 真名（AutomationId）在 Path 里占的是 id，不受 Name 影响；只有靠 Name 拼段的节点要跟着抹
-                if (!n.IsRealName) newSeg = n.Name;
-            }
-            n.Path = NodePath.Join(newParent, newSeg);
-            RedactUia(n.Children, oldPath, n.Path);
-        }
-    }
 
     /// <summary>按进程名解析到 pid 并回填 <see cref="CaptureOptions.Pid"/>。目标必须在改名/改 pid 前可确定：
     /// 0 个找不到；同名多个先按是否加载了 .NET 运行时过滤（coreclr/clr/mscorwks/mscoree），过滤后仍不唯一就拒绝——

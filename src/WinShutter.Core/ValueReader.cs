@@ -36,7 +36,10 @@ internal static class ValueReader
         Dictionary<ulong, List<string>> owners = [];           // DataTable 地址 → 指向它的网格
         Dictionary<ulong, string> vias = [];                   // DataTable 地址 → 解析路径
         Dictionary<ulong, List<string>> srcNotes = [];          // DataTable 地址 → 解析时发现的注意事项
-        List<(string Label, ulong Source, string Path, string? Note)> grids = [];
+        // 元组里带上网格自己的句柄与所属顶层窗体：现网速查开几次就留几份结果表，光看表分不出谁是谁
+        List<(string Label, ulong Source, string Path, string? Note, int GridHwnd, string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle)> grids = [];
+        Dictionary<string, int> formTypes = new(StringComparer.Ordinal);   // 顶层窗体类型 → 活实例数（泄漏线索，不是结论）
+        Dictionary<ulong, (string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle, int GridHwnd)> ownersMeta = [];
         List<EditorInfo> editors = [];
         ClrType? sampleControl = null;
         bool warnedLayout = false;   // 每种"布局不认识"的事一发只响一次（不能是 static：MCP host 会连着采好几发）
@@ -52,6 +55,25 @@ internal static class ValueReader
                 vm.ControlsScanned++;
                 sampleControl ??= t;
 
+                // 顶层窗体清单：是 Form 且 parent 为空 ⇒ 一个窗口。现网"关窗不释放"的病灶就要在这里数得出来。
+                // 只报计数与有没有句柄这两件事实——IsDisposed 在 WinForms 里没有明面字段（埋在 state/BitVector32 里，
+                // 位值随版本变），所以不写"已释放/未释放"这种读不出来的结论。
+                if (lay.DerivesFrom(t, "System.Windows.Forms.Form") && IsTopLevel(lay, obj))
+                {
+                    string ft = t.Name ?? "?";
+                    formTypes[ft] = formTypes.GetValueOrDefault(ft) + 1;
+                    // 这里先收齐、末尾排完再截（与编辑器同一套）：截断若发生在堆枚举里（"先到先留 60"），
+                    // 留下的是哪 60 个就跟着枚举顺序走，同一进程两发可能各留一半，--watch 的 diff 凭空多出删增。
+                    ulong fh = lay.HandleOf(obj) ?? 0;
+                    vm.Forms.Add(new FormInfo
+                    {
+                        Type = ft, SiteName = SiteOf(lay, obj, t), Hwnd = (int)fh,
+                        // 标题走系统侧 GetWindowText：托管那侧 modern .NET 的 _text 实测读不出来（见 findings），
+                        // 而窗体有没有句柄这件事本身就是要报的信息——关了或没显示过的窗体这里为 null。
+                        Text = Win32Ui.WindowTitle(fh),
+                    });
+                }
+
                 if (GridBases.Any(g => lay.DerivesFrom(t, g)))
                 {
                     vm.GridsFound++;
@@ -60,7 +82,10 @@ internal static class ValueReader
                     // 每种结局都必须有自己的名字，不能让"没读到"混进"这表没行"。
                     DataSourceResolver.Resolution res = DataSourceResolver.Resolve(lay, obj);
                     string label = SiteLabel(lay, obj, t);
-                    if (res.HasTable) grids.Add((label, res.Table.Address, res.Via, res.Note));
+                    ulong gh = lay.HandleOf(obj) ?? 0;
+                    (string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle) = OwnerChain(lay, obj);
+                    if (res.HasTable)
+                        grids.Add((label, res.Table.Address, res.Via, res.Note, (int)gh, owner, ownerTitle, ownerHwnd, ownerHasHandle));
                     else
                     {
                         vm.GridsUnresolved++;   // 计数与 GridNotes 条数一致，让人一眼扫过也能看出有几个没解出来
@@ -78,7 +103,7 @@ internal static class ValueReader
                 {
                     Type = tn,
                     SiteName = SiteOf(lay, obj, t),
-                    FieldName = lay.ReadString(fldF, obj),
+                    FieldName = fldF is null ? null : lay.ReadString(fldF, obj),
                 };
                 ulong? h = lay.HandleOf(obj);
                 if (h is null)
@@ -119,7 +144,7 @@ internal static class ValueReader
             if (tn == "System.Data.DataTable")
             {
                 vm.TablesSeen++;
-                tables[obj.Address] = lay.ReadString(lay.Find(ClrLayout.Slot.TableName, t), obj);
+                tables[obj.Address] = lay.ReadString(lay.Find(ClrLayout.Slot.TableName, t), obj) ?? "";
                 continue;
             }
 
@@ -179,9 +204,17 @@ internal static class ValueReader
             c = a.Source.CompareTo(b.Source);
             if (c != 0) return c;
             c = string.CompareOrdinal(a.Path, b.Path);
-            return c != 0 ? c : string.CompareOrdinal(a.Note, b.Note);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.Note, b.Note);
+            if (c != 0) return c;
+            c = a.GridHwnd.CompareTo(b.GridHwnd);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.Owner, b.Owner);
+            if (c != 0) return c;
+            c = a.OwnerHwnd.CompareTo(b.OwnerHwnd);
+            return c != 0 ? c : a.OwnerHasHandle.CompareTo(b.OwnerHasHandle);
         });
-        foreach ((string label, ulong src, string path, string? note) in grids)
+        foreach ((string label, ulong src, string path, string? note, int gridHwnd, string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle) in grids)
         {
             if (!tables.TryGetValue(src, out string? name))
             {
@@ -193,7 +226,11 @@ internal static class ValueReader
             }
             if (!owners.TryGetValue(src, out List<string>? list)) owners[src] = list = [];
             if (!list.Contains(label)) list.Add(label);
-            if (!vias.ContainsKey(src)) vias[src] = path;
+            if (!vias.ContainsKey(src))
+            {
+                vias[src] = path;
+                ownersMeta[src] = (owner, ownerTitle, ownerHwnd, ownerHasHandle, gridHwnd);
+            }
             else if (!vias[src].Contains(path, StringComparison.Ordinal)) vias[src] += " | " + path;
             if (note is not null)
             {
@@ -208,14 +245,32 @@ internal static class ValueReader
         {
             if (outTables.Count >= EngineLimits.MaxTables) { Cut(vm, $"表只报前 {EngineLimits.MaxTables} 张（堆上共 {tables.Count} 张）"); break; }
             gridLabels.Sort(StringComparer.Ordinal);
-            outTables.Add(BuildTable(lay, rt, addr, tables[addr], gridLabels,
+            TableInfo built = BuildTable(lay, rt, addr, tables[addr], gridLabels,
                                      records.GetValueOrDefault(addr, []), vm,
                                      vias.GetValueOrDefault(addr, "(未知路径)"),
-                                     srcNotes.GetValueOrDefault(addr)));
+                                     srcNotes.GetValueOrDefault(addr));
+            if (ownersMeta.TryGetValue(addr, out var om))
+                (built.Owner, built.OwnerTitle, built.OwnerHwnd, built.OwnerHasHandle, built.GridHwnd) =
+                    (om.Owner, string.IsNullOrEmpty(om.OwnerTitle) ? null : om.OwnerTitle, om.OwnerHwnd, om.OwnerHasHandle, om.GridHwnd);
+            outTables.Add(built);
         }
         r.Tables = outTables;
 
         // MarkMisses 必须在所有 Find（包括建表时的列/存储槽位）之后跑，否则建表阶段的 miss 不会进 fields。
+        vm.Forms = [.. vm.Forms.OrderBy(f => f.Type, StringComparer.Ordinal).ThenBy(f => f.Hwnd)
+                                .ThenBy(f => f.SiteName, StringComparer.Ordinal).ThenBy(f => f.Text, StringComparer.Ordinal)];
+        if (vm.Forms.Count > EngineLimits.MaxForms)
+        {
+            Cut(vm, $"顶层窗体识别到 {vm.Forms.Count} 个，排序后只报前 {EngineLimits.MaxForms} 个");
+            vm.Forms.RemoveRange(EngineLimits.MaxForms, vm.Forms.Count - EngineLimits.MaxForms);
+        }
+        foreach ((string ft, int n) in formTypes.OrderBy(k => k.Key, StringComparer.Ordinal))
+            if (n > 1)
+            {
+                string g = $"堆上同时有 {n} 个 {ft} 顶层窗体实例";
+                if (!vm.RepeatedForms.Contains(g)) vm.RepeatedForms.Add(g);
+                Log.Debug(g + "（关掉后仍被引用，或本来就有多个：只报计数，不下结论）");
+            }
         lay.MarkMisses();
         // 字典/list 顺序按堆枚举走会漂：fields 按槽位名、gridNotes 按文本排死，两发 diff 才稳定。
         vm.Fields = lay.Hit
@@ -248,20 +303,51 @@ internal static class ValueReader
         if (!vm.Truncated.Contains(what)) vm.Truncated.Add(what);
     }
 
+    /// <summary>沿 parent 链往上走（≤20 层），返回"顶层 › … › 本控件"的可读链、顶层的句柄与是否有句柄。
+    /// 链上只有类型名与站点名（都是结构、不是业务文本）。</summary>
+    private static (string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle) OwnerChain(ClrLayout lay, ClrObject control)
+    {
+        List<string> chain = [];
+        ClrObject cur = control, top = control;
+        for (int i = 0; i < 20 && !cur.IsNull && cur.Type is not null; i++)
+        {
+            string? tn = cur.Type.Name;
+            if (tn is null) break;
+            string? site = SiteOf(lay, cur, cur.Type);
+            chain.Add(string.IsNullOrEmpty(site) ? tn : $"{tn}[{site}]");
+            top = cur;
+            if (lay.Find(ClrLayout.Slot.CtlParent, cur.Type) is not ClrInstanceField pf) break;
+            ClrObject p;
+            try { p = pf.ReadObject(cur.Address, false); } catch { break; }
+            if (p.IsNull) break;
+            cur = p;
+        }
+        chain.Reverse();
+        int topHwnd = (int)(lay.HandleOf(top) ?? 0);
+        string? topText = Win32Ui.WindowTitle((ulong)topHwnd);   // 同上：标题取系统侧，没句柄就是 null
+        return (chain.Count == 0 ? "(读不到父链)" : string.Join(" › ", chain), topText, topHwnd, topHwnd != 0);
+    }
+
+    private static bool IsTopLevel(ClrLayout lay, ClrObject o)
+    {
+        if (lay.Find(ClrLayout.Slot.CtlParent, o.Type) is not ClrInstanceField pf) return true;
+        try { return pf.ReadObject(o.Address, false).IsNull; } catch { return false; }
+    }
+
     /// <summary>网格标签：优先站点名（设计期真名），没有就用类型名——归属这一跳必须能被使用者核对。</summary>
     private static string SiteLabel(ClrLayout lay, ClrObject obj, ClrType? t)
     {
-        string s = SiteOf(lay, obj, t);
-        return s.Length > 0 ? s : t?.Name ?? "?";
+        string? s = SiteOf(lay, obj, t);
+        return string.IsNullOrEmpty(s) ? t?.Name ?? "?" : s;
     }
 
-    private static string SiteOf(ClrLayout lay, ClrObject obj, ClrType? t)
+    private static string? SiteOf(ClrLayout lay, ClrObject obj, ClrType? t)
     {
-        if (lay.Find(ClrLayout.Slot.CtlSite, t) is not ClrInstanceField siteF) return "";
+        if (lay.Find(ClrLayout.Slot.CtlSite, t) is not ClrInstanceField siteF) return null;
         ClrObject site;
-        try { site = siteF.ReadObject(obj.Address, false); } catch { return ""; }
-        if (site.IsNull || site.Type is null) return "";
-        return lay.ReadString(lay.Find(ClrLayout.Slot.SiteName, site.Type), site);
+        try { site = siteF.ReadObject(obj.Address, false); } catch { return null; }
+        if (site.IsNull || site.Type is null) return null;
+        return lay.ReadString(lay.Find(ClrLayout.Slot.SiteName, site.Type), site);   // null＝读不到，不是"没名字"
     }
 
     /// <summary>一张表：列（名与存储数组的元素类型）+ 行（按 record 升序）+ 这表归属哪个网格。</summary>
@@ -279,7 +365,7 @@ internal static class ValueReader
         foreach (ClrObject col in Columns(lay, tobj))
         {
             if (ti.Columns.Count >= EngineLimits.MaxColumns) { Cut(vm, $"表 \"{name}\" 列只报前 {EngineLimits.MaxColumns}"); break; }
-            string colName = lay.ReadString(lay.Find(ClrLayout.Slot.ColName, col.Type), col);
+            string colName = lay.ReadString(lay.Find(ClrLayout.Slot.ColName, col.Type), col) ?? "";
             ClrObject sto = default;
             if (lay.Find(ClrLayout.Slot.ColStorage, col.Type) is ClrInstanceField sf)
             {

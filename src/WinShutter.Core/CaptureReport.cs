@@ -40,7 +40,6 @@ public sealed class CaptureReport
 public sealed class CaptureMeta
 {
     public string RunId { get; set; } = "";
-    public bool Redacted { get; set; }
     public long ElapsedMs { get; set; }
     public string Flavor { get; set; } = "";
     public string ReadProfile { get; set; } = "";
@@ -63,10 +62,12 @@ public sealed class EditorInfo
     /// 与 <see cref="UiANode.NativeHwnd"/>、<see cref="UiNode.Hwnd"/> 同一把钥匙，一跳配对界面节点。</summary>
     public int Hwnd { get; set; }
     public string Type { get; set; } = "";
-    /// <summary>设计期真名，来自控件的站点。modern .NET 的 Control.Name 收在属性袋里不是明面字段，
-    /// 所以运行时创建的控件这里为空——它的名字在 UIA 节点的 AutomationId 里，按 Hwnd 配。</summary>
+    /// <summary>设计期真名，来自控件的站点。modern .NET 的 Control.Name 收在属性袋里不是明面字段，运行时创建的
+    /// 控件根本没有站点，它们的真名在 UIA 节点的 AutomationId 里，按 Hwnd 配。
+    /// <b>字段缺席＝没有站点，或有站点但名字读不出</b>，不是"名字等于空串"。</summary>
     public string? SiteName { get; set; }
-    /// <summary>框架自己存的数据库字段名（Db 编辑器的明面字段）。空＝这个类型没带字段名。</summary>
+    /// <summary>框架自己存的数据库字段名（Db 编辑器的明面字段）。<b>字段缺席＝这条类型链上没有该字段，
+    /// 或者有字段但读不出来</b>——读不到不伪装成空串。</summary>
     public string? FieldName { get; set; }
     /// <summary>值的读取状态，四态在这里分死：value 真值 / null 取到了是空引用 /
     /// dbnull 取到了是数据库空 / unsupported 取到了但这一档不会解它的类型 /
@@ -102,6 +103,17 @@ public sealed class TableInfo
     public string? Via { get; set; }
     /// <summary>解析时发现的注意事项，例如"行集合是 DataView 且设了 RowFilter：DataTable 是全量、界面只是子集"。</summary>
     public List<string>? Notes { get; set; }
+    /// <summary>这张表挂在哪个控件链上：<c>顶层 › … › 网格</c>，段里是类型名（有站点名就带上）。
+    /// 现网速查开几次就留几份结果表，光靠行列数分不清谁是谁，这条就是用来分的。</summary>
+    public string? Owner { get; set; }
+    /// <summary>父链顶端那个窗体的标题（自由文本，常带客户名/单据号）。读不到就字段缺席。</summary>
+    public string? OwnerTitle { get; set; }
+    public int? OwnerHwnd { get; set; }
+    /// <summary>顶端窗体当前有没有原生句柄：false＝没有（关掉后仍被引用、或从没显示过，两种都长这样）。
+    /// WinForms 没有可读的 IsDisposed 字段（埋在 state/BitVector32 里，位值随版本变），所以不写"已释放"。</summary>
+    public bool? OwnerHasHandle { get; set; }
+    /// <summary>指向这张表的网格自己的句柄（0＝还没创建）。带 <c>--ui</c> 时能拿它去界面树里找这个网格。</summary>
+    public int? GridHwnd { get; set; }
 }
 
 public sealed class ColumnInfo
@@ -109,6 +121,18 @@ public sealed class ColumnInfo
     public string Name { get; set; } = "";
     /// <summary>存储数组的元素类型名（如 System.String、System.Decimal）——值就是按它解的，解错了在这里能看出来。</summary>
     public string? Type { get; set; }
+}
+
+/// <summary>堆上一个顶层窗体（parent 为空且派生自 Form）。用来把"关窗不释放"变成数得出来的东西。</summary>
+public sealed class FormInfo
+{
+    public string Type { get; set; } = "";
+    /// <summary>站点名（设计期真名）；运行时 <c>new</c> 出来的窗体没有站点，字段缺席（不是空串）。</summary>
+    public string? SiteName { get; set; }
+    /// <summary>窗体标题（自由文本）。同类窗体开多次时，标题往往是唯一能把它们分开的线索。</summary>
+    public string? Text { get; set; }
+    /// <summary>原生窗口句柄，0＝当前没有（已关或未显示）。</summary>
+    public int Hwnd { get; set; }
 }
 
 /// <summary>值层自述：这次扫了多少、读到多少、哪些档对不上、有没有截。</summary>
@@ -142,6 +166,11 @@ public sealed class ValuesMeta
     /// <c>["(未命中)"]</c>，这次没用上的槽位不出现。一条链上不同网格可以各自命中一档，所以这里给数组而不是一个名字。
     /// 判错档会静默出歪数据，所以这块必须跟着结果走。</summary>
     public Dictionary<string, List<string>>? Fields { get; set; }
+    /// <summary>堆上的顶层窗体清单（按类型、句柄排序）。同一类型出现多次是"关掉后仍在堆上"的线索。
+    /// 空集合＝这进程堆上没有顶层窗体；整个 _meta.values 缺席才是"没跑值层"。</summary>
+    public List<FormInfo> Forms { get; set; } = [];
+    /// <summary>出现多于一次的顶层窗体类型，一条一句。只是计数事实，不是"泄漏"结论。</summary>
+    public List<string> RepeatedForms { get; set; } = [];
     public List<string> Truncated { get; set; } = [];
 }
 
@@ -211,7 +240,7 @@ public sealed class UiANode
 }
 
 /// <summary>Path 的拼接约定：以 '/' 分段；段内的 '/' 换成 '∕'，否则一条路径会被拆成两段、
-/// 按 '/' 数出来的 Depth 也会错。脱敏后重建 Path 同样依赖"父子路径前缀"这条约定。</summary>
+/// 按 '/' 数出来的 Depth 也会错。</summary>
 internal static class NodePath
 {
     public const char Sep = '/';

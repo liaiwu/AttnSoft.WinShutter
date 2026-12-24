@@ -58,7 +58,7 @@ internal static class DataSourceResolver
             via += "→_target";
         }
 
-        string dataMember = lay.ReadString(lay.Find(ClrLayout.Slot.DataMember, control.Type), control);
+        string dataMember = lay.ReadString(lay.Find(ClrLayout.Slot.DataMember, control.Type), control) ?? "";
 
         // 1.5) 数据源藏在包装对象里的形状（WinForms 的 DataGridView 在 modern .NET 就是这样：
         //      control → dataConnection → dataSource，4.8/net10 都实测过这条）
@@ -138,7 +138,7 @@ internal static class DataSourceResolver
         if (tn == "System.Data.DataView")
         {
             ClrObject table = SafeFirst(src, lay, ClrLayout.Slot.DataViewTable);
-            string sort = lay.ReadString(lay.Find(ClrLayout.Slot.DataViewSort, src.Type), src);
+            string sort = lay.ReadString(lay.Find(ClrLayout.Slot.DataViewSort, src.Type), src) ?? "";
             // DataView._rowFilter 是 System.Data.IFilter 对象（不是字符串），非空就说明过滤生效；
             // 字符串形式的表达式在 _delayedRowFilter，本档只报"设了 RowFilter"。
             bool filtered = !SafeFirst(src, lay, ClrLayout.Slot.DataViewFilter).IsNull;
@@ -156,10 +156,10 @@ internal static class DataSourceResolver
             if (dataMember.Length > 0)
             {
                 foreach (ClrObject t in tables)
-                    if (lay.ReadString(lay.Find(ClrLayout.Slot.TableName, t.Type), t) == dataMember)
+                    if ((lay.ReadString(lay.Find(ClrLayout.Slot.TableName, t.Type), t) ?? "") == dataMember)
                         return new(t, "dataSetTable", via + $"→tables[{dataMember}]", null);
                 // 雷：ds.Tables[写错的名字] 返回 null 且不抛异常——"DataMember 写错"与"表本来就空"在源侧长得一样
-                string all = string.Join(",", tables.Select(t => lay.ReadString(lay.Find(ClrLayout.Slot.TableName, t.Type), t)));
+                string all = string.Join(",", tables.Select(t => lay.ReadString(lay.Find(ClrLayout.Slot.TableName, t.Type), t) ?? "(无名)"));
                 return new(default, "unresolved", via + $"→tables[{dataMember}]",
                     $"DataMember=\"{dataMember}\" 在 DataSet 里没有同名表（现有：{all}）——写错名字与空表在源侧无法区分");
             }

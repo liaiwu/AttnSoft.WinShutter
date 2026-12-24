@@ -40,11 +40,7 @@ internal static class Program
             // 发现模式：只列候选目标，不碰任何进程（不挂起、不读内存），所以放在 Capture 之前独立返回。
             if (a.List)
             {
-                // 主窗标题默认明文：这些信息在任务栏和窗口上本来就看得见，列出来不算泄漏。
-                // 红线在"入库／贴进工单"那一刻——那时用 --redact 抹标题（其余字段都留着）。
-                if (!a.Redact)
-                    Log.Debug("本次未抹主窗标题（本地可见信息）；要外发或入库请加 --redact。");
-                Console.Write(CaptureJson.SerializeTargets(TargetScanner.Scan(a.ListAll, a.Redact)) + "\n");
+                Console.Write(CaptureJson.SerializeTargets(TargetScanner.Scan(a.ListAll)) + "\n");
                 return 0;
             }
 
@@ -59,13 +55,12 @@ internal static class Program
                 Ui = a.Ui,
                 Uia = a.Uia,
                 Values = a.Values,
-                Redact = a.Redact,
                 RunId = runId,
             });
             // 显式 LF 收尾：与 CaptureJson 的固定 LF 一致，别让 Console.WriteLine 在末尾再混进 CRLF。
             Console.Write(CaptureJson.Serialize(r) + "\n");
-            Log.Information("完成 elapsed={Ms}ms 结果已写 stdout（warnings={W}, redacted={R}）",
-                r.Meta.ElapsedMs, r.Warnings.Count, r.Meta.Redacted);
+            Log.Information("完成 elapsed={Ms}ms 结果已写 stdout（warnings={W}）",
+                r.Meta.ElapsedMs, r.Warnings.Count);
             // 位数不匹配：托管那层压根没读，结果只覆盖句柄数与控件树。退出码要区别于"成功"和"别的错"，
             // 不然脚本会把"读不了 x86 目标"当成一次正常采集继续往下走。
             if (r.ArchitectureMatch == false)
@@ -88,13 +83,14 @@ internal static class Program
     private const string Usage =
         "用法: WinShutter (--pid <n> | --name <进程名>) [选项]\n" +
         "      WinShutter --dump <crash.dmp> [--arch x86|x64]\n" +
-        "      WinShutter --list [--list-all] [--redact]   列出候选目标（pid/位数/是否 .NET/窗口标题/工作集），不碰进程；--redact 抹标题\n" +
-        "  选项: --attach | --ui | --uia | --values | --dac <mscordacwks.dll> | --redact\n" +
+        "      WinShutter --list [--list-all]   列出候选目标（pid/位数/是否 .NET/窗口标题/工作集），不碰进程\n" +
+        "  选项: --attach | --ui | --uia | --values | --dac <mscordacwks.dll>\n" +
         "        --values 读编辑器控件的值与网格背后的数据表（值在托管堆上，界面上未进编辑态的格子本来就没有值可读）\n" +
         "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错，请改用 --pid\n" +
         "  日志: --quiet(仅警告+) | --verbose(调试) | --log-json(JSONL) | --log-file <path>\n" +
         "  帮助: --help（-h | -? | /?）把本说明写 stdout、退出码 0；参数错时说明写 stderr、退出码 2\n" +
         "输出: stdout 只有一份结果 JSON；运行日志一律走 stderr（或 --log-file），便于管道消费。\n" +
+        "口径: 抓到什么就报什么，本工具不做任何掩码；采集结果含真实业务数据，写进文件／工单前自己摘。\n" +
         "退出码: 0 成功 | 2 参数错 | 1 采集失败 | 4 位数不匹配（结果里没有线程/栈，只有句柄数与控件树）";
 
     /// <summary>
@@ -180,7 +176,6 @@ internal static class Program
                 case "--ui": a.Ui = true; break;
                 case "--uia": a.Uia = true; break;
                 case "--values": a.Values = true; break;
-                case "--redact": a.Redact = true; break;
                 case "--log-json": a.LogJson = true; break;
                 case "--log-file":
                 {
@@ -205,7 +200,7 @@ internal static class Program
 
         if (a.List)
         {
-            // 发现模式跟这些选项毫无关系。必须报错而不是忽略——"--redact 被静默吞掉"就是这么来的：
+            // 发现模式跟这些选项毫无关系。必须报错而不是忽略——参数收了又不做事，调用方就会以为它生效了：
             // 参数收了、什么也没做，调用方以为生效了就把结果外发了。
             if (a.Pid > 0 || a.ProcessName is not null || a.DumpPath is not null)
             { err = "--list 不接受目标参数——它就是用来找目标的"; return false; }
@@ -238,7 +233,6 @@ internal static class Program
         public bool List;       // 发现模式：只列候选目标，不采集
         public bool ListAll;    // 连"无窗且非 .NET"的系统噪声一起列
         public bool Values;     // 值层：读编辑器控件的值与网格背后的数据表（多扫一遍托管堆）
-        public bool Redact;     // 抹 Text/Name 等自由文本 PII（结果与日志一起脱敏）
         public bool LogJson;    // 运行日志走 JSONL（一行一事件），否则人类可读文本
         public string? LogFile; // 运行日志同时写文件（默认只 stderr）
         public Level Verbosity = Level.Info;   // Error<Warn<Info<Debug
