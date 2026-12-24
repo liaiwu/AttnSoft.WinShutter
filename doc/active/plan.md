@@ -12,7 +12,8 @@
 
 ## 当前任务
 - **Slug:** split-core-cli-mcp
-- **状态:** 在跑（代码与验证都完成，待你逐条认可验收标准）
+- **状态:** complete（2026-12-24 判，细节见 Todo 第 1 条与〈下次会话交接〉第 3 条）
+- **下一刀:** `wire-list-controls`
 
 ## 目标
 引擎做成无入口的 `WinShutter.Core`，CLI 与 MCP 两个前端共用它和同一份 JSON 契约。
@@ -22,7 +23,7 @@
 - Out：`net48` 目标、双位数发布、控件值、采样对比、任何写操作
 
 ## Todo
-- [ ] split-core-cli-mcp（#1）: 三层骨架——Core 引擎库 ＋ CLI ＋ MCP ｜ 状态: 在跑
+- [x] split-core-cli-mcp（#1）—— complete｜ 三层骨架＋两个前端共用同一份契约；〈验收标准〉7 个 `[x]` 已逐条核过（2026-12-24，用户授权按另一条复核线的核对结果判定），MAY 的 golden 回归留 `dual-bitness-release`；要重开就把这行改回 `[ ]`
 - [x] resolve-datasource-generic（#2 的延伸）—— complete（已提交 `897b3c5`）｜ 网格归属改成通用解析（via/notes/gridNotes），net10 靶六种形状 + 4.8 现网活进程双实测
 - [x] read-control-values（#2）—— complete｜ 值层实测见 `progress.md` 2026-12-24 节
 - [x] forms-ownership（#2 的延伸）—— complete｜ 表归属到窗体（owner/ownerTitle/forms/repeatedForms）＋ `--redact` 整体移除（破坏性口径变更，细节见〈下次会话交接〉第 1 条）
@@ -53,7 +54,7 @@
 
 ## 阶段
 
-**当前阶段:** 完成，待验收
+**当前阶段:** 本任务已 complete（2026-12-24）；下一刀 `wire-list-controls`，见〈下次会话交接〉
 
 ### Phase 1: 骨架 + 引擎
 - [x] Core（引擎、两棵树、模型、序列化、stderr 汇）
@@ -89,7 +90,7 @@
 
 1. **开工第一件事：本批已提交并推送**（`git log -1` 就是它）。一个 commit 装了五件事：① 移除 `--redact`（**破坏性**：CLI 参数、MCP schema、`_meta.redacted` 一起没了）② 表归属追到窗体（`tables[].owner`/`ownerTitle`/`gridHwnd` ＋ `_meta.values.forms`/`repeatedForms`，新槽位 `CtlParent`，标题走 `Win32Ui.WindowTitle`）③ `ReadString` 读不到返回 null ④ `forms` 改成收齐→排序→再截 ＋ 靶 `--many-forms` ⑤ 三处"为空"的孤儿注释。**SchemaVersion 刻意不跳号**：`git tag -l` 为空、v1 从未发布，没有按旧形状写死的消费方；形状变更只记在 `findings.md`〈输出契约〉。
 2. 现值看 `progress.md`〈仍然成立〉；新事实看 `findings.md`〈窗体归属与标题〉〈通用解析层现在还不能说「接完」〉；最近两轮验证表在 `progress.md` 最末三节。
-3. `split-core-cli-mcp`（#1）只等用户**逐条认可〈验收标准〉**才判 complete；真实业务进程那一发已闭环（现网 4.8 活进程、非管理员可读）。
+3. `split-core-cli-mcp`（#1）**已判 complete**（2026-12-24，用户授权按另一条复核线的逐条核对结果判定；MAY 的 golden 回归归 `dual-bitness-release`）。真实业务进程那一发也已闭环（现网 4.8 活进程、非管理员可读）。**本文件现在整个是"下一刀"的开头**，`doc/task.md` 的任务队列同步把 #1 挪到已完成。
 4. **下一刀第一件：速查窗体的"关窗不释放"趋势验证**——需要用户配合：关掉所有速查 → 连开连关 5 次 → 采一发 → 再来 5 次 → 再采一发，比 `repeatedForms` 计数、`GdiObjects`/`UserObjects`、工作集是否单调不回落。**单发快照不能定论**：堆上存在已关闭的窗体实例只说明"这一刻还没被 GC 回收"。现网单发实测到的是：速查宿主窗体类型 5 个实例、其中 4 个各拖一份 740×4 结果表、四个全无句柄；同时主窗上的单据明细 4×65 与派车 1×24 有标题有句柄（两类一屏分开）。
 5. 同一刀里顺手补两个小东西：`_meta.values.closedButAliveTopForms`（顶层且无句柄的计数，就是第 4 条要盯的指标，现在得人工数）；表的**列名指纹**（现网结果表 `TableName` 全是空串，现在只能按行列数认，跨快照对不齐）。
 6. **多网格共一张表时 `Owner`/`GridHwnd` 只取排序后第一个网格**（`ValueReader` 的 `ownersMeta` 只在首次见这张表时记）——现在的字段形状决定的。趋势采集要靠 owner 链分"哪份结果表属于哪次开合"时先记住这条；拆成按网格各带一份归属要改契约，与第 5 条一并做。

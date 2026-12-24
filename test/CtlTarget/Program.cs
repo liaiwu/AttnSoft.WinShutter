@@ -246,14 +246,14 @@ namespace DevExpress.XtraGrid
     }
 }
 
-/// <summary>刻意把字段名起成跟 DevExpress BaseEdit 一样的 `fEditValue`，用来验字段查找与装箱取值；
-/// `FieldName` 也照抄 IDbEdit 的 auto-property 形状（ClrMD 里看到的是 &lt;FieldName&gt;k__BackingField）。</summary>
 /// <summary>速查弹窗的样子：顶层窗体，标题是人看的，表体挂一份不起名的结果表。</summary>
 class PickForm : Form { }
 
 /// <summary>对象列表的行形状：值层看得见"有 2 条"，但它的"列"不是堆上现成的表，只能报形状与条数。</summary>
 record PocoRow(string Code, int Qty);
 
+/// <summary>刻意把字段名起成跟 DevExpress BaseEdit 一样的 `fEditValue`，用来验字段查找与装箱取值；
+/// `FieldName` 用 auto-property 形状（ClrMD 里看到的是 &lt;FieldName&gt;k__BackingField）。</summary>
 file class FakeEdit : TextBox
 {
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
