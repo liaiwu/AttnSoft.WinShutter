@@ -17,7 +17,7 @@ internal sealed class ClrLayout
 {
     public enum Slot
     {
-        CtlSite, SiteName, CtlHandleDirect, CtlHandleWrap, HandleInWrap,
+        CtlSite, SiteName, CtlText, CtlHandleDirect, CtlHandleWrap, HandleInWrap,
         EditValue,
         GridSource, GridWrap, DataMember, DataController, ListSource, CurrencyManager,
         WeakTarget, DataViewTable, DataViewSort, DataViewFilter, DataSetTables, LazyList, LazyArray, ListSize,
@@ -33,6 +33,14 @@ internal sealed class ClrLayout
         // 运行时创建的控件读不到 Name——它靠 HWND 跟 UIA 节点的 AutomationId 配。
         [Slot.CtlSite] = ["site", "_site"],
         [Slot.SiteName] = ["name", "_name", "nameValue"],
+        // 窗体/控件的存文字段，用来给"句柄已销毁的窗体"补回标题（系统侧 GetWindowText 没句柄就没得读）。
+        // 两档实测不同，别当成对称的一档（2026-12-24 两发现网 + 靶各验过）：
+        //   4.8＝Control 链上裸名 text，**兑现**——关了、没句柄的窗体也能报出它最后一次设的标题；
+        //   net10＝Control 链上 _text，字段**在但值是空壳**（Find 命中、ReadString 回 null），标题实存在
+        //          <Properties>k__BackingField:PropertyStore 属性袋里，要按袋里的键取（与 DataBindings 同一台机器，
+        //          见 Todo read-binding-member）。这一档留着不删：命中回显 ctltext=["_text"] 正是"字段对、值不兑现"
+        //          的自证，删了它就又变回"我们以为读不到"。
+        [Slot.CtlText] = ["text", "_text"],
         // WinForms 句柄三代：① Control.windowHandle 直接是 IntPtr（老式）
         // ② window 是包装对象，里面是裸 nint handle（4.8 / Core 3.1–7）
         // ③ _window 是包装对象，里面是 CsWin32 的 HWND 结构体（Core 8+，内含单个 nint）
@@ -90,7 +98,8 @@ internal sealed class ClrLayout
     private readonly HashSet<string> _warned = [];
     private readonly HashSet<Slot> _looked = [];
 
-    /// todo(claude): 候选名里 Framework（无下划线那一档）是照旧实测登记的，本地没有 .NET Framework 靶，未在活进程上复核。
+    /// todo(claude): modern .NET 的 `PropertyStore` 属性袋还没解：`_text` 字段在但恒空（标题实存在袋里），
+    ///   `Control.Name` 与 `DataBindings` 同在这一袋——见 Todo `read-binding-member`。在那之前 net10 侧关掉的窗体报不出标题。
 
     private readonly Dictionary<string, SortedSet<string>> _hit = new(StringComparer.Ordinal);
 

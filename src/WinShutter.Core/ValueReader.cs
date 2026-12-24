@@ -68,9 +68,9 @@ internal static class ValueReader
                     vm.Forms.Add(new FormInfo
                     {
                         Type = ft, SiteName = SiteOf(lay, obj, t), Hwnd = (int)fh,
-                        // 标题走系统侧 GetWindowText：托管那侧 modern .NET 的 _text 实测读不出来（见 findings），
-                        // 而窗体有没有句柄这件事本身就是要报的信息——关了或没显示过的窗体这里为 null。
-                        Text = Win32Ui.WindowTitle(fh),
+                        // 标题：活句柄走系统侧（界面上显示的就是它），没句柄退托管存文字段——关了或没显示过的
+                        // 窗体也能报出它最后一次设定的标题；判"还在不在/活着没"看 Hwnd，不靠标题缺席。
+                        Text = TitleOf(lay, obj, fh),
                     });
                 }
 
@@ -318,9 +318,17 @@ internal static class ValueReader
         }
         chain.Reverse();
         int topHwnd = (int)(lay.HandleOf(top) ?? 0);
-        string? topText = Win32Ui.WindowTitle((ulong)topHwnd);   // 同上：标题取系统侧，没句柄就是 null
+        string? topText = TitleOf(lay, top, (ulong)topHwnd);   // 同上：没句柄的窗体退托管存文字段
         return (chain.Count == 0 ? "(读不到父链)" : string.Join(" › ", chain), topText, topHwnd, topHwnd != 0);
     }
+
+    /// <summary>窗体/控件的标题，两条路按顺序：<b>活句柄先走系统侧</b> <see cref="Win32Ui.WindowTitle"/>
+    /// （那才是标题栏上此刻显示的东西），拿不到再退<b>托管存文字段</b>（<see cref="ClrLayout.Slot.CtlText"/>）。
+    /// 这条退路只在 <b>.NET Framework 4.8 上兑现</b>（字段 <c>text</c> 实存标题）；modern .NET 的 <c>_text</c>
+    /// 是空壳，标题在 PropertyStore 属性袋里没解出来，所以那侧关掉的窗体仍报不出标题——认命到 read-binding-member
+    /// 那台机器做完为止，别把"字段命中"当"读到了"。</summary>
+    private static string? TitleOf(ClrLayout lay, ClrObject o, ulong hwnd)
+        => Win32Ui.WindowTitle(hwnd) ?? lay.ReadString(lay.Find(ClrLayout.Slot.CtlText, o.Type), o);
 
     private static bool IsTopLevel(ClrLayout lay, ClrObject o)
     {
