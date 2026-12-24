@@ -37,6 +37,19 @@
 //       dxWrong（dataMember="没这张表"）→ 不出表，进 gridNotes，且必须把现有表名摊出来
 //       dxPoco / dxBind → 不出表，进 gridNotes 且 kind=objectList，条数分别为 2 与 1（不许报 0 行）
 //       dxEmptyList → 同样 kind=objectList，但条数必须是 **0**（确实是空），不能报成"条数读不出"
+//     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
+//       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
+//         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
+//       GhostFreeForm（关掉后没有任何引用）→ 多半还在堆上没被回收，但**必须一条链都报不出**，
+//         并且 rootsSwept=true —— 这条验的是"到不了 ≠ 没有引用"那句话有没有写对
+//       （GhostFreeForm 万一已被回收，TargetsSeen 只剩 1，也算正确；判读一律先看 rootsSwept）
+//       还有一组"名字也算匹配但对象不是本体"的形状：6 个 `GhostHeldForm+Nest`（嵌套）＋1 个
+//       `GhostHeldForm+<>c__DisplayClass…`（闭包显示类），都比本体先创建、地址更低，而取目标只有 5 个名额。
+//       期望（2026-12-24 实测）：targetsSeen=13、nestedSeen=11（compilerGeneratedSeen=1 是它的子集，不相加）；
+//       targets[0]=GhostHeldForm 本体（isNested=false）**且有链**、targets[1]=GhostFreeForm 本体且 0 链；
+//       判据是硬的：Nest 的地址 0x…51b8 比本体 0x…5410 低，却排在本体之后——按地址排的旧写法必然反过来。
+//       注意 "+" 这个判据也会命中类型实参里带嵌套类型的容器（List<GhostHeldForm+Nest>、GhostHeldForm+Nest[]
+//       都被算进 nestedSeen）——它们本来也不是本体，排在后面正合适，只是别把它们当 Nest 的兄弟类
 //     另有两张**没有任何网格指向**的表（查表源/缓存表形状），值层不该报它们，只在计数里出现：
 //       "速查表" 2 行 × 2 列；"缓存表" 0 行 × 1 列（0 行要读成"确实是空表"，不是没读到）
 //
@@ -204,6 +217,20 @@ if (manyForms > 0)
     roots.Add(bulkForms);
 }
 
+// ---- 反查引用链的靶形：一条有根、一条没根，缺一条都算没验上 ----
+// 另加 6 个**嵌套类型**实例与 1 个**编译器生成的闭包显示类**，全部比本体先创建（地址更低）：
+// "Ghost" 这个子串会把它们和本体一起匹配到，而取目标只有 5 个名额——旧写法按地址升序取，
+// 名额正好被这 7 个占满，本体追不到、于是被报成"没根"；现在必须排到 [0] 并报出链。
+for (int i = 0; i < 6; i++) HeldForms.Nests.Add(new GhostHeldForm.Nest { Tag = i });
+HeldForms.Closures.Add(GhostHeldForm.MakeClosure());
+// 有根这条挂在**静态集合**上（真实项目里最常见就是这一类：静态事件、静态列表、缓存字典）。
+GhostHeldForm heldG = new() { Text = "被静态集合挂住的幽灵窗" };
+heldG.Show(); heldG.Close();                 // Close 会销毁句柄：它已经是"关了但走不掉"的样子
+HeldForms.Forms.Add(heldG);
+roots.Add(heldG);
+// 没根这条：出作用域后没有任何东西引用它，于是留在堆上等回收——工具必须报"到不了"，而不是"没有引用"
+GhostDropper.Free();
+
 // 收尾：exe 同目录出现 stop.flag 就关窗退出——与 ThreadTarget 同一个约定，回归脚本不必 kill 进程。
 // 判据是"写入时间晚于本进程启动"且不删哨兵：删了就只能放倒第一个轮询到的实例（实测）。
 // Path/File 写全限定：TFM 带 -windows 后 System.IO 不在隐式 using 里。
@@ -248,6 +275,49 @@ namespace DevExpress.XtraGrid
 
 /// <summary>速查弹窗的样子：顶层窗体，标题是人看的，表体挂一份不起名的结果表。</summary>
 class PickForm : Form { }
+
+/// <summary>关掉后被**静态集合**挂住的窗体——反查引用链的正面靶（真实项目里"关不掉"最常见就挂在这一类根上）。</summary>
+class GhostHeldForm : Form
+{
+    /// <summary>嵌套类型：类型名是 <c>GhostHeldForm+Nest</c>，同样被 "Ghost" 这个子串匹配到。
+    /// 靶用它验"子串匹配会把嵌套类型一起算进来"这件事——取目标时必须让本体先占名额。</summary>
+    public sealed class Nest { public int Tag; }
+
+    /// <summary>造一个闭包：编译器生成的显示类名字是 <c>GhostHeldForm+&lt;&gt;c__DisplayClassN_M</c>，
+    /// 既含 "+" 又含 "&lt;&gt;"，所以它该被标成 <c>isCompilerGenerated=true</c> 并排在最后取。</summary>
+    public static Action MakeClosure()
+    {
+        int keep = 7;                       // 被捕获 → 生成显示类实例（不是静态单例那种无状态 lambda）
+        return () => System.Diagnostics.Debug.WriteLine(keep);
+    }
+}
+
+/// <summary>关掉后没有任何东西引用的窗体：留在堆上等回收。反查必须报"从根到不了"，而不是"没有引用"。</summary>
+class GhostFreeForm : Form { }
+
+/// <summary>故意留着的静态集合，就是 <see cref="GhostHeldForm"/> 的那条根。</summary>
+static class HeldForms
+{
+    public static readonly List<Form> Forms = new();
+    /// <summary>嵌套类型实例，**故意比本体先创建**（地址更低）：旧写法按地址升序取前 5 个时，
+    /// 名额会被这些嵌套类型占满、<see cref="Forms"/> 里那个本体反而追不到（报成"没根"）。</summary>
+    public static readonly List<GhostHeldForm.Nest> Nests = new();
+    /// <summary>装着闭包委托，委托的 <c>_target</c> 就是那个编译器生成的显示类实例。</summary>
+    public static readonly List<Action> Closures = new();
+}
+
+/// <summary>把 <see cref="GhostFreeForm"/> 造出来、关掉、然后什么都不留：方法返回后它就是等回收的垃圾。
+/// <c>NoInlining</c> 是必要的——被内联进 Main 之后局部变量会活到 Main 结束，反面靶就变成有根的了。</summary>
+static class GhostDropper
+{
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public static void Free()
+    {
+        GhostFreeForm g = new() { Text = "没人要的幽灵窗" };
+        g.Show();
+        g.Close();
+    }
+}
 
 /// <summary>对象列表的行形状：值层看得见"有 2 条"，但它的"列"不是堆上现成的表，只能报形状与条数。</summary>
 record PocoRow(string Code, int Qty);

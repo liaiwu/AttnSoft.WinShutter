@@ -13,4 +13,12 @@ internal static class EngineLimits
     public const int MaxColumns = 300;
     public const int MaxRowsPerTable = 200;
     public const int MaxForms = 60;
+
+    // 反查引用链：从每个 GC 根做深度优先，代价随堆大小涨，所以目标数、每条目标的链数、链长都封顶，
+    // 整块再给一个时限。超时与截断一律写进 Warnings 与 _meta.referrers——**没报出来不等于没有根**。
+    public const int MaxReferrerTargets = 5;
+    public const int MaxReferrerPathsPerTarget = 3;
+    public const int MaxReferrerChainHops = 32;
+    public const int MaxReferrerEdgeLabels = 3;
+    public const int ReferrerTimeoutMs = 90_000;
 }

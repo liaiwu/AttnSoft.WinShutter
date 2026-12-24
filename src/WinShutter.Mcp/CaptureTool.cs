@@ -15,7 +15,7 @@ internal static class CaptureTool
     public const string Name = "capture";
 
     private static readonly HashSet<string> AllowedArgs =
-        new(["pid", "name", "dump", "arch", "dac", "attach", "ui", "uia", "values"], StringComparer.Ordinal);
+        new(["pid", "name", "dump", "arch", "dac", "attach", "ui", "uia", "values", "referrers"], StringComparer.Ordinal);
 
     /// <summary>工具共用的说明走 server instructions，不塞进工具描述里复述。</summary>
     public const string ServerInstructions =
@@ -40,6 +40,7 @@ internal static class CaptureTool
             + "attach=true 用不挂起模式：不打扰目标，但绝大多数线程栈会是空的，只适合看\"卡死瞬间主线程在干什么\"。\n"
             + "values=true 走值层：editors 给每个编辑器的值（带读取状态，别把「没读到」当「空」），tables 给网格背后的数据表（行列都是数据源那一层）；"
             + "值与界面节点的配对键是 HWND。\n"
+            + "referrers=<类型名子串> 反查引用链：报出这类对象被谁挂住（根类型 + 每一跳的字段/数组元素），判「关不掉、放不走」用它，代价比值层高。\n"
             + "位数与目标不匹配时不抛错也不伪装成完整结果：正常返回但 ArchitectureMatch=false、只有句柄数与控件树、"
             + "Warnings 说明原因、_meta.unread 含 clr.threads。dac 取不到、进程不存在这类才直接报错。",
         InputSchema = ParseSchema(InputSchemaJson),
@@ -65,7 +66,8 @@ internal static class CaptureTool
         "attach":  { "type": "boolean", "description": "true=不挂起附加（栈可能不全），false=默认的一致性快照。" },
         "ui":    { "type": "boolean", "description": "采 Win32 窗口树。" },
         "uia":   { "type": "boolean", "description": "采 UIA 控件树。" },
-        "values":{ "type": "boolean", "description": "值层：读编辑器控件的值（托管侧存值字段，不是 UIA 显示文本）与网格背后的数据表（行×列，按网格自己的数据源认归属）。要扫一遍托管堆，跟线程共用同一份快照，不额外挂起目标。" }
+        "values":{ "type": "boolean", "description": "值层：读编辑器控件的值（托管侧存值字段，不是 UIA 显示文本）与网格背后的数据表（行×列，按网格自己的数据源认归属）。要扫一遍托管堆，跟线程共用同一份快照，不额外挂起目标。" },
+        "referrers": { "type": "string", "description": "反查引用链：给**类型名子串**（大小写不敏感，如 OrderDialog），把这些对象是从哪个 GC 根、经哪些字段/数组元素挂住的一路报出来——判\"关不掉/放不走\"就靠它。要把所有 GC 根走一遍，比值层还重，只追前 5 个目标；结果里 rootsSwept=false 时**不能把「没报出来」读成「没有引用」**。" }
       },
       "additionalProperties": false
     }
@@ -113,6 +115,7 @@ internal static class CaptureTool
                 Ui = ReadBool(request.Arguments, "ui"),
                 Uia = ReadBool(request.Arguments, "uia"),
                 Values = ReadBool(request.Arguments, "values"),
+                ReferrersOf = ReadString(request.Arguments, "referrers"),
                 RunId = runId,
             });
             Log.Information("完成 elapsed={Ms}ms 结果已随 tools/call 返回（warnings={W}）",

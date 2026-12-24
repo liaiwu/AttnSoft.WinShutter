@@ -25,6 +25,7 @@ WinShutter is explicitly **not a debugger**: ClrMD is a *diagnostic*, not a debu
 | Resources | Win32 `GetGuiResources` | GDI / USER object counts **and their peak** (handle-leak signal) |
 | Windows tree | Win32 (`EnumThreadWindows` / `EnumChildWindows`) | every window with ancestor-aware real visibility, enabled state, class, rect |
 | UIA tree | UI Automation (`System.Windows.Automation`) | controls with `AutomationId` / `Name` / `ControlType` / rect / HWND, plus menus & grid column headers |
+| Referrer chains | ClrMD GC-root walk (`--referrers`) | which GC root — through which field / array element — is still holding an object alive; the only way to tell "closed but retained" from "garbage awaiting collection" |
 | Dump | `--dump <dmp>` | the same process inspection offline, from a saved crash dump |
 
 Dual-bitness: ships **x86 and x64** builds, because a .NET inspector must match the target's bitness — an x64 reader cannot inspect an x86 process.
@@ -60,7 +61,26 @@ dotnet run --project src/WinShutter.Cli -- --list          # --list-all includes
 
 # Read control values: editor values (editors) and the data tables behind grids (tables); they join the UI trees on HWND
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia
+
+# "It closed but it won't go away" — walk GC roots and report what still holds it
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 ```
+
+> **Reading referrer chains:** `referrers.targets[].paths[]` is a root-to-object chain and each `hops[].edge` names the
+> field or array element you went through (e.g. `field _items` → `array element +0x20`). `hops` lists only edges
+> **between objects**: when a root holds the target directly it is empty — **a 0-hop chain is valid**. The root itself is
+> identified by `rootKind`/`rootType`/`rootAddress`, and note that `rootAddress` is the root's own address (a stack slot or
+> handle-table entry), not an object address. Chains longer than the hop limit are not reported at all but counted in
+> `truncated`, and array targets omit `size` (that number is unreliable for arrays at runtime). The walk is depth-first and
+> **not guaranteed shortest**, so paths are sorted by hop count — read the first one. When `rootsSwept=false`
+> (timeout, a failure mid-walk, or every target having filled its path quota so the walk stopped early),
+> **"no chain reported" proves nothing** — do not read it as "nothing holds it".
+> The type name is matched as a **substring**, so `Outer+Nested` and `Outer+<>c` count too — `nestedSeen` says how many of
+> the matches are nested types (`compilerGeneratedSeen` is a subset of it). When the target cap bites, matches are ordered
+> **object body → nested → compiler-generated**, addresses breaking ties, so the body is always traced first; read only the
+> `isNested=false` entries when judging whether "that form is still held".
+> It costs more than the value layer (every GC root is walked) but all of that happens on the frozen snapshot: a
+> 170 MB heap took 4.7 s, and the target was only suspended for the ~1 s it takes to take the snapshot.
 
 > **The value layer reads the managed heap, not the screen.** A grid cell that never entered edit mode has no
 > editor instance — its value lives only in the source `DataTable`. Editors don't answer `WM_GETTEXT` either, and

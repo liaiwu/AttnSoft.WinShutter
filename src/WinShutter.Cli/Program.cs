@@ -55,6 +55,7 @@ internal static class Program
                 Ui = a.Ui,
                 Uia = a.Uia,
                 Values = a.Values,
+                ReferrersOf = a.ReferrersOf,
                 RunId = runId,
             });
             // 显式 LF 收尾：与 CaptureJson 的固定 LF 一致，别让 Console.WriteLine 在末尾再混进 CRLF。
@@ -84,7 +85,8 @@ internal static class Program
         "用法: WinShutter (--pid <n> | --name <进程名>) [选项]\n" +
         "      WinShutter --dump <crash.dmp> [--arch x86|x64]\n" +
         "      WinShutter --list [--list-all]   列出候选目标（pid/位数/是否 .NET/窗口标题/工作集），不碰进程\n" +
-        "  选项: --attach | --ui | --uia | --values | --dac <mscordacwks.dll>\n" +
+        "  选项: --attach | --ui | --uia | --values | --referrers <类型名子串> | --dac <mscordacwks.dll>\n" +
+        "        --referrers 反查引用链：把该类对象是从哪个 GC 根、经哪些字段挂住的报出来（比值层还重，只追前 5 个目标）\n" +
         "        --values 读编辑器控件的值与网格背后的数据表（值在托管堆上，界面上未进编辑态的格子本来就没有值可读）\n" +
         "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错，请改用 --pid\n" +
         "  日志: --quiet(仅警告+) | --verbose(调试) | --log-json(JSONL) | --log-file <path>\n" +
@@ -176,6 +178,13 @@ internal static class Program
                 case "--ui": a.Ui = true; break;
                 case "--uia": a.Uia = true; break;
                 case "--values": a.Values = true; break;
+                case "--referrers":
+                {
+                    string? v = Next();
+                    if (string.IsNullOrWhiteSpace(v)) { err = "--referrers 需要类型名子串，例 --referrers OrderDialog"; return false; }
+                    a.ReferrersOf = v.Trim();
+                    break;
+                }
                 case "--log-json": a.LogJson = true; break;
                 case "--log-file":
                 {
@@ -204,8 +213,8 @@ internal static class Program
             // 参数收了、什么也没做，调用方以为生效了就把结果外发了。
             if (a.Pid > 0 || a.ProcessName is not null || a.DumpPath is not null)
             { err = "--list 不接受目标参数——它就是用来找目标的"; return false; }
-            if (a.Ui || a.Uia || a.Values || a.Attach || a.DacPath is not null || a.Arch is not null)
-            { err = "--list 不接受 --ui/--uia/--values/--attach/--dac/--arch（那是采集时的开关）"; return false; }
+            if (a.Ui || a.Uia || a.Values || a.Attach || a.DacPath is not null || a.Arch is not null || a.ReferrersOf is not null)
+            { err = "--list 不接受 --ui/--uia/--values/--referrers/--attach/--dac/--arch（那是采集时的开关）"; return false; }
             return true;
         }
 
@@ -233,6 +242,7 @@ internal static class Program
         public bool List;       // 发现模式：只列候选目标，不采集
         public bool ListAll;    // 连"无窗且非 .NET"的系统噪声一起列
         public bool Values;     // 值层：读编辑器控件的值与网格背后的数据表（多扫一遍托管堆）
+        public string? ReferrersOf;   // 反查引用链：按类型名子串，报"这些对象被谁挂住"（要把所有 GC 根走一遍）
         public bool LogJson;    // 运行日志走 JSONL（一行一事件），否则人类可读文本
         public string? LogFile; // 运行日志同时写文件（默认只 stderr）
         public Level Verbosity = Level.Info;   // Error<Warn<Info<Debug

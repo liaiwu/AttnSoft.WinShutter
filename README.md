@@ -25,6 +25,7 @@ WinShutter 明确**不是调试器**：ClrMD 是*诊断* API，不是调试 API�
 | 资源 | Win32 `GetGuiResources` | GDI / USER 对象数**及其历史峰值**（句柄泄漏的信号） |
 | 窗口树 | Win32（`EnumThreadWindows` / `EnumChildWindows`） | 每个窗口的祖先链真可见性、启用状态、类名、矩形 |
 | UIA 树 | UI Automation（`System.Windows.Automation`） | 控件的 `AutomationId` / `Name` / `ControlType` / 矩形 / HWND，外加菜单与表格列头 |
+| 引用链 | ClrMD 的 GC 根遍历（`--referrers`） | 某类对象到底被**哪个根、经哪些字段/数组元素**挂住——判"关了却放不走"是持有还是等回收，只能靠它 |
 | 转储 | `--dump <dmp>` | 同一套进程透视，离线从保存下来的崩溃转储读 |
 
 双位数：发布 **x86 与 x64** 两份产物，因为透视 .NET 进程的工具位数必须与目标一致——x64 读不了 x86 进程。
@@ -60,7 +61,19 @@ dotnet run --project src/WinShutter.Cli -- --list          # --list-all 连系�
 
 # 读控件的值：编辑器的值（editors）与网格背后的数据表（tables），跟界面树的配对键是 HWND
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia
+
+# 判"关了却放不走"：反查引用链——报出这类对象被哪个 GC 根、经哪些字段挂住
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 ```
+
+> **引用链怎么读**：`referrers.targets[].paths[]` 是一条根到对象的链，`hops[].edge` 就是"从哪个字段/数组元素过去"（例：`字段 _items` → `数组元素 +0x20`）。
+> `hops` 只列**对象之间**的边：根直接拿着目标时它是空的（**0 跳是合法链**），根的身份看 `rootKind`/`rootType`/`rootAddress`——注意 `rootAddress` 是根自己的地址（栈槽、句柄表项），不是对象地址。
+> 超过跳数上限的链整条不报，会在 `truncated` 里单列计数；数组类型目标不报 `size`（那一档尺寸运行时给不可信的数）。
+> 走的是深度优先，**不保证最短**，所以已按跳数升序排列——只看第一条。
+> 类型名是**子串**匹配，所以 `Outer+Nested`、`Outer+<>c` 这类也算进去——`nestedSeen` 报其中嵌套类型有几个（`compilerGeneratedSeen` 是它的子集）。
+> 目标名额有限时按 **对象本体 → 嵌套 → 编译器生成** 排，同档再按地址，所以本体一定先追；判"某某窗体被扣住"只认 `isNested=false` 的那几条。
+> `rootsSwept=false`（超时、中途失败，或每个目标都已取满链而提前收工）时，**"某个对象没报出链"这句话不成立**，别读成"它没有引用"。
+> 代价比值层高（把所有 GC 根都走一遍），但都在快照的冻结副本上算：实测 170 MB 托管堆 4.7 秒，目标只在按快门那一秒被挂起。
 
 > **值层读的是托管堆，不是屏幕。** 未进编辑态的网格单元格里没有编辑器实例，值只在数据源那张表里；
 > 编辑器也不走窗口文本（`WM_GETTEXT` 多半是空的），UIA 的 `ValuePattern` 给的是**显示文本**

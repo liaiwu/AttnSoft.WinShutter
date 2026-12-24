@@ -32,6 +32,9 @@ public sealed class CaptureReport
     public List<EditorInfo>? Editors { get; set; }
     /// <summary>网格背后的数据表（同上；只报**有网格指向**的，堆上其它表的总数在 _meta.values.tablesSeen）。</summary>
     public List<TableInfo>? Tables { get; set; }
+    /// <summary>反查引用链的结果（给了 <c>referrers</c>／<c>--referrers</c> 才有；整个字段缺席＝这次没查）。
+    /// 回答的是"这些对象到底被谁挂住"，链上每一跳带父对象指向子对象的那条边（字段名或数组元素）。</summary>
+    public ReferrerReport? Referrers { get; set; }
     public List<string> Warnings { get; set; } = [];
     [JsonPropertyName("_meta")] public CaptureMeta Meta { get; set; } = new();
 }
@@ -170,6 +173,74 @@ public sealed class ValuesMeta
     /// <summary>出现多于一次的顶层窗体类型，一条一句。只是计数事实，不是"泄漏"结论。</summary>
     public List<string> RepeatedForms { get; set; } = [];
     public List<string> Truncated { get; set; } = [];
+}
+
+/// <summary>反查引用链这一块的自述：查了多少对象、走到哪、有没有走完。**没报出来不等于没有根**，
+/// 所以 <see cref="RootsSwept"/> 与 <see cref="Truncated"/> 是这块能不能下结论的前提。</summary>
+public sealed class ReferrerReport
+{
+    public string TypeFilter { get; set; } = "";
+    /// <summary>堆上类型名匹配到的对象数（可能比追的多，追几个看上限）。<b>含嵌套类型</b>——
+    /// 子串匹配会把 <c>Outer+Nested</c>、<c>Outer+&lt;&gt;c</c> 一起算进来，所以"匹配到 9 个"不等于"9 个窗体"，
+    /// 本体有几个看 <see cref="NestedSeen"/> 减掉。</summary>
+    public int TargetsSeen { get; set; }
+    /// <summary>匹配对象里类型名带 "+" 的有几个（嵌套类型，含编译器生成的那一档）。</summary>
+    public int NestedSeen { get; set; }
+    /// <summary>匹配对象里类型名带 "&lt;&gt;" 的有几个（lambda 静态单例 <c>+&lt;&gt;c</c>、闭包 <c>+&lt;&gt;c__DisplayClassN</c> 这类）。
+    /// <b>是 <see cref="NestedSeen"/> 的子集</b>，两个数不相加。</summary>
+    public int CompilerGeneratedSeen { get; set; }
+    /// <summary>枚举到的链条数（含因为每条目标已取满而丢掉的）——比 PathsReported 大就说明有取舍。</summary>
+    public int PathsEnumerated { get; set; }
+    /// <summary>实际报出来的链条数（各目标 paths 之和）。</summary>
+    public int PathsReported { get; set; }
+    /// <summary>是否把所有 GC 根都走完了。<b>只有 true，"某个对象没报出链"才能读成"从根到不了它"</b>。</summary>
+    public bool RootsSwept { get; set; }
+    public long ElapsedMs { get; set; }
+    public List<string> Truncated { get; set; } = [];
+    public List<string> Notes { get; set; } = [];
+    public List<ReferrerTarget> Targets { get; set; } = [];
+}
+
+/// <summary>一个被追的对象。一条链都没有时，<see cref="RootsSwept"/> 决定这句话该怎么读。</summary>
+public sealed class ReferrerTarget
+{
+    public string Address { get; set; } = "";
+    public string Type { get; set; } = "";
+    /// <summary>对象字节数；<b>数组不报（字段缺席）</b>——ClrMD 4.2 的 <c>ClrObject.Size</c> 对引用数组实测给的是类型静态大小、
+    /// 不随长度变，写成 0 或那个数都是假数据。</summary>
+    public long? Size { get; set; }
+    /// <summary>类型名带 "+"——这是嵌套类型的实例，不一定是"那个对象本体"。取目标时这类排在最后，
+    /// 超上限先截它们，所以 <c>isNested=false</c> 的本体一定在里面。</summary>
+    public bool IsNested { get; set; }
+    /// <summary>类型名带 "&lt;&gt;"——编译器生成的嵌套类型（lambda 静态单例、闭包）。它有自己的根（常是静态字段）
+    /// 不代表外层窗体/控件被扣住，判"关不掉"别看它。</summary>
+    public bool IsCompilerGenerated { get; set; }
+    public bool RootsSwept { get; set; }
+    public List<ReferrerPath> Paths { get; set; } = [];
+}
+
+/// <summary>一条从 GC 根到目标的链。<see cref="RootKind"/> 是根的类型（StaticVar／Stack／StrongHandle／
+/// FinalizerQueue…）；上游 ClrMD 明写根的顺序跨次运行不保证一致，所以这里按链文本排过序。</summary>
+public sealed class ReferrerPath
+{
+    public string RootKind { get; set; } = "";
+    public bool IsPinned { get; set; }
+    public bool IsInterior { get; set; }
+    public string RootAddress { get; set; } = "";
+    /// <summary>根那个对象本身的类型名（ClrMD 这版给不出"是哪个静态字段"，静态变量的身份只能从第一跳的边上看）。</summary>
+    public string? RootType { get; set; }
+    public List<ReferrerHop> Hops { get; set; } = [];
+}
+
+/// <summary>链上的一跳：父对象 → 子对象，<see cref="Edge"/> 就是"从哪个字段／数组元素过去"的答案。</summary>
+public sealed class ReferrerHop
+{
+    public string From { get; set; } = "";
+    public string? FromType { get; set; }
+    public string To { get; set; } = "";
+    /// <summary>例：<c>字段 _parent</c>、<c>数组元素 +0x20</c>。缺席＝这条边没认出来，原因见 <see cref="EdgeNote"/>。</summary>
+    public string? Edge { get; set; }
+    public string? EdgeNote { get; set; }
 }
 
 public sealed class RuntimeInfo

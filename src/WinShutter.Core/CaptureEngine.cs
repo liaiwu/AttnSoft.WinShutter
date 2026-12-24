@@ -59,6 +59,7 @@ public static class CaptureEngine
                 r.Warnings.Add(m);
                 r.Meta.Unread.Add("clr.threads");
                 if (o.Values) r.Meta.Unread.AddRange(["values.editors", "values.tables"]);   // 值层也属托管那层，一起跳过就一起认
+                if (!string.IsNullOrWhiteSpace(o.ReferrersOf)) r.Meta.Unread.Add("referrers");   // 同理：没跑就得说没跑
                 return Finalize(r, o, swAll);
             }
             if (o.DumpPath is not null && r.TargetPtr == 0)
@@ -83,6 +84,7 @@ public static class CaptureEngine
                 r.Warnings.Add(m);
                 r.Meta.Unread.Add("clr.threads");   // 四态：线程/栈这次没读到
                 if (o.Values) r.Meta.Unread.AddRange(["values.editors", "values.tables"]);
+                if (!string.IsNullOrWhiteSpace(o.ReferrersOf)) r.Meta.Unread.Add("referrers");
                 return Finalize(r, o, swAll);
             }
 
@@ -180,6 +182,19 @@ public static class CaptureEngine
                 Stopwatch s = Stopwatch.StartNew();
                 ValueReader.Collect(rt, o, r);
                 if (r.Meta.Values is not null) r.Meta.Values.ElapsedMs = s.ElapsedMilliseconds;
+            }
+
+            // 反查引用链要把所有 GC 根都走一遍，比值层还重，所以放最后，且只在显式给了类型名子串时才跑。
+            if (!string.IsNullOrWhiteSpace(o.ReferrersOf))
+            {
+                if (o.Attach)
+                {
+                    string m = "attach 模式没停住目标：引用链的边可能在走的过程中被改写过，认不出来的边会带 edgeNote，" +
+                               "别把「这条边没认出来」读成「这里没有引用」。";
+                    Log.Warning(m);
+                    r.Warnings.Add(m);
+                }
+                ReferrerFinder.Collect(rt, o, r);
             }
             return Finalize(r, o, swAll);
         }

@@ -36,6 +36,10 @@ public sealed class CaptureOptions
     /// 不额外挂起目标——用的还是线程那一趟的同一份快照。</summary>
     public bool Values { get; init; }
 
+    /// <summary>反查引用链：按**类型名子串**（大小写不敏感）挑出堆上的对象，报出"从哪个 GC 根、经哪些字段"挂住它。
+    /// 会把所有根都走一遍，比值层还重，所以是显式开关、且只追上限内的前几个目标。</summary>
+    public string? ReferrersOf { get; init; }
+
     /// <summary>日志关联用的运行号；留空则引擎自己生成。</summary>
     public string RunId { get; init; } = "";
 }
