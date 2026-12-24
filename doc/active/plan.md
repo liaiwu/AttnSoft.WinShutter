@@ -1,103 +1,108 @@
-# 任务计划：split-core-cli-mcp
+# 任务计划：wire-list-controls
 
 任务队列见 `doc/task.md`。
 
 ## 当前进度怎么读
-- 当前任务：`split-core-cli-mcp`；结论与现值不在本文件
+- 当前任务：`wire-list-controls`；结论与现值不在本文件
 - 当前值：`doc/active/progress.md` 顶部〈仍然成立〉块 → `grep -n '^## ' doc/active/progress.md | head -2` 拿块首，读到 `## 历史节` 为止
-- 最近过程：`grep -n '^# [0-9]' doc/active/progress.md | tail -1` → 从该行读起
+- 最近过程：`grep -n '^# [0-9]' doc/active/progress.md | tail -1` → 从该行读起；**本任务还没有日期节**（块就是全部现值）
+- 已完成任务：`doc/archive/2026-12-24-*/归档.md`（蒸馏）与同目录 `流水.md`（原文）——冷启动不读，别从归档恢复上下文
 - 跨任务追溯：`grep -rn -e "<关键词>" doc/active/ doc/archive/`
-- 已归档流水在 `doc/archive/*/流水.md`，不在 `progress.md`
 - ⚠ 不要整篇 Read `progress.md`，分段读
 
 ## 当前任务
-- **Slug:** split-core-cli-mcp
-- **状态:** complete（2026-12-24 判，细节见 Todo 第 1 条与〈下次会话交接〉第 3 条）
-- **下一刀:** `wire-list-controls`
+- **Slug:** wire-list-controls
+- **状态:** 排队（未开工）
+- **上一任务:** `split-core-cli-mcp`（#1）complete，已归档
 
 ## 目标
-引擎做成无入口的 `WinShutter.Core`，CLI 与 MCP 两个前端共用它和同一份 JSON 契约。
+把"通用数据源解析"从两类网格扩到**现场真正在用的那些控件**，并且不再有一种解不出来被报成"表是空的"。
 
 ## 范围
-- In：三个工程 + 解决方案 + 中央包管理；`SchemaVersion`；假数据靶与元工具入 `test/`
-- Out：`net48` 目标、双位数发布、控件值、采样对比、任何写操作
+- In：ComboBox／ListBox／ListView／TreeList 接线（含 TreeList 自有的行集合）、GridControl 的 `mainView → dataController` 回退一跳、`BindingSource` 解包、无计数字段的长列表条数不被列上限截
+- Out：绑定列名（`read-binding-member`）、采样对比（`sample-and-diff`）、双位数发布、任何写操作
 
 ## Todo
-- [x] split-core-cli-mcp（#1）—— complete｜ 三层骨架＋两个前端共用同一份契约；〈验收标准〉7 个 `[x]` 已逐条核过（2026-12-24，用户授权按另一条复核线的核对结果判定），MAY 的 golden 回归留 `dual-bitness-release`；要重开就把这行改回 `[ ]`
-- [x] resolve-datasource-generic（#2 的延伸）—— complete（已提交 `897b3c5`）｜ 网格归属改成通用解析（via/notes/gridNotes），net10 靶六种形状 + 4.8 现网活进程双实测
-- [x] read-control-values（#2）—— complete｜ 值层实测见 `progress.md` 2026-12-24 节
-- [x] forms-ownership（#2 的延伸）—— complete｜ 表归属到窗体（owner/ownerTitle/forms/repeatedForms）＋ `--redact` 整体移除（破坏性口径变更，细节见〈下次会话交接〉第 1 条）
-- [ ] wire-list-controls: 把通用解析接到 ComboBox/ListView/TreeList（含 TreeList 自有 list）、补 GridControl 的 mainView→dataController 回退、解包 BindingSource、长列表条数不被列上限截 ｜ 状态: 排队
-- [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`——"这编辑器绑的是哪一列"的唯一正路（原先那档 `fieldName` 读的是自家控件库一个编辑器基类接口的明面属性、不是绑定来源，2026-12-24 已撤，见 `findings.md`〈控件的值〉）｜ **名字已定（用户 2026-12-24）：契约键 `editors[].bindingMember`**；现场的实际写法是 `edit.DataBindings.Add("EditValue", ds, "SP_NO")`，`BindingMemberInfo` 会把路径拆开，**要连原始路径一起报**（数据源是 DataSet 时绑定常写 `Table.SP_NO`，只报解析后的列名会让人以为列名就叫这个）；四态给法：解到属性袋且无 EditValue 绑定＝字段缺席＋计数，属性袋解不出＝进 `unread` ｜ 状态: 排队
+- [x] split-core-cli-mcp（#1） —— complete｜ 见 `archive/2026-12-24-split-core-cli-mcp/归档.md`（MAY 的 golden 回归移交 `dual-bitness-release`）
+- [x] discover-targets ／ one-line-permission-hint ／ fix-arch-precheck ／ fix-lockcount-sentinel —— complete（已提交）
+- [x] read-control-values（#2） —— complete｜ 见 `archive/2026-12-24-read-control-values/归档.md`（含 `--help` 与撤 `fieldName`）
+- [x] resolve-datasource-generic（#2 的延伸） —— complete｜ 见 `archive/2026-12-24-resolve-datasource-generic/归档.md`
+- [x] forms-ownership（#2 的延伸） —— complete｜ 见 `archive/2026-12-24-forms-ownership/归档.md`
+- [x] find-referrers —— complete｜ 见 `archive/2026-12-24-find-referrers/归档.md`（含取目标的嵌套类型口径与另一条复核线的 5 处修复）
+- [ ] **wire-list-controls: 上述四条缺口** ｜ 状态: 排队 ← 当前
+- [ ] meta-closed-but-alive-forms: `_meta.values.closedButAliveTopForms`——顶层且无句柄的窗体计数，现在靠人工数 ｜ 状态: 排队
+- [ ] table-column-fingerprint: 表的**列名指纹**——现场结果表 `TableName` 常为空串，跨快照只能按行列数认；与"多网格共一张表时 owner 只取第一个"一并做（见 `findings.md`〈窗体归属与标题〉） ｜ 状态: 排队
+- [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`；契约键已定 `editors[].bindingMember`，**要连原始路径一起报** ｜ 状态: 排队
 - [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队
-- [ ] dual-bitness-release（#4）: x86/x64 自包含发布 ＋ 位数 launcher ＋ golden 回归 ｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
+- [ ] dual-bitness-release（#4）: x86/x64 自包含发布 ＋ 位数 launcher ＋ golden 回归 ｜ 状态: 排队
 - [ ] read-from-dump（#5）: 值层接到 dump ｜ 状态: 排队
 - [ ] ui-portrait（#6）: 单 JSON 画像 ｜ 状态: 排队 ｜ Blocked by: dual-bitness-release
-- [ ] add-net48-target: Core/Cli 加 `net48`（免装运行时，UIA 原生）｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
-- [x] fix-arch-precheck —— complete（已提交 `47557bf`）
-- [x] fix-lockcount-sentinel —— complete（已提交 `47557bf`）
-- [x] fix-log-encoding —— complete（已提交 `47557bf`）
+- [ ] add-net48-target: Core/Cli 加 `net48`（免装运行时，UIA 原生） ｜ 状态: 排队
 - [ ] unify-log-emit: 一处写两汇（日志＋`Warnings`/`_meta`），格式补子系统段 ｜ 状态: 排队
-- [ ] keep-partial-uia-on-timeout: UIA 超时时保留"已采完的顶层窗口"子树（要周期性发布快照才不竞争）｜ 状态: 排队 ｜ 当前取舍见 `findings.md`〈三条采集路〉
-- [ ] name-visible-window-filter: `--name` 消歧时用"有无可见主窗"再筛一层（现在可见性只在 `--list` 里供人看）｜ 状态: 排队
-- [x] discover-targets —— complete（CLI `--list` ＋ MCP `targets`，已提交 `daa46a3`）
-- [x] one-line-permission-hint —— complete（拒绝访问不再甩堆栈，已提交 `daa46a3`）
+- [ ] keep-partial-uia-on-timeout: UIA 超时时保留"已采完的顶层窗口"子树 ｜ 状态: 排队
+- [ ] name-visible-window-filter: `--name` 消歧时用"有无可见主窗"再筛一层 ｜ 状态: 排队
 
 ## 验收标准
-- [x] MUST: `dotnet build -c Release` 0 警告 0 错误（六个工程）
-- [x] MUST: Core 无入口，被两个前端共用
-- [x] MUST: CLI 与 MCP 输出同一份 JSON 契约（键路径逐条比）
-- [x] MUST: stdout 只有结果 JSON／协议帧，日志只在 stderr
-- [x] MUST: 同一目标两发的结果可比对——两棵树的节点路径序列与线程栈逐帧一致
-- [x] SHOULD: runId 同进结果 `_meta` 与每行日志；`--log-json` 逐行可解析；`--log-file` 按天滚动
-- [x] SHOULD: `--help`（四种写法都出用法到 stdout、exit 0）
-- [ ] MAY: 靶进程的期望输出固化成 golden 件 ｜ 归 `dual-bitness-release`
+> 以下由 agent 自拟，**逐条待用户确认**；未确认前不得当作完工依据。
+
+- [ ] MUST（待确认）：四条缺口各有靶形，且靶的答案写死在 `test/CtlTarget` 注释里（新增类型不许用 `file` 修饰，会被编译器改名）
+- [ ] MUST（待确认）：解不出来的仍然进 `gridNotes` 分种，**没有任何一种被报成 0 行**（含空列表报"读到 0 条"）
+- [ ] MUST（待确认）：`_meta.values.fields` 能证伪——新槽位在两档运行时各命中一次，未命中的显式给 `["(未命中)"]`
+- [ ] MUST（待确认）：值层子树同一进程两发逐字节全等（去句柄与计时）；六工程 0 警告 0 错误
+- [ ] SHOULD（待确认）：TreeList 自有行集合与 ComboBox 的取值走的是同一条 `CollectionOf`，没有新增特例分支
+- [ ] MAY（待确认）：长列表条数超上限时输出 `≥N` 而不是 `N`
 
 ## 阶段
 
-**当前阶段:** 本任务已 complete（2026-12-24）；下一刀 `wire-list-controls`，见〈下次会话交接〉
+**当前阶段:** 未开工；开工前先做 Phase 0
 
-### Phase 1: 骨架 + 引擎
-- [x] Core（引擎、两棵树、模型、序列化、stderr 汇）
-- [x] Cli：参数解析、日志配置、stdout
-- [x] `Directory.Build.props` / `Directory.Packages.props`
-- [x] `AttnSoft.WinShutter.slnx`，构建绿
-### Phase 2: MCP 前端
-- [x] stdio host ＋ `capture` 工具；失败返回 `isError` 不崩
-### Phase 3: 验证
-- [x] 逐帧比对基线各存一发（托管目标与 native 目标）
-- [x] 两个前端同构
-- [x] 日志档位与 runId 贯穿
-- [x] 真实业务进程上验 ｜ 2026-12-24 非管理员读通现网 4.8 活进程：控件 400／编辑器 69（读到值 45）／网格 5→表 3 解析成功，四种假空结局各就各位；更早的 `--list` 也已认出目标（x86、有窗、工作集正常）
+### Phase 0: 先查现成答案（本任务硬门槛）
+- [ ] 查本仓 `DataSourceResolver`／`CollectionOf` 现路径，确认接四种控件要新增哪几个槽位
+- [ ] 查权威实现（DevExpress 侧控件的 listSource／controller 层次与 TreeList 自有集合），记录"哪条链在哪个版本成立"
+- [ ] 靶形设计先定：每种控件的正例＋"解不出"的反例各一个
+
+### Phase 1: 接线
+- [ ] ComboBox／ListBox／ListView
+- [ ] TreeList（含自有行集合）
+- [ ] GridControl 的 `mainView→dataController` 回退
+- [ ] `BindingSource` 解包
+
+### Phase 2: 长列表计数
+- [ ] 无 `_size` 时的条数不再共用列上限（300），单独上限或输出 `≥N`
 
 ## 已做决策
-- D1: Core 不解析参数、不写 stdout、不配 sink，只用日志门面
-- D2: stderr 汇自写，不依赖 console sink 的重定向参数
-- D3: 序列化收进 `CaptureJson`，两个前端不许各写一套 options
-- D4: 先单目标跑绿，`net48` 独立排队
-- D5: 回归靠"同一目标两发逐帧比"，不写自造单测
-- D6: 靶进程与元工具一起进解决方案，防它们烂掉
-- D7: `LockCount` 取不出＝字段缺席＋`_meta.unread`，沿用契约里既有的"缺席＝未读"约定，不跳 `SchemaVersion`
-- D8: 位数不匹配只跳托管那层——句柄数与两棵控件树是系统级 API，跨位数照常交付
+> 一行一个，只留"否了什么"；理由、代价、翻案条件在 `archive/*/归档.md` 与 `findings.md`。
+
+- D1：Core 不解析参数、不写 stdout、不配 sink
+- D2：不依赖 console sink 的重定向参数（stderr 汇自写）
+- D3：不在前端各写一套序列化 options
+- D4：不为 `net48` 提前双目标
+- D5：不写自造单测当回归（改跑"同一目标两发逐帧比"）
+- D6：靶与元工具进解决方案（不让它们烂掉）
+- D7：`LockCount` 取不出不报 -1 哨兵（按未读）
+- D8：位数不匹配不整体失败（只跳托管那层）
+- D9：工具不自己决定抹什么（`--redact` 整体删除，红线移到写文件那一刻）
+- D10：链头不当一跳（`hops` 只列对象之间的边，0 跳合法）
+- D11：不按地址直接取前 N 个目标（先按 本体→嵌套→编译器生成 排完再截）
+- D12：不用 `IsDisposed` 判窗体死活性（改报 parent／句柄／是否在界面树）
+- D13：不把 `fieldName` 当绑定来源（整列撤，列名等新契约键 `bindingMember`）
+- D14：不为"文件小"切分 progress（读取量与体积解耦才是判据）
 
 ## 遇到的错误与阻塞
-- SDK 11 下 `dotnet sln add` 报成功却写空文件，`dotnet build` 仍报成功 → 手写 `.slnx`。**构建绿了要核对真编了几个工程**
-- 控件靶缺消息泵（`new Form` 后堵在 `ManualResetEventSlim`），界面层根本没建立：UIA 0 节点。改 `Application.Run(form)` 后同一发拿到窗口 14／UIA 13
-- `Console.Error` 上没有 `OutputEncoding`（那是 `Console` 的静态属性）；且设 UTF8 必须显式不带 BOM，否则脏了 stdout 开头
+- SDK 11 下 `dotnet sln add` 报成功却写空文件 → 手写 `.slnx`；**构建绿了要核对真编了几个工程**
+- 靶占着自己的 exe 时编译报 MSB3021/MSB3027，会白跑一发旧二进制 → 顺序固定 `stop.flag → build → 起靶`
 - 无阻塞
 
 ## 下次会话交接
-> 覆盖重写，上限 15 行。写于 2026-12-24：当时为真，动手前先核对分支与未提交改动。
+> 覆盖重写，上限 15 行。写于 2026-12-24：当时为真，动手前先核对分支与未提交改动（`git status --porcelain`、`git log --oneline -3` 现取，别信本文档）。
 
-1. **开工第一件事：本批已提交并推送**（`git log -1` 就是它）。一个 commit 装了五件事：① 移除 `--redact`（**破坏性**：CLI 参数、MCP schema、`_meta.redacted` 一起没了）② 表归属追到窗体（`tables[].owner`/`ownerTitle`/`gridHwnd` ＋ `_meta.values.forms`/`repeatedForms`，新槽位 `CtlParent`，标题走 `Win32Ui.WindowTitle`）③ `ReadString` 读不到返回 null ④ `forms` 改成收齐→排序→再截 ＋ 靶 `--many-forms` ⑤ 三处"为空"的孤儿注释。**SchemaVersion 刻意不跳号**：`git tag -l` 为空、v1 从未发布，没有按旧形状写死的消费方；形状变更只记在 `findings.md`〈输出契约〉。
-2. 现值看 `progress.md`〈仍然成立〉；新事实看 `findings.md`〈窗体归属与标题〉〈通用解析层现在还不能说「接完」〉；最近两轮验证表在 `progress.md` 最末三节。
-3. `split-core-cli-mcp`（#1）**已判 complete**（2026-12-24，用户授权按另一条复核线的逐条核对结果判定；MAY 的 golden 回归归 `dual-bitness-release`）。真实业务进程那一发也已闭环（现网 4.8 活进程、非管理员可读）。**本文件现在整个是"下一刀"的开头**，`doc/task.md` 的任务队列同步把 #1 挪到已完成。
-4. **下一刀第一件：速查窗体的"关窗不释放"趋势验证**——需要用户配合：关掉所有速查 → 连开连关 5 次 → 采一发 → 再来 5 次 → 再采一发，比 `repeatedForms` 计数、`GdiObjects`/`UserObjects`、工作集是否单调不回落。**单发快照不能定论**：堆上存在已关闭的窗体实例只说明"这一刻还没被 GC 回收"。现网单发实测到的是：速查宿主窗体类型 5 个实例、其中 4 个各拖一份 740×4 结果表、四个全无句柄；同时主窗上的单据明细 4×65 与派车 1×24 有标题有句柄（两类一屏分开）。
-5. 同一刀里顺手补两个小东西：`_meta.values.closedButAliveTopForms`（顶层且无句柄的计数，就是第 4 条要盯的指标，现在得人工数）；表的**列名指纹**（现网结果表 `TableName` 全是空串，现在只能按行列数认，跨快照对不齐）。
-6. **多网格共一张表时 `Owner`/`GridHwnd` 只取排序后第一个网格**（`ValueReader` 的 `ownersMeta` 只在首次见这张表时记）——现在的字段形状决定的。趋势采集要靠 owner 链分"哪份结果表属于哪次开合"时先记住这条；拆成按网格各带一份归属要改契约，与第 5 条一并做。
-7. **要用 x86 产物打现网，先重新 publish**：`src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/` 那份是 2026-12-23 14:12 编的，**没有 `--values`、还收 `--redact`**，拿它走值层必报"无法识别的参数"。
-8. 未做的短板不重复列：`wire-list-controls` 四条（缺 `mainView→dataController` 回退、`BindingSource` 未解包、ComboBox/ListView/TreeList 未接线、无计数字段的长列表条数被列上限截到 300）在 `findings.md`；`read-binding-member`（解 `Control` 的属性袋、从 `DataBindings` 取绑定列名）是新加的 Todo，也是 `fieldName` 撤档后拿"这编辑器绑哪一列"的唯一正路；其余小短板在代码 `todo(claude):` 标着。
-9. 口径（已定死，别复活）：**工具不做任何掩码，`--redact` 已删除**；窗口标题、控件显示名、编辑器值、表格单元格一律照原样报告，红线只在"写进文件/工单/仓库"那一刻，由我跑三段扫描（客户词表、本机路径、业务真值）并逐字核对。停靶只用 `stop.flag` 哨兵，不用 kill。
-10. 操作顺序会坑人，照做：**`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**。靶占着 exe 时编译报 MSB3021/MSB3027，会白跑一发旧二进制（本会话踩过两次）。判断文件状态只认 `git diff` 与编译结果，单次 Read/Grep 的回显本会话出过串档。
-11. 内部上下文（现网源码路径、速查宿主窗体类型名、列名与 SQL、内部框架类型）**只在记忆里**（见记忆 `winshutter-internal-sources`），仓库里一律写"现网目标／速查宿主窗体类型"这种中性说法——任何一次提交前都照例再扫一遍。
-12. 残留：`CtlTarget.exe` pid 12876（36K）在本会话开始前就在，哨兵对它无效，未动。`R:\claude-tmp\formsfix\` 存着这次改前/改后/65 窗体的 6 份基线 JSON，要删由用户点名。
+1. **当前任务 `wire-list-controls`（排队，未开工）**；开工先做 Phase 0（查现成答案：本仓 `DataSourceResolver`/`CollectionOf` 现路径 ＋ 权威实现里各控件的 listSource/controller 层次），别直接写解析分支。上一批任务全部归档在 `doc/archive/2026-12-24-*/`。
+2. 现值只有一处：`progress.md`〈仍然成立〉块。块与任何节冲突时以块为准，并**当场改掉节里那句**。
+3. `wire-list-controls` 的验收标准 6 条是我自拟的、**全标"待确认"**——用户逐条认可之前不得据此判 complete，也不得说"验收已过"。
+4. **提交前的固定动作**：跑红线扫描（命令在记忆 `winshutter-pii-redline`，要含未跟踪文件与归档件）。**清洗之后新写的每一段都得重扫**——本轮两处漏网（一处现场类名、一处本机路径）都是清洗后我自己写进归档流水的。扫不过就不提交。
+5. **本机绝对路径（临时目录、家目录、部署盘符）一律不写进本仓**：要指"存在某个本机基线件"就用中性说法。已推送历史里那 3 个提交含本机路径，用户裁定不重写，别再提重写历史。
+6. 工作树里另一个工具留下的记忆目录：用户裁定放着不删，且已被忽略规则挡住不会入库，别再提议删。
+7. **链语义变过一次**：`hops` 只列对象之间的边（跳数比旧采集件少 1）、`rootsSwept` 三种情形为 false、数组目标不报 `size`。比对旧件一律按 −1 读，别拿"链变短"当修好的证据。
+8. **要用 x86 产物打现网先重新 publish**：CLI 的 `win-x86/publish/` 那份产物是今天 12:31 编的，没有此后的改动。
+9. 别的项目的诊断结论（含上一轮那个"关窗不释放"的三处根）**不进本仓**，需要时读本地记忆；仓库里不建任何"内部备忘"文件。
+10. 当前不应继续做的：不动 `--redact`（已删，别复活）；不为体积切分文档；不往 `plan.md` 追加流水（它是每次全读的队列文件）；不主动改现网代码——那属另一个仓，要用户单独点头。

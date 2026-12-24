@@ -13,7 +13,8 @@
 |------|------|--------|
 | 完成 | split-core-cli-mcp | 三层骨架：Core 引擎库 ＋ CLI ＋ MCP（2026-12-24 判 complete） |
 | 完成 | read-control-values | 读编辑器值与网格数据；含通用数据源解析与表归属到窗体 |
-| 在跑 | wire-list-controls | 通用解析接到 ComboBox/ListView/TreeList，补 GridControl 的控制器回退、解包 `BindingSource`、长列表条数不被列上限截 |
+| 完成 | find-referrers | 反查引用链：谁在攥着不放、经哪些字段（2026-12-24 判 complete，含链语义与取目标口径） |
+| 排队 | wire-list-controls | **下一个**：通用解析接到 ComboBox/ListView/TreeList，补 GridControl 的控制器回退、解包 `BindingSource`、长列表条数不被列上限截 |
 | 排队 | sample-and-diff | `--watch` 前台采样；MCP 会话内连续快照与 `diff` |
 | 排队 | dual-bitness-release | x86/x64 自包含发布、位数 launcher、golden 回归 |
 | 排队 | read-from-dump | 从崩溃转储读值（此时没有 UIA） |
