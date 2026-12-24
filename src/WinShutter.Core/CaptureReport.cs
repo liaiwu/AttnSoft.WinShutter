@@ -66,12 +66,10 @@ public sealed class EditorInfo
     /// 控件根本没有站点，它们的真名在 UIA 节点的 AutomationId 里，按 Hwnd 配。
     /// <b>字段缺席＝没有站点，或有站点但名字读不出</b>，不是"名字等于空串"。</summary>
     public string? SiteName { get; set; }
-    /// <summary>框架自己存的数据库字段名（Db 编辑器的明面字段）。<b>字段缺席＝这条类型链上没有该字段，
-    /// 或者有字段但读不出来</b>——读不到不伪装成空串。</summary>
-    public string? FieldName { get; set; }
     /// <summary>值的读取状态，四态在这里分死：value 真值 / null 取到了是空引用 /
-    /// dbnull 取到了是数据库空 / unsupported 取到了但这一档不会解它的类型 /
-    /// nofield 这个类型链上压根没有值字段 / unread 读取出错。</summary>
+    /// dbnull 取到了是数据库空 / unsupported 取到了但这一档不会解它的类型 / unread 读取出错。
+    /// 曾经还有一档 nofield（类型链上没有值字段、只带框架自己的字段名）——那条判据随 `fieldName` 一起撤了，
+    /// 现在认编辑器只认存值字段，没有值字段的对象根本不进 `editors`。</summary>
     public string ValueState { get; set; } = "";
     /// <summary>值的运行时类型名（装箱前的那一层）。</summary>
     public string? ValueType { get; set; }

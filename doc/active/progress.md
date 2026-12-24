@@ -4,7 +4,8 @@
 - **值层已落地并实测打靶全中**：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 4 个编辑器（装箱 DateTime/String/Int32 + 确认空 null）、表 `样例表` 3 行 × 6 列逐格与写死的假数据一致；值层子树同一进程两发全等（字节数随句柄值浮动，只当"结构可比对"的证据）
 - **值与界面树的连接键 HWND 实测有效**：`editors[].hwnd` 一跳配上 UIA 的 `AutomationId` 4/4；注意 Win32 那侧的 `Hwnd` 是 `"0x…"` 字符串，配时要换算
 - **空值两态读法已实测**：值类型列的 DBNull 靠 `DataStorage._dbNullBits` 位图（net10 位图本体是 `BitArray._array:Byte[]`，4.8 是 `m_array:Int32[]`，按元素类型定位宽）；不读位图就会把 NULL 报成 0
-- **读取档命中回显进 `_meta.values.fields`**（靶上 20 个被查槽位中 19 个命中、`ctlhandledirect` 记 `(未命中)`，含 DataGridView 在 modern .NET 的两跳 `<DataConnection>k__BackingField`→`<DataSource>k__BackingField`）；找过没命中的标 `(未命中)`
+- **读取档命中回显进 `_meta.values.fields`**（靶上 27 个被查槽位全部如实回显、`ctlhandledirect` 记 `(未命中)`，含 DataGridView 在 modern .NET 的两跳 `<DataConnection>k__BackingField`→`<DataSource>k__BackingField`）；找过没命中的标 `(未命中)`
+- **`editors[]` 已经没有 `fieldName` 这一列**（2026-12-24 撤档）：那是自家控件库一个编辑器基类接口的明面属性、不是数据绑定的来源，界面上用 `DataBindings` 绑的它多半空着。连带 `ValueState` 的 `nofield` 一档取消——认编辑器只剩 `fEditValue` 一条判据。列名要等解 `DataBindings` 那一档（Todo `read-binding-member`）
 - **速查窗体"关窗不释放"只有单发证据，未定论**：需要趋势采集（连开连关多轮，比 `repeatedForms`／GDI／USER／工作集是否单调不回落）；堆上有已关闭的窗体实例仅说明"这一刻还没回收"
 - **表的归属能追到窗体**：`tables[].owner` 是 `顶层 › … › 网格`，`ownerTitle` 走系统侧 `GetWindowText`（关掉的窗体没句柄 → 字段缺席，这本身就是信息），`_meta.values.forms` 按类型数顶层窗体、重复类型进 `repeatedForms`；现网实测速查宿主窗体 5 个实例、4 个各带 740×4 结果表且全无句柄（关窗不释放的可数证据）
 - **`ReadString` 不再把"读不到"折成空串**（返回 null ⇒ 字段缺席）：`FieldName`/`SiteName`/标题这几处原来都混着，违反四态纪律
@@ -310,3 +311,21 @@ dotnet build -c Release
 ./src/WinShutter.Cli/bin/Release/net10.0-windows/WinShutter.exe --pid <pid> --values --quiet | python -c "import json,sys;v=json.load(sys.stdin)['_meta']['Values'];print(len(v['Forms']),v['Truncated'])"
 touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag
 ```
+
+# 2026-12-24 撤掉 `fieldName` 这一档（它不是绑定来源）
+
+### 做了什么
+用户一句"我不记得那个控件有这个属性"追出来的。查下来：**`FieldName` 这个名字最初是从自家控件库一个编辑器基类接口抄来的**，而那一档根本不是数据绑定的来源——界面上是 `DataBindings.Add("EditValue", ds, "列名")` 绑的，那个明面属性多半空着，报出去会被误读成"这控件绑的是这一列"。撤三层：`ClrLayout.Slot.FieldName` 候选名（留注释说明为什么没有这一档）、契约键 `editors[].fieldName`（`CaptureReport.cs`）、靶 `FakeEdit` 的假属性与 6 处赋值。
+连带两件事必须一起处理，否则留死代码：`ValueState` 的 **`nofield` 一档取消**（原先"没有值字段、只带字段名"也算编辑器，现在认编辑器只剩 `fEditValue`，进不了 `editors` 的对象谈不上 nofield）；`editors` 的排序键去掉 `FieldName` 一级。
+"这编辑器绑的是哪一列"改由新 Todo **`read-binding-member`** 承接——唯一正路是 `DataBindings` 里 `PropertyName=="EditValue"` 那条的 `BindingMemberInfo.BindingField`，Framework 与 Core 都把它收在 `Control` 的 PropertyStore 属性袋里，得先解那个袋子。
+文档同步：`findings.md`〈控件的值〉换成撤档理由与正路、〈输出契约〉的形状变更从两处改三处；`progress.md`〈仍然成立〉的 fields 槽位数 20→27 并新增一条撤档事实；`test/CtlTarget` 头注释的 4 条编辑器期望改为按**值**与站点名描述（原来靠 `START_DATE`/`REM` 这些字段名当标识）。
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 六工程编译 | 过 ｜ 0 警告 0 错误 | 本轮全部改动 |
+| 默认靶 editors | 过 ｜ 4 条，`ValueState` 只剩 `value`／`null`（`nofield` 不再出现）；`1234`(Int32，`siteName=editSited`)、`2026-12-23 07:47:30`(DateTime)、`null`（确认空，字段照样写出来）、`示例客户甲`(String) | `ValueReader` 的编辑器判据；靶的假数据 |
+| 契约里彻底没有 fieldName | 过 ｜ `grep -i fieldname` 在 `Editors` 整块 JSON 里 0 命中；`_meta.values.fields` 27 档中不含 `fieldname` | `CaptureReport`／`ClrLayout` |
+| **排序键去掉 FieldName 后截断仍确定** | 过 ｜ `--many 2050`：识别 2054、报出 2000、`Truncated` 带总数，**两发 editors 逐条全等**（唯一标识改由"值按序号写死"承担） | `editors` 排序键、或 `--many` 的值不再唯一 |
+| 两发可比对（方法学） | 过 ｜ 默认靶与 2050 靶各两发：`_meta.values` 深比较**去 Hwnd/计时后 0 处差异**。⚠ 先前那种"序列化后正则替换句柄再比字符串"的写法会误报不一致，深比较才可信 | 任何跟着堆枚举顺序走的地方 |
+| 停靶 | 过 ｜ 24400／17648 两发都用 `stop.flag` 停，无 kill；pid 12876 未动 | 哨兵 mtime 协议 |

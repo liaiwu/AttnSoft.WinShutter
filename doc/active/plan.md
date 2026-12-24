@@ -28,6 +28,7 @@
 - [x] read-control-values（#2）—— complete｜ 值层实测见 `progress.md` 2026-12-24 节
 - [x] forms-ownership（#2 的延伸）—— complete｜ 表归属到窗体（owner/ownerTitle/forms/repeatedForms）＋ `--redact` 整体移除（破坏性口径变更，细节见〈下次会话交接〉第 1 条）
 - [ ] wire-list-controls: 把通用解析接到 ComboBox/ListView/TreeList（含 TreeList 自有 list）、补 GridControl 的 mainView→dataController 回退、解包 BindingSource、长列表条数不被列上限截 ｜ 状态: 排队
+- [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`——"这编辑器绑的是哪一列"的唯一正路（原先那档 `fieldName` 读的是自家控件库一个编辑器基类接口的明面属性、不是绑定来源，2026-12-24 已撤，见 `findings.md`〈控件的值〉） ｜ 状态: 排队
 - [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队
 - [ ] dual-bitness-release（#4）: x86/x64 自包含发布 ＋ 位数 launcher ＋ golden 回归 ｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
 - [ ] read-from-dump（#5）: 值层接到 dump ｜ 状态: 排队
@@ -95,7 +96,7 @@
 5. 同一刀里顺手补两个小东西：`_meta.values.closedButAliveTopForms`（顶层且无句柄的计数，就是第 4 条要盯的指标，现在得人工数）；表的**列名指纹**（现网结果表 `TableName` 全是空串，现在只能按行列数认，跨快照对不齐）。
 6. **多网格共一张表时 `Owner`/`GridHwnd` 只取排序后第一个网格**（`ValueReader` 的 `ownersMeta` 只在首次见这张表时记）——现在的字段形状决定的。趋势采集要靠 owner 链分"哪份结果表属于哪次开合"时先记住这条；拆成按网格各带一份归属要改契约，与第 5 条一并做。
 7. **要用 x86 产物打现网，先重新 publish**：`src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/` 那份是 2026-12-23 14:12 编的，**没有 `--values`、还收 `--redact`**，拿它走值层必报"无法识别的参数"。
-8. 未做的短板不重复列：`wire-list-controls` 四条（缺 `mainView→dataController` 回退、`BindingSource` 未解包、ComboBox/ListView/TreeList 未接线、无计数字段的长列表条数被列上限截到 300）在 `findings.md`；其余在代码 `todo(claude):` 标着。
+8. 未做的短板不重复列：`wire-list-controls` 四条（缺 `mainView→dataController` 回退、`BindingSource` 未解包、ComboBox/ListView/TreeList 未接线、无计数字段的长列表条数被列上限截到 300）在 `findings.md`；`read-binding-member`（解 `Control` 的属性袋、从 `DataBindings` 取绑定列名）是新加的 Todo，也是 `fieldName` 撤档后拿"这编辑器绑哪一列"的唯一正路；其余小短板在代码 `todo(claude):` 标着。
 9. 口径（已定死，别复活）：**工具不做任何掩码，`--redact` 已删除**；窗口标题、控件显示名、编辑器值、表格单元格一律照原样报告，红线只在"写进文件/工单/仓库"那一刻，由我跑三段扫描（客户词表、本机路径、业务真值）并逐字核对。停靶只用 `stop.flag` 哨兵，不用 kill。
 10. 操作顺序会坑人，照做：**`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**。靶占着 exe 时编译报 MSB3021/MSB3027，会白跑一发旧二进制（本会话踩过两次）。判断文件状态只认 `git diff` 与编译结果，单次 Read/Grep 的回显本会话出过串档。
 11. 内部上下文（现网源码路径、速查宿主窗体类型名、列名与 SQL、内部框架类型）**只在记忆里**（见记忆 `winshutter-internal-sources`），仓库里一律写"现网目标／速查宿主窗体类型"这种中性说法——任何一次提交前都照例再扫一遍。

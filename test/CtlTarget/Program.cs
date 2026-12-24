@@ -1,15 +1,15 @@
 // 控件靶进程：**答案已知的假数据**，用来验值层读法与 HWND 连接键，不连任何生产进程。
 // 期望输出写死在这段注释里——打出来对不上就是工具错，不是这个进程的问题。
 //
-//   test/FieldProbe：FieldProbe <本进程 pid> FakeEdit   → 应看到 fEditValue 与 <FieldName>k__BackingField
+//   test/FieldProbe：FieldProbe <本进程 pid> FakeEdit   → 链上只该看到 fEditValue，没有别的存值/字段名档
 //   值层 `--values` 打本进程的期望（2026-12-24 已实测全中，对不上就是工具错）：
-//     editors 4 条：
-//         START_DATE = 2026-12-23 07:47:30  value  System.DateTime   ← 装箱 DateTime
-//         REM        = "示例客户甲"           value  System.String     ← 装箱 string
-//         CUSTOMER   = null（字段必须写出来） null                    ← 空值要打成 null，不是崩也不是缺席
-//         WAREHOUSE  = 1234                  value  System.Int32，且 siteName="editSited"
+//     editors 4 条（按 Hwnd→站点名→类型→值 排；**没有 fieldName 这一列**，见文件末尾 FakeEdit 的说明）：
+//         2026-12-23 07:47:30  value  System.DateTime                 ← 装箱 DateTime（editA）
+//         "示例客户甲"           value  System.String                  ← 装箱 string（editB）
+//         null                  null（这格必须写出来，不是崩、也不是字段缺席） ← editNull
+//         1234                  value  System.Int32，且 siteName="editSited"
 //       前三条没设 Site，托管侧读不到 Name（modern .NET 的 Control.Name 收在属性袋、不是明面字段）→
-//       siteName 为空是**正确结果**；它们的真名（editA/editB/editNull）在 UIA 节点的 AutomationId 里，
+//       siteName 字段缺席是**正确结果**；它们的真名（editA/editB/editNull）在 UIA 节点的 AutomationId 里，
 //       按 editors[].hwnd 一跳配对，实测 4/4 全上。
 //     tables 2 条（按表名 Ordinal 排序，三方表在前）：
 //       "三方表" 2 行 × 2 列，归属 ["DevExpress.XtraGrid.GridControl"]（那个假类的全名就是要跟真 DevExpress 一样，
@@ -56,15 +56,15 @@ Container components = new Container();   // Container 不可用集合表达式�
 Form form = new() { Name = "ctlTargetForm", Text = "对照窗体" };
 Panel panel = new() { Name = "panel1" };
 
-FakeEdit a = new() { Name = "editA", FieldName = "START_DATE" };
+FakeEdit a = new() { Name = "editA" };
 a.SetEditValue(new DateTime(2026, 12, 23, 7, 47, 30));
 
-FakeEdit b = new() { Name = "editB", FieldName = "REM" };
+FakeEdit b = new() { Name = "editB" };
 b.SetEditValue("示例客户甲");
 
-FakeEdit nul = new() { Name = "editNull", FieldName = "CUSTOMER" };   // fEditValue 留 null
+FakeEdit nul = new() { Name = "editNull" };   // fEditValue 留 null：这一条验"确认是空"要打成 null
 
-FakeEdit sited = new() { FieldName = "WAREHOUSE" };                   // 不设 Name
+FakeEdit sited = new();                                            // 不设 Name
 sited.SetEditValue(1234);
 
 panel.Controls.Add(a);
@@ -179,7 +179,7 @@ if (many > 0)
     List<FakeEdit> bulk = [];
     for (int i = 0; i < many; i++)
     {
-        FakeEdit fe = new() { FieldName = $"BULK{i:D5}" };   // 值按序号写死，可排序、可比对
+        FakeEdit fe = new();   // 值按序号写死：值本身就是排序与比对所需的唯一标识
         fe.SetEditValue(i);
         bulk.Add(fe);
     }
@@ -252,12 +252,12 @@ class PickForm : Form { }
 /// <summary>对象列表的行形状：值层看得见"有 2 条"，但它的"列"不是堆上现成的表，只能报形状与条数。</summary>
 record PocoRow(string Code, int Qty);
 
-/// <summary>刻意把字段名起成跟 DevExpress BaseEdit 一样的 `fEditValue`，用来验字段查找与装箱取值；
-/// `FieldName` 用 auto-property 形状（ClrMD 里看到的是 &lt;FieldName&gt;k__BackingField）。</summary>
+/// <summary>刻意把存值字段起成跟 DevExpress BaseEdit 一样的 `fEditValue`，用来验字段查找与装箱取值。
+/// 这里**故意没有** "字段名" 那种属性：原先照抄过自家控件库一个编辑器基类接口的 `FieldName`，但那一档不是数据绑定
+/// 的来源（界面上是 DataBindings 绑的，值多半空着），报出去会被误读成"这控件绑的是这一列"，2026-12-24 撤掉。
+/// 认编辑器从此只有 `fEditValue` 一条判据——所以本类如果哪天连 fEditValue 都不被认出来，值层的编辑器那条路就全断了。</summary>
 file class FakeEdit : TextBox
 {
-    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
-    public string FieldName { get; set; } = "";
     protected object? fEditValue;
     public void SetEditValue(object v) => fEditValue = v;
 }

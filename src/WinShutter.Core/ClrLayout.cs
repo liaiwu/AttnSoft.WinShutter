@@ -18,7 +18,7 @@ internal sealed class ClrLayout
     public enum Slot
     {
         CtlSite, SiteName, CtlHandleDirect, CtlHandleWrap, HandleInWrap,
-        EditValue, FieldName,
+        EditValue,
         GridSource, GridWrap, DataMember, DataController, ListSource, CurrencyManager,
         WeakTarget, DataViewTable, DataViewSort, DataViewFilter, DataSetTables, LazyList, LazyArray, ListSize,
         CtlParent,
@@ -41,7 +41,9 @@ internal sealed class ClrLayout
         [Slot.HandleInWrap] = ["_hwnd", "handle", "_handle", "windowHandle", "<HWND>k__BackingField"],
         // DevExpress BaseEdit 的存值字段（DX 源码里 getter 就是 return fEditValue，无间接层）
         [Slot.EditValue] = ["fEditValue"],
-        [Slot.FieldName] = ["<FieldName>k__BackingField", "FieldName", "fieldName", "_fieldName"],
+        // 没有 FieldName 这一档：那是自家控件库一个编辑器基类接口的明面属性，不是数据绑定的来源（界面上用
+        // DataBindings 绑的它多半空着），报出去会被误读成"这控件绑的是这一列"。2026-12-24 撤档。
+        // 真要拿列名，去解 DataBindings 里 PropertyName=="EditValue" 那条的 BindingMemberInfo.BindingField。
         [Slot.GridSource] = ["dataSource", "_dataSource", "dataSourceValue", "<DataSource>k__BackingField"],
         [Slot.GridWrap] = ["<DataConnection>k__BackingField", "dataConnection", "_dataConnection"],
         // ↓ 通用数据源这几档在 .NET Framework 4.8 活进程上钉过（runtime=Desktop 4.8.10008.0）：

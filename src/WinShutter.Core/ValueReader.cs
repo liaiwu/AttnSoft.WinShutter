@@ -95,15 +95,15 @@ internal static class ValueReader
                     }
                 }
 
+                // 只认存值字段这一条判据。原先还认"带字段名的控件"（自家控件库一个编辑器基类接口的明面属性 FieldName），
+                // 但那一档不是绑定来源：界面上用 DataBindings 绑的它多半空着，读出来会被当成列名误读，2026-12-24 撤档。
                 ClrInstanceField? evF = lay.Find(ClrLayout.Slot.EditValue, t);
-                ClrInstanceField? fldF = lay.Find(ClrLayout.Slot.FieldName, t);
-                if (evF is null && fldF is null) continue;   // 不是编辑器、也没带字段名，不值得占输出
+                if (evF is null) continue;
 
                 EditorInfo e = new()
                 {
                     Type = tn,
                     SiteName = SiteOf(lay, obj, t),
-                    FieldName = fldF is null ? null : lay.ReadString(fldF, obj),
                 };
                 ulong? h = lay.HandleOf(obj);
                 if (h is null)
@@ -118,24 +118,20 @@ internal static class ValueReader
                 }
                 else { e.Hwnd = (int)h.Value; if (h.Value == 0) vm.EditorsNoHandle++; }
 
-                // todo(claude): 字段名只认第一档（框架自己存的 FieldName）。第二档数据绑定
-                //   （DataBindings 里 PropertyName=="EditValue" 那条的 BindingMemberInfo.BindingField）没做——
-                //   Framework 与 Core 都把绑定收在 propertyStore 属性袋里，得先解那个袋子。
-                if (evF is null) e.ValueState = "nofield";   // 这类型链上没有值字段（只有字段名）
-                else
+                // todo(claude): 这里只拿到"值"，拿不到"这个编辑器绑的是哪一列"。那一档在 DataBindings 里
+                //   PropertyName=="EditValue" 那条的 BindingMemberInfo.BindingField，Framework 与 Core 都把绑定
+                //   收在 PropertyStore 属性袋里，得先解那个袋子（已列进 Todo：read-binding-member）。
+                try
                 {
-                    try
-                    {
-                        (string? Text, string Type, string State, string? Note) sv = lay.ShowValue(evF.ReadObject(obj.Address, false));
-                        (e.Value, e.ValueType, e.ValueState, e.ValueNote) = sv;
-                        if (sv.State == "value") vm.EditorValuesRead++;
-                        else if (sv.State == "unsupported") vm.EditorValuesUnsupported++;
-                    }
-                    catch (Exception ex)
-                    {
-                        e.ValueState = "unread";
-                        Log.Debug("编辑器 {Type} 的值读不出：{Err}", tn, ex.GetType().Name);
-                    }
+                    (string? Text, string Type, string State, string? Note) sv = lay.ShowValue(evF.ReadObject(obj.Address, false));
+                    (e.Value, e.ValueType, e.ValueState, e.ValueNote) = sv;
+                    if (sv.State == "value") vm.EditorValuesRead++;
+                    else if (sv.State == "unsupported") vm.EditorValuesUnsupported++;
+                }
+                catch (Exception ex)
+                {
+                    e.ValueState = "unread";
+                    Log.Debug("编辑器 {Type} 的值读不出：{Err}", tn, ex.GetType().Name);
                 }
                 editors.Add(e);
                 continue;
@@ -177,8 +173,6 @@ internal static class ValueReader
             int c = a.Hwnd.CompareTo(b.Hwnd);
             if (c != 0) return c;
             c = string.CompareOrdinal(a.SiteName, b.SiteName);
-            if (c != 0) return c;
-            c = string.CompareOrdinal(a.FieldName, b.FieldName);
             if (c != 0) return c;
             c = string.CompareOrdinal(a.ValueType, b.ValueType);
             return c != 0 ? c : string.CompareOrdinal(a.Value, b.Value);
