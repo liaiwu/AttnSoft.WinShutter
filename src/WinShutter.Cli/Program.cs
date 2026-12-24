@@ -24,6 +24,14 @@ internal static class Program
             return 2;
         }
 
+        // 显式要帮助不是错误，所以走 stdout、退出码 0——`WinShutter --help > usage.txt` 要能用。
+        // 「stdout 只放结果 JSON」那条纪律在这里不破：这一发根本不采集，不会有一份结果 JSON 跟它抢。
+        if (a.Help)
+        {
+            Console.Write(Usage + "\n");
+            return 0;
+        }
+
         // runId 在这里生成：日志富集与结果 _meta 用同一个号，事后能把"这份结果"和"这次跑的日志"对上。
         string runId = Guid.NewGuid().ToString("N")[..8];
         Log.Logger = ConfigureLog(a, runId);
@@ -83,6 +91,7 @@ internal static class Program
         "  选项: --attach | --ui | --uia | --dac <mscordacwks.dll> | --redact\n" +
         "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错，请改用 --pid\n" +
         "  日志: --quiet(仅警告+) | --verbose(调试) | --log-json(JSONL) | --log-file <path>\n" +
+        "  帮助: --help（-h | -? | /?）把本说明写 stdout、退出码 0；参数错时说明写 stderr、退出码 2\n" +
         "输出: stdout 只有一份结果 JSON；运行日志一律走 stderr（或 --log-file），便于管道消费。\n" +
         "退出码: 0 成功 | 2 参数错 | 1 采集失败 | 4 位数不匹配（结果里没有线程/栈，只有句柄数与控件树）";
 
@@ -179,9 +188,17 @@ internal static class Program
                 }
                 case "--quiet": a.Verbosity = Level.Warn; break;
                 case "--verbose": a.Verbosity = Level.Debug; break;
+                case "--help":
+                case "-h":
+                case "-?":
+                case "/?": a.Help = true; break;
                 default: err = $"无法识别的参数: {argv[i]}"; return false;
             }
         }
+
+        // --help 抢在「必须给目标」这类校验前面：只想看用法的人不该先挨一句参数错。
+        // 循环里已经撞上的解析错仍然先返回——`--arch foo --help` 报错比给用法有用。
+        if (a.Help) return true;
 
         if (a.List)
         {
@@ -214,6 +231,7 @@ internal static class Program
         public bool Attach;
         public bool Ui;
         public bool Uia;
+        public bool Help;       // 只看用法：写 stdout、退出码 0，不采集
         public bool List;       // 发现模式：只列候选目标，不采集
         public bool ListAll;    // 连"无窗且非 .NET"的系统噪声一起列
         public bool Redact;     // 抹 Text/Name 等自由文本 PII（结果与日志一起脱敏）
