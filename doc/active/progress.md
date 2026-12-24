@@ -9,12 +9,14 @@
 - 值 ↔ 界面树的连接键是 HWND；Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算
 - `editors[]` 已无 `fieldName`（那不是绑定来源）；"这编辑器绑哪一列"要等新 Todo `read-binding-member`，契约键已定名 `editors[].bindingMember`，且**要连原始路径一起报**（数据源给 DataSet 时绑定常写 `Table.SP_NO`）
 - 表归属能追到窗体（`owner`/`ownerTitle`/`forms`/`repeatedForms`）；**关掉的窗体接不回父链是设计**（`Form.Close()`→Dispose 清 `parent`），工具如实退化而不是硬凑
+- **窗体标题按两档读**：活句柄走系统侧 `GetWindowText`，拿不到再退托管存文字段 `Slot.CtlText = ["text","_text"]`。4.8 **兑现**（已关、无句柄的窗体也能报出它最后一次设的标题，现网实测）；modern .NET 的 `_text` 字段在但**是空壳**（Find 命中、ReadString 回 null），标题实存在 `PropertyStore` 属性袋——那侧关掉的窗体仍报不出，要等 `read-binding-member` 那台机器。**判"窗体已关"从此只认 `Hwnd==0`／`OwnerHasHandle==false`，别再拿"标题缺席"当证据**
 - 值层三个清单（编辑器／表／顶层窗体）都是**收齐→排序→再截**；`forms` 的排序使有句柄的活窗体排在最后，超 60 个时先被截掉的是活窗体
 - 多网格共用一张表时 `Owner`/`GridHwnd` 只取排序后第一个——本任务若要"按网格各带一份归属"需改契约，与"列名指纹"一并做
 - `--referrers` 现语义：`hops` 只列对象之间的边（**0 跳合法**＝根直接持有）、`rootsSwept` 在超时／抛异常／每个目标取满链三种情形都为 false、取目标按 本体→嵌套→编译器生成 排完再截、数组目标不报 `size`；**改判前的采集件跳数一律 −1 读**
 - 两前端同构（CLI vs MCP 键路径）基线是 96/96；本轮契约加了 `nestedSeen`/`compilerGeneratedSeen`/`isNested`/`isCompilerGenerated`，**下次跑同构要把键数重新对齐**
-- 位数：`src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/` 那份 x86 产物是 12:31 编的，**没有今天的改动**，要打现网先重新 publish
-- 未验范围：`--dump`、`--attach`、`net48`；`LockCount` 在 Framework 上能否给值；装箱枚举只给底层整数；`listsize` 在 4.8 未命中
+- 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）
+- 位数：`src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/` 那份 x86 产物是 12:31 编的，**没有此后的任何改动（含标题两档与去转义）**，要打现网先重新 publish
+- 未验范围：`--dump`、`--attach`、`net48`；装箱枚举只给底层整数；`listsize` 在 4.8 未命中。`LockCount` 已在 4.8 现场给过**真值**（非 -1 哨兵、出现非 0），但**"0＝没持锁"仍未证伪**——缺一个已知持锁的样本
 - 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻
 - 操作顺序照做：**`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**；停靶只用哨兵，不用 kill
 - 已完成任务的现值与流水都在 `doc/archive/2026-12-24-*/`（`归档.md` 是蒸馏、`流水.md` 是原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
@@ -40,3 +42,31 @@
 | 块预算 | 过 ｜ 18 条 ≤ 20 | 下次追加现值时 |
 | 归档结构 | 过 ｜ 5 个目录各含 `归档.md`＋`流水.md`；`progress.md` 无已完成任务的日期节残留 | 有人往 active 里再写旧任务流水 |
 | 三件套唯一性 | 过 ｜ 仓库内无第二份交接；`doc/archive/` 只到完结任务 | 新建"内部备忘"类文件 |
+
+# 2026-12-24 值层：窗体标题两档 ＋ 结果 JSON 去转义（值层首跑 .NET Framework 4.8 活进程）
+
+### 做了什么
+- **补上"窗体标题"这一档**（此前 `ClrLayout.Slot` 里根本没有这一项）：新增 `Slot.CtlText = ["text","_text"]`，`ValueReader` 加 `TitleOf()`——活句柄先走 `GetWindowText`，拿不到退托管存文字段；`forms[].Text` 与 `tables[].ownerTitle` 都改用它
+- **结果 JSON 不再转义中文**（`CaptureJson` 加 `UnsafeRelaxedJsonEscaping`）：`"速查"`、列名、界面文字原样出，两前端共用同一出口
+- 两档字段名**分别钉过**：4.8 在现网活进程上 `FieldProbe` 看到 `Control` 链上裸名 `text`；net10 在本仓靶上看到 `_text`——但 net10 那档**字段在、值是空壳**，标题实存在 `PropertyStore`（已写进代码注释与〈仍然成立〉，别再当对称的一档）
+- 值层第一次整体打在 .NET Framework 4.8 活进程上：`--list` 认目标 → `--values --ui --uia` → `--referrers` 一条龙跑通，Framework 那档私有字段名全部命中回显；`--referrers` 现场判"关了的是持有还是等回收"跑出一正一背两条（开着的那个有根、链点名宿主的 `activeWorkbenchWindow`／`activeControl`；关掉的 0 链且 `rootsSwept=true`），并用 CLR 性能计数器（连采三次 `# Gen 2 Collections` 恒定）证成"空闲进程没跑 GC ⇒ 关了不降是没回收"
+
+### 这发暴露的一处方法论错误（已认账、已写进 findings）
+- 当年"modern .NET 的 `_text` 读不出来"这句**只在一档上验过**，却被写成"窗口标题不靠托管字段、统一走系统侧"⇒ 另一档因此从没进槽位表，既不命中也不报 `(未命中)`，**静默**；随后的验收又把"已关窗体标题缺席"记成**通过**，缺口就此固化成设计。本地靶（关窗动作发生在 net10 上）与那句结论互相印证，怎么跑都对，只有打 4.8 现网才露出来
+- 同类静默还在两处只报告未修：`SiteOf` 在 `site` 值为 null 时提前 return，`sitename` 这一档因此永不进 `fields`；表的类型名是**精确匹配** `System.Data.DataTable`/`DataRow`，typed DataSet 的派生表与派生行认不出，后果是 `rowCount` 报 0 而长得像"确实是空表"（**现网这一发没出现**，11 张表都带行）
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 六工程编译 | 过 ｜ `dotnet build -c Release` 0 警告 0 错误，**逐条数过确实编了 6 个工程** | 有人只读"已成功生成" |
+| 4.8 现网·关窗标题 | 过 ｜ 已关、无句柄的窗体报出标题（3 个），`fields.ctltext = ["text"]` | 换 DevExpress/BCL 大版本 |
+| 4.8 现网·活窗标题 | 过 ｜ 与改前一致（系统侧优先，活窗行为未变） | 改成"托管优先"就会变 |
+| net10 靶·活窗标题 | 过 ｜ 「对照窗体」照旧 | — |
+| net10 靶·关窗标题 | **不过（如实记）** ｜ `ctltext` 命中 `_text` 但四个已关窗体仍无标题 ⇒ 这档在 modern .NET 不兑现 | 做完 PropertyStore 解袋 |
+| 去转义 | 过 ｜ 结果 JSON 中文原样；两前端共用同一序列化出口 | 有人另写 options |
+| 提交前红线扫描 | 过 ｜ 客户词表／私有符号／本机落点 **各 0 命中**（私有符号仅 `.gitignore:2` 一条公开历史旧账） | 新写的段落未重扫 |
+| 判据换口 | 过 ｜ "窗体已关"改认 `Hwnd==0`／`OwnerHasHandle==false`，不再靠标题缺席 | 有人拿旧采集件按标题判活死 |
+
+### 遗留
+- 两份 UIA 讨论稿（成本归因、外部工具对照）按用户要求**留在本地未入库**，其中可复用的结论已摘进 `findings.md` 与 `plan.md` 的待办 `uia-perf-attribution`
+- 待办新增 `uia-perf-attribution`（含一条真缺陷：UIA 超时后 worker 线程**没有取消**，会一直按 `MaxNodes` 走下去继续压目标；按实测均值推算超时后还要拖约 310 s）

@@ -36,6 +36,8 @@
 - UIA 的 `AutomationId` 里混着纯数字（宿主拿 HWND 顶上，每次运行都变），已按"全数字即非真名"标 `IsRealName`。
 - 匿名节点的 `类名#序号` 会随兄弟增删重排而漂，跨会话不可靠。
 - **UIA 超时当前的取舍**：整棵树都不输出并记 `unread: uia.ui`（旧写法是直接把还在被 worker 写的树序列化，是数据竞争，必须修）。代价是丢掉**已采完的顶层窗口**子树——多窗口场景（弹层那发 root 从 1 变 3）本来留得住前面几个窗口。要既保留又不竞争得周期性发布快照，归 Todo `keep-partial-uia-on-timeout`。
+- **UIA 每节点的代价实测 74 ms**（现网单据页全开那发：332 节点 / 24 620 ms），且**非线性**——同一目标界面由简到繁的三发是 20 → 23 → **74** ms/节点，所以"界面越热闹越慢"不只是节点多，是每节点本身变贵。对照：同一次采集 Win32 树 102 节点 15 ms（0.15 ms/节点，约 500 倍差）、值层扫整堆 507 ms。**只想数堆上残留、读值就别带 `--uia`。**
+- ⚠ **UIA 超时后 worker 线程不会被取消**（真缺陷）：`UiaWalker.Resolve` 的 `Join(60 s)` 返回后 STA 线程仍在跑 `Walk`，直到撞 `MaxNodes = 5000` 才停，期间继续对目标发跨进程请求——MCP host 这种长活进程里，上一发超时的线程会和下一发新起的线程一起压目标。按 74 ms/节点推算，超时之后还要再拖目标约 **310 秒**。想靠"加个 `volatile` 标志"收口不够：标志只在节点边界生效，在途请求与卡死的 provider 调用拦不住，而托管包装 `System.Windows.Automation` 这层**不暴露连接／事务超时**。归 Todo `uia-perf-attribution`（步骤 1 是先加分项计时与往返基线探针，别先动结构）。
 - 右键弹层在 UIA 里是独立顶层 root，不在主窗子树内，且菜单项的 `ControlType` 是 `Button` 不是 `MenuItem`；Win32 路线对弹层 0 命中。
 - 工具栏/条上的按钮不是 `Control`（是组件），从控件树往下遍历永远找不到，要独立根去捞。
 - **被采的 GUI 进程必须在跑消息循环**：只 `new Form` 不 `Show`、或 `Show` 了却把主线程堵在等待句柄上，界面层根本没建立——UIA 一个节点都读不到，Win32 那边只剩非客户区的壳。自己的靶子就栽过一次（修成 `Application.Run` 后同一发从 UIA 0 节点变 13 节点）。
@@ -67,7 +69,9 @@
 - **编辑器是"收齐 → 排序 → 再截"**：截断若发生在堆枚举里（先到先留 2000），同一进程两发会各留一半，`--watch` 的 diff 凭空多出删增。靶上 `--many 2050` 实测：识别 2054、报出 2000、两发序列全等，`truncated` 与 `Warnings` 都带总数。
 - **靶子里冒充第三方类型不能用 `file` 修饰**：`file class` 会被编译器改名（同一个靶里的 `FakeEdit` 运行时全名是 `<Program>F14…__FakeEdit`），而值层认网格靠的正是"全名等于 `DevExpress.XtraGrid.GridControl`"，加了 `file` 就永远匹配不上。
 - **`--values` 在 dump 上没加闸也没测**：ClrMD 读堆这条路 dump 本来就给得了（见〈三条采集路〉表），所以刻意不拦，留给 `read-from-dump` 那一发实测；届时注意 dump 里没有活界面树，HWND 配对这一跳给不了。
-- **未验**：候选名里 .NET Framework 那一档是照旧实测登记的，本地没有 Framework 靶，没在活进程上复核；装箱枚举只给底层整数（成员名要读枚举元数据）。
+- **.NET Framework 4.8 这一档已在现网活进程上整体复核过**（2026-12-24，此前只有旧记录）：`text`／`dbNullBits`／`m_array`(int[])／`window`＋`handle`／`parent`／`site`／`dataSource`／`dataMember`／`fEditValue`／`newRecord`／`_table`／`columnCollection`／`_list`／`_items`／`tableName`／`values`／`_columnName`／`_storage` **全部命中并回显**，唯一未命中的是 `ctlhandledirect`（4.8 不走 `windowHandle` 那代，符合预期）。装箱枚举仍只给底层整数（成员名要读枚举元数据）。
+- **两处"提前 return 让槽位不进 `fields`"的静默（只报告，未修）**：① `SiteOf` 在 `site` 字段值为 null 时直接返回，`sitename` 这一档因此永远不出现在 `fields` 里——换一代 BCL 把站点字段改了名，这里不会响（现网 95 个编辑器的 `site` 全为 null，因为那些控件是运行时手工创建、没有站点，与工具无关）；② `MarkMisses` 只覆盖被 `Find` 过的槽位，所以任何"没走到 `Find`"的分支都是同类盲点。判据：**新加读取档时，若某条路径可能不经过 `Find`，要么显式记进 `_looked`，要么在注释里写死为什么不必**。
+- **表与行的类型名是精确匹配，typed DataSet 认不出（未修，现网未出现）**：`ValueReader` 判 `tn == "System.Data.DataTable"`／`== "System.Data.DataRow"`，`DataSourceResolver.HasTable` 同样按全名相等——typed DataSet 的派生表/派生行（`Xxx+DetailsDataTable`）一律不认，而行侧认不出的后果是 `records` 归不了组 ⇒ **`rowCount` 报 0，长得像"确实是空表"**。现网这一发 11 张表全是裸 `DataTable`、都带行，所以没暴露；上别的目标前要按四态改成"认派生类，或显式说这一档没解"。
 
 ### 通用数据源解析（2026-12-24 落地；net10 靶 + 现网 .NET Framework 4.8 活进程两边都实测过）
 - **别假设「控件的 DataSource 就是 DataTable」**。同一条链上实测到的形状：DataTable 直达、DataView（包着 DataTable）、DataSet＋DataMember、`BindingList<T>`、`List<T>`、以及 DX 的懒物化包装。解析按序尝试、命中即停，并把**走过的路径**交出去（`tables[].via`，如 `dataSource→tables[明细B]`、`…→table`、`dataConnection→dataSource`）。
@@ -88,7 +92,8 @@
 
 ### 窗体归属与标题（2026-12-24 实测，回答"这几张表到底是谁的"）
 - **`_parent` 只到"还挂着"的那一层**：`Form.Close()` 会 Dispose，Dispose 时把子控件的 `parent` 清空 ⇒ **关掉的窗体接不回父链**。这时工具的 `owner` 如实退化成"只剩网格自己"，不是解析失败。所以归属只对活着的窗体成立。
-- **窗口标题不靠托管字段**：modern .NET 上 `Control._text` 实测读不出来（槽位命中、`ReadString` 返回 null），统一走系统侧 `GetWindowText`。`hwnd=0` 时返回 null——**这本身就是"窗体已关或从未显示"的信息**，不要当读不到的小毛病。
+- **窗口标题两档都要读，别再"统一走系统侧"**（2026-12-24 改口径）：`ValueReader.TitleOf()` 先 `GetWindowText`（活句柄才是此刻显示的），拿不到再退 `Slot.CtlText = ["text","_text"]`。`.NET Framework 4.8` **兑现**——已关、`hwnd=0` 的窗体照样报出它最后一次设的标题（现网活进程实测）；modern .NET 的 `_text` 字段在但**是空壳**（`Find` 命中、`ReadString` 回 null），标题实存在 `PropertyStore` 属性袋，那侧关掉的窗体仍报不出，要等 `read-binding-member` 那台机器。
+- ⚠ **这条口径当年是怎么错的，值得记住**：原结论「`_text` 读不出来 ⇒ 统一走系统侧」只在 modern .NET 一档上验过，却给两档下了裁决，后果是标题**从没进 `ClrLayout` 槽位表**——既不命中也不报 `(未命中)`，**静默**；紧接着的验收又把"已关窗体标题缺席"记成**通过**，缺口就此固化成设计，本地靶（关窗动作发生在 net10 上）还与那句结论互相印证。**判"窗体已关"从此只认 `Hwnd==0`／`OwnerHasHandle==false`。**
 - **`_meta.values.forms` 把"关窗不释放"变成可数的东西**：顶层窗体（`parent` 为空且派生自 Form）按类型计数，同一类型出现多次就进 `repeatedForms`。**"同一个窗体类型堆上一大堆、且全无句柄"就是可数的复现证据**；能带出标题与句柄的那几张属于还活着的主窗——两类一屏就分得开。
 - **窗体清单是收齐→排序→再截，不是先到先留**：排序键 `Type→Hwnd→SiteName→Text`，截断在排序之后，所以超过 60 个顶层窗体时**先被截掉的是有句柄的活窗体**（Hwnd 非 0 排最后）。要反过来就改排序键，别把截断挪回枚举里——那会让同一进程两发各留一半。判别方法见靶 `--many-forms`（站点名倒序发放）。
 - **多网格共用一张表时 `Owner`/`GridHwnd` 只取排序后第一个网格**（`ValueReader` 的 `ownersMeta` 只在首次见这张表时记）——是现在的字段形状决定的。要靠 owner 链分"哪份结果表属于哪个窗体实例"时先记住这条；拆成按网格各带一份归属要改契约，与"列名指纹"一并做。
@@ -118,7 +123,9 @@
 - `LockCount`：ClrMD 在 CoreCLR 上给不出锁计数，返回 `unchecked((uint)-1)`，实测连正持有 monitor 的线程也一样。按未读处理——字段缺席 ＋ `_meta.unread: clr.lockCount` ＋ 一条 warning；原样输出会显示成 `4294967295`，读起来像"这线程有 42 亿把锁"。`--attach` 模式另加一句"即使取到也不可信"（ClrMD 文档明写不停住就高度不一致）。
 - 每个子系统在 `_meta` 自述覆盖率：位数、Flavor＋版本＋选中的读取档、walker、用时、扫过/命中/丢弃的计数与原因、dac 来源、runId。工具自己没读全必须在输出里响。
 - **不掩码是契约的一部分**：报告里出现的文本就是读到的文本。曾经的 `--redact`（抹窗口文本/UIA 名/编辑器值/单元格，并对日志一起抹）已于 2026-12-24 移除；替代它的是"写文件前人工摘要"这条流程约束（红线词表在记忆，扫描命令也在）。
-- **`SchemaVersion` 守契约，发布后不做破坏性改名；未发布期间的形状变更只在这里记一笔，不跳号**。当前没有 tag、没有任何按旧形状写死的消费方，跳号等于凭空造一条不存在的版本分界。已发生的三处变更（均在 v1 未发布期间）：`_meta.redacted` 随 `--redact` 一起删除；`editors[].siteName` 与 `forms[].siteName` 从"读不到给空串"改成"读不到字段缺席"；`editors[].fieldName` **整列撤掉**、`ValueState` 的 `nofield` 一档随之取消（理由见〈控件的值〉）。**如果哪天发现有旧采集件在外面流通，这三处就是要跳 2 的理由。**
+- **中文不转义（2026-12-24 起）**：`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，窗口标题、界面文字、表格单元格原样出 UTF-8，两前端共用这一处出口。代价三条：文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）、`< > &` 不再转义（把结果 JSON 嵌进 HTML 要自己防）、中文从 6 字符变 3 字节。此前"输出全 ASCII"那条口径作废。
+- ⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`／`_meta.Values.Fields`）。三件套与 README 里写 `gridNotes`、`_meta.values.fields` 那种 camelCase **只是行文简称**——按它去取真 JSON 会取到空。本轮就有人（我）按 camelCase 读自己的采集件，把取到的空当成现场结论。
+- **`SchemaVersion` 守契约，发布后不做破坏性改名；未发布期间的形状变更只在这里记一笔，不跳号**。当前没有 tag、没有任何按旧形状写死的消费方，跳号等于凭空造一条不存在的版本分界。已发生的四处变更（均在 v1 未发布期间）：`_meta.redacted` 随 `--redact` 一起删除；`editors[].siteName` 与 `forms[].siteName` 从"读不到给空串"改成"读不到字段缺席"；`editors[].fieldName` **整列撤掉**、`ValueState` 的 `nofield` 一档随之取消（理由见〈控件的值〉）。`forms[].Text` 与 `tables[].ownerTitle` **语义变宽**——4.8 上已关、无句柄的窗体也能报出标题，所以"标题缺席"不再等于"窗体已关"（判活死改认 `Hwnd==0`／`OwnerHasHandle==false`）。**如果哪天发现有旧采集件在外面流通，这四处就是要跳 2 的理由。**
 - 坐标要成对：句柄链与名字链**等长**、空段用 `?` 占位、以 JSON 数组给出，回溯时逐层并列下钻、两路互校，任一层对不上就停并报第几层，不往下猜。
 - 线程数不能当回归判据（实测同一进程两发之间 5→9）；要看**栈形态**。
 
@@ -136,5 +143,5 @@
 - 共用的说明走 server instructions，不在每个工具描述里复述。
 
 ## 待决问题
-- `LockCount` 在 .NET Framework 目标上到底能不能给出真值：本地只有 net10 靶（全是 -1 哨兵），旧实测在 Framework 上见过 0，但没有"确实持锁"的样本来证伪。**这条没结论前，别把 Framework 上的 0 当"没持锁"下判断。**
+- `LockCount` 的"0"到底能不能读成"没持锁"：**Framework 上能给真值这一半已有现场证据**（2026-12-24 现网 4.8 活进程：某线程报 **1**、其余 0，且 `_meta.unread` 里没有 `clr.lockCount`——不是 -1 哨兵）。仍缺的是一个**已知正持锁**的样本来证伪"0＝没持锁"，本地只有 net10 靶（那上面全是哨兵）。**这条没结论前，别把 Framework 上的 0 当"没持锁"下判断。**
 - `--diff` 与 MCP 的 `diff` 是否共用一个比较器实现。
