@@ -23,7 +23,7 @@
 
 ## Todo
 - [ ] split-core-cli-mcp（#1）: 三层骨架——Core 引擎库 ＋ CLI ＋ MCP ｜ 状态: 在跑
-- [x] resolve-datasource-generic（#2 的延伸）—— complete（改动在工作区，未提交）｜ 网格归属改成通用解析（via/notes/gridNotes），net10 靶六种形状 + 4.8 现网活进程双实测
+- [x] resolve-datasource-generic（#2 的延伸）—— complete（已提交 `897b3c5`）｜ 网格归属改成通用解析（via/notes/gridNotes），net10 靶六种形状 + 4.8 现网活进程双实测
 - [x] read-control-values（#2）—— complete｜ 值层实测见 `progress.md` 2026-12-24 节
 - [ ] wire-list-controls: 把通用解析接到 ComboBox/ListView/TreeList（含 TreeList 自有 list）、补 GridControl 的 mainView→dataController 回退、解包 BindingSource、长列表条数不被列上限截 ｜ 状态: 排队 ｜ Blocked by: read-control-values
 - [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队 ｜ Blocked by: read-control-values
@@ -86,7 +86,7 @@
 ## 下次会话交接
 > 覆盖重写，上限 15 行。写于 2026-12-24：当时为真，动手前先核对分支与未提交改动。
 
-1. **开工第一件事：把通用数据源这一批未提交改动落地**——经用户点头后提交并推送（显式具名 `git add`，别用 `-A`；新文件 `src/WinShutter.Core/DataSourceResolver.cs` 必须带上，改动的 `ClrLayout.cs`/`ValueReader.cs`/`CaptureReport.cs`/靶/中英 README/三件套一起）。远端 tip `df63dcc`。这一批**已全部实测**（见 `progress.md` 2026-12-24 通用解析那节的验证表），拆一个 commit 就够：`值层：网格归属改为通用数据源解析（via/notes/gridNotes）`。
+1. **开工第一件事：没有待落地的改动**——通用数据源这批已提交并推送（远端 tip `897b3c5`；上一批值层 `df63dcc`、`--help` `ddf9d1e`）。动手前先 `git status` 与工作区核对一遍，别信这一行的时效。
 2. 现值全在 `doc/active/progress.md`〈仍然成立〉块；值层的新事实（DBNull 位图、句柄三代、DataGridView 两跳、`Control.Name` 在属性袋、HWND 三种形态）在 `findings.md`〈值层〉一节。
 3. `split-core-cli-mcp`（#1）只等你**逐条认可〈验收标准〉**就能判 complete；真实业务进程那一发仍未闭环，卡在完整性级别——要用户以**管理员**身份跑 x86 产物 `src\WinShutter.Cli\bin\Release\net10.0-windows\win-x86\publish\WinShutter.exe --name <目标> --ui --uia --redact`（**别加 `--arch`**，那是 dump 专用的位数告知，加了会把位数判成不匹配、托管层整层跳过）。
 4. 下一刀候选：`sample-and-diff`（#3，要连续快照 + `diff`）或 `read-from-dump`（#5，把值层接到 dump）；小件 `name-visible-window-filter`、`keep-partial-uia-on-timeout`、`unify-log-emit`。
