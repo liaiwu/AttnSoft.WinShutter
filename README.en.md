@@ -71,6 +71,15 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --red
 > **Always pass `--redact` before publishing or storing**: the value layer is the single biggest concentration of
 > business data (values get masked; column and table names stay, they're structure).
 
+> Grid ownership is **self-evidenced**, never guessed: every table carries `via` (the actual field path walked,
+> e.g. `dataSource→tables[明细B]`, `dataConnection→dataSource→table`) and `notes` (e.g. "the row set is a DataView
+> with a RowFilter — the DataTable holds everything, the screen only a filtered subset"). Grids whose row set
+> can't be resolved are listed one by one in `_meta.values.gridNotes`, **typed** — `nullListSource` (BindingContext
+> missing, typical in dumps), `lazyList` (DX's lazily-materialised wrapper), `typeSource` (the source is a Type,
+> which gets instantiated as an empty list), `objectList` (list of objects: count reported, columns are not on the
+> heap) — and none of them is ever reported as "this table has no rows". `_meta.values.fields` echoes the field
+> name each profile slot actually resolved, with `(未命中)` for slots that were looked up and missed.
+
 > Two common walls: **bitness** — an x86 target needs an x86 build (`dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained`); `--list` tells you which one you're facing. **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.
 
 > A snapshot briefly suspends the target (tens to a few hundred ms). Treat inspecting a production process as a deliberate act.

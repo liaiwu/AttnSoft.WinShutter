@@ -6,6 +6,9 @@
 - **空值两态读法已实测**：值类型列的 DBNull 靠 `DataStorage._dbNullBits` 位图（net10 位图本体是 `BitArray._array:Byte[]`，4.8 是 `m_array:Int32[]`，按元素类型定位宽）；不读位图就会把 NULL 报成 0
 - **读取档命中回显进 `_meta.values.fields`**（靶上 20 个被查槽位中 19 个命中、`ctlhandledirect` 记 `(未命中)`，含 DataGridView 在 modern .NET 的两跳 `<DataConnection>k__BackingField`→`<DataSource>k__BackingField`）；找过没命中的标 `(未命中)`
 - **`--help` 已补**（`--help`/`-h`/`-?`/`/?` → 说明写 stdout、exit 0；参数错仍走 stderr、exit 2）
+- **值层的网格归属已换成通用解析**：不再假设「DataSource 就是 DataTable」，按序试 DataTable／DataView／DataSet＋DataMember／包装对象两跳／对象列表，每张表带 `via`（走过的字段路径）与 `notes`；没解出的网格逐个进 `_meta.values.gridNotes` 并分种（`nullListSource`／`lazyList`／`typeSource`／`objectList`／`unresolved`），**没有一种被报成「表是空的」**（**"通用"现在只在两类网格上兑现**：ComboBox／ListView／TreeList 未接线，另有四条缺口见 `findings.md`〈通用解析层现在还不能说「接完」〉）
+- **Framework 候选名已实测复核**（此前是唯一一条"未验"）：4.8 活进程命中 `dbNullBits`/`m_array`/`newRecord`/`values`/`tableName`/`tables`，与 net10 的带下划线一档并存；未命中只剩 `ctlhandledirect` 与 `listsize`，都符合预期
+- **DataView 的 RowFilter 已进自述**：读到 DataView 就在 `notes` 里说明「DataTable 是全量、界面只是过滤后的子集」并带 `sort` 文本
 - 骨架成型且真跑绿：`AttnSoft.WinShutter.slnx` + `src/{Core,Cli,Mcp}` + `test/{ThreadTarget,CtlTarget,FieldProbe}`，`dotnet build -c Release` **0 警告 0 错误**
 - 逐帧比对基线已建立：同一目标两发，两棵树的节点路径序列与线程栈全等（native 目标 129／277 节点，托管目标 5 线程 29 帧）
 - 两个前端出同一份契约：CLI 与 MCP 的键路径 **96/96 全等**（两棵树全展开时）
@@ -24,7 +27,7 @@
 - 读位数只要 `PROCESS_QUERY_LIMITED_INFORMATION`；管理员目标读得到位数、读不到模块，`managed` 如实缺席不冒充"不是 .NET"
 - 真实业务进程卡在完整性级别（拒绝访问）：要读它得用户以管理员身份跑 x86 产物 `src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/WinShutter.exe`
 - `csc.exe 已退出，代码为 5` 且跨多工程零诊断 ⇒ 先怀疑 Roslyn 共享编译服务，`dotnet build-server shutdown` 后真错才露出来
-- 未验范围：`--dump`、`--attach`、`net48`；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）；值层候选名里 Framework 那一档（照旧实测登记，未在活进程复核）；装箱枚举只给底层整数
+- 未验范围：`--dump`、`--attach`、`net48`；`LockCount` 在 Framework 目标上能否给值（本地没有 Framework 靶）；装箱枚举只给底层整数；`listsize` 在 4.8 未命中（条数仍有 CollectionOf 兜住）
 - 主窗标题**默认明文是有意决定**（用户定）：这些信息在任务栏/窗口上本来就看得见，列出来不算泄漏；红线在入库或贴工单那一刻，那时用 `--redact`（只抹标题）。不为此每次刷警告
 - `--list` 现在拒收 `--ui/--uia/--values/--attach/--dac/--arch`（退出码 2）：`--redact` 被静默忽略就是这么来的，不收又不做事的参数必须报错
 - pid 不存在时不再说"多半是管理员"——先分辨"进程根本不在"与"在但完整性级别更高"，两条出路相反
@@ -204,3 +207,45 @@ dotnet build -c Release
 - 编辑器改成 **收齐 → 排序 → 再截**（原来是堆枚举里"先到先留 2000"），并新增 `_meta.values.editorValuesSeen` 报"识别到多少"（`editors` 是"报出多少"）。靶加 `--many <n>`（默认 0，只在堆上造假编辑器、不进 Controls）→ 实测 `--many 2050`：识别 2054、报出 2000、`truncated` 与 `Warnings` 都带总数、两发编辑器序列与整个值层子树全等；2050 个无句柄控件计入 `editorsNoHandle` 而**不**触发布局告警（审核第 3 条修复的连带验证）。
 - 顺带：`fields` 里 `(未命中)` 现在是 `["(未命中)"]`；`ctlhandledirect` 在 net10 上如实显示未命中（走包装对象那条），所以"19/20"这个数从此有了反例可查。
 - 停靶与编译顺序记一笔：**先 `touch stop.flag` 再 `dotnet build`**。靶进程占着自己的 exe，编译会报 MSB3021/MSB3027 文件锁（本轮就因此白跑了一发旧二进制，看起来"改了没生效"）。
+
+# 2026-12-24 通用数据源解析（网格不再假设「DataSource 就是 DataTable」）
+
+### 做了什么
+- 新增 `DataSourceResolver.cs`：按序尝试 `dataSource`（含 WeakReference 解包 `_target`）→ 包装对象两跳（DataGridView 的形状）→ DataTable／DataView／DataSet＋DataMember → 控制器 `dataController`/`dataAdapter` → `listSource`；每种结局一个名字，见 `findings.md`〈通用数据源解析〉
+- `ClrLayout` 加 12 个槽位（`datamember`/`datacontroller`/`listsource`/`currencymanager`/`weaktarget`/`dataviewtable`/`dataviewsort`/`dataviewfilter`/`datasettables`/`lazylist`/`lazyarray`/`listsize`）＋通用集合展开 `CollectionOf`（数组／ArrayList／`List<T>`／`DataTableCollection` 走同一条，不再每种集合开特例）
+- 契约：`tables[].via`、`tables[].notes`、`_meta.values.gridNotes`；删掉值层自己那套 `GridSourceOf`（通用层取代后它是孤儿）
+- 靶补到 8 个网格、7 张表，覆盖 DataView＋RowFilter＋Sort、DataSet 命中 DataMember、空 DataMember 取 Tables[0]、DataMember 写错、`List<T>`、`BindingList<T>`
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 六工程编译 | 过 ｜ 0 警告 0 错误 | 本轮全部改动（**顺序必须是 停靶 → build → 起靶**，靶占着 exe 时编出来的是旧二进制，本轮我又踩了一次） |
+| 原 DataTable 直读没退化 | 过 ｜ 三方表 `via=dataSource`、样例表 `via=<DataConnection>k__BackingField→<DataSource>k__BackingField`，行列与逐格值仍对 | `DataSourceResolver.Resolve` 的候选顺序 |
+| DataSet＋DataMember 命中 | 过 ｜ `明细B` `via=dataSource→tables[明细B]` | `DataSetTables` 候选名（net10 真名 `_tableCollection`，4.8 是 `tables`） |
+| 空 DataMember 取首表 | 过 ｜ `明细A` `via=dataSource→tables[0]` | 同上 |
+| DataMember 写错不静默 | 过 ｜ gridNotes 给出 `现有：明细A,明细B` 并说明源侧无法区分 | `Classify` 的 DataSet 分支 |
+| DataView 与 RowFilter | 过 ｜ `过滤表` 行 4（全量），notes 明确「界面只是过滤后的子集；Sort="CODE ASC"」 | `DataViewTable`/`DataViewSort`/`DataViewFilter` 槽位 |
+| 对象列表与 BindingList | 过 ｜ `objectList`，分别读到 2 条 / 1 条，不报 0 行也不硬凑列 | `CountOf`（`_size` 或 `CollectionOf`） |
+| 4.8 现网活进程一发 | 过 ｜ runtime Desktop 4.8.10008.0：控件 400、编辑器 69（读到 45）、网格 5 → 表 3 解析成功（含 4×65 表身、一张 737 行查表源），另 2 个报 `objectList`（其一 `BindingList<T>`） | 环境相关，非基线 |
+| Framework 字段名复核 | 过 ｜ 命中 `dbNullBits`/`m_array`(int[])/`newRecord`/`values`/`tableName`/`tables`；未命中只有 `ctlhandledirect`、`listsize` | `ClrLayout.Names` 里无下划线那一档 |
+| 脱敏 | 过 ｜ 编辑器值与单元格全掩、`null` 仍是 `null`、`«不会解»` 保留、假数据 grep 不到 | `RedactInPlace` |
+| 值层两发可比对 | 过 ｜ 同一进程两发全等 | 排序键（表名→地址、网格标签、fields 键名） |
+| 两前端同构 | 过 ｜ 键路径 90/90 全等（新增 via/notes/gridNotes 三键） | `CaptureJson`／契约 |
+| `--help` 与参数拒收 | 过 ｜ exit 0／2 | `Cli/Program.cs` |
+
+### 过程记录（两条都是我自己造的）
+- **工具缓存竞态**：一次 Edit 报成功、随后 Grep 与 Read 显示旧内容、再 Edit 又找不到原文。用 `git diff` 直接读盘才看清"其实已经落了"。教训：这个工作区里判断文件状态只认 `git diff`/编译结果，别信单次 Read 的回显。
+- **`dotnet build` 放在停靶之前**，导致"改了没生效"的假象一次（靶占着自己的 exe，MSB3021/MSB3027）。已在〈复跑〉段写死顺序，仍然踩了——下次把 `touch stop.flag` 与 build 写成同一条命令的前半段。
+- 红线：现网那一发的输出里会出现内部框架与程序集的类型名（属于工具读到的事实，走 stdout 没问题），**一律不写进仓库文件**，文档里改成"现网目标／内部派生的网格控件"这种中性说法。
+
+### 同日第二次外部审核：又改掉 4 处（都在工作区，随这批一起提交）
+
+1. **`gridsUnresolved` 与 `gridNotes` 会不一致**：`tables` 里查不到解析地址那条分支漏了计数；`gridNotes` 又用 `Contains` 去重，两个同类同站点的网格未解析时会少一条——与契约注释里"等于 GridNotes 条数"矛盾。已补计数、逐网格写入，并在输出前按 Ordinal 排序（堆枚举顺序不能再影响两发的可比对）。
+2. **空的 `BindingList<T>`／`List<T>` 会被报成"条数读不出"**：`CountOf` 原来要求 `CollectionOf(...).Count > 0`，0 个元素就掉回 -1；"确实是空"与"读不出"是两回事。已改成认得出集合字段就返回元素数（0 合法），且 `count == -1` 时不再输出"读到 -1 条"这种话。**这条当时只有代码没有测试，我补了靶形 `dxEmptyList`（空 List\<PocoRow\>）才算验上**：现在报「读到 0 条」。
+3. **同一张表被多个网格指向时 `notes` 只留第一条**：`srcNotes` 改成累加去重的列表，`BuildTable` 收完整列表；`grids` 排序补上 Path/Note 二级 tie-break。
+4. 清掉删除 `GridSourceOf` 后残留的过时 XML 注释。
+
+**我复测**：0 警告 0 错误；靶 9 网格 → `gridsUnresolved=4` 与 `gridNotes` 条数一致、且已按 Ordinal 排好；条数分别 0／1／2，DataMember 写错那条不带条数；表 5/7。
+审核方另提到曾把 DataView 的 `rowFilter` 判断误改成按字符串读、随即回退——实测 `_rowFilter` 是 `System.Data.IFilter` 对象（不是串），"非空即设了过滤"才是对的判据，`过滤表` 的 note 已恢复。
+
+**下一批必须做的四条**已写进 `findings.md`〈通用解析层现在还不能说「接完」〉：GridControl 缺 `mainView→dataController` 一跳、`BindingSource` 未解包、ComboBox/ListView/TreeList 未接线（含 TreeList 自有 `list`）、无计数字段的长列表条数会被列上限截到 300。

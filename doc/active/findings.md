@@ -68,6 +68,23 @@
 - **`--values` 在 dump 上没加闸也没测**：ClrMD 读堆这条路 dump 本来就给得了（见〈三条采集路〉表），所以刻意不拦，留给 `read-from-dump` 那一发实测；届时注意 dump 里没有活界面树，HWND 配对这一跳给不了。
 - **未验**：候选名里 .NET Framework 那一档是照旧实测登记的，本地没有 Framework 靶，没在活进程上复核；装箱枚举只给底层整数（成员名要读枚举元数据）。
 
+### 通用数据源解析（2026-12-24 落地；net10 靶 + 现网 .NET Framework 4.8 活进程两边都实测过）
+- **别假设「控件的 DataSource 就是 DataTable」**。同一条链上实测到的形状：DataTable 直达、DataView（包着 DataTable）、DataSet＋DataMember、`BindingList<T>`、`List<T>`、以及 DX 的懒物化包装。解析按序尝试、命中即停，并把**走过的路径**交出去（`tables[].via`，如 `dataSource→tables[明细B]`、`…→table`、`dataConnection→dataSource`）。
+- **DataGridView 在 modern .NET 要两跳**（`dataConnection` 包装对象里才是 `dataSource`），DevExpress 的网格一跳直达。靶里两种同时在场，所以 `gridsource` 实测出两个命中名。
+- **DataView 的 RowFilter 让「行数」变成两件事**：DataTable 里是全量，界面上只是过滤后的子集。读到 DataView 必须写进 `tables[].notes` 并带上 `sort` 文本，否则行数会被当成"界面上有几行"。
+- **四种「看着空、其实不是空」各有名字**（进 `_meta.values.gridNotes`，绝不报成 0 行）：`nullListSource`（listSource 与 currencyManager 同时为空＝BindingContext 缺失，dump 与句柄未创建的控件必然如此）、`lazyList`（DX 的包装列表没被随机访问过，本体是 null）、`typeSource`（数据源是个 Type，源侧会现造一个空 `List<T>`，是货真价实的假空表）、`objectList`（自定义对象列表：有行、报得出条数，但「列」不是堆上现成的表）。
+- **`ds.Tables["写错的名字"]` 返回 null 且不抛异常**——「DataMember 打错」与「表本来就空」在源侧完全一样，只能由工具把现有表名摊出来让人判。
+- **Framework 与 modern .NET 的 ADO/BCL 私有字段名，两档都实测过了**（此前 Framework 只有旧记录）：4.8＝`dbNullBits` / `m_array`(int[]) / `newRecord` / `values` / `tableName` / `tables`；net10＝`_dbNullBits` / `_array`(Byte[]) / `_newRecord` / `_values` / `_tableName` / `_tableCollection`。位图字宽按数组元素类型定（32 位一字 vs 8 位一字），这条两边都成立。
+- **DevExpress 侧实测**：4.8 活进程里 `DataControllerBase.listSource:IList`、`BaseGridController.dataSource`/`dataMember`、`CurrencyDataController.bindingContext`/`currencyManager`、视图上的 `dataController` 都在，类链与 2026.x 源码一致；源码里列表框（ListBox 家族）与网格共用同一个控制器基类，所以 ComboBox/ListBox 走同一条路。但这些名字**只在这两个版本上证过**（一个源码树 + 一台活进程），换版本仍以 `fields` 的命中回显为准，别把它当唯一档写死。
+- **`fields` 现在能证伪了**：找过而没命中的槽位显式给 `["(未命中)"]`（4.8 那一发只有 `ctlhandledirect` 与 `listsize` 未命中，都符合预期），没用上的槽位不出现。上一轮「19 个槽位全命中」这句话本身为真，却被当成了 miss 路径也在工作——自述机制必须正反两条都验。
+- **现网那一发的实测口径**：控件 400、编辑器 69（读到值 45）、网格 5 → 3 张表解析成功（含 4×65 的表身与一张 737 行的查表源）、2 个报 `objectList`（其一是 `BindingList<T>`）。这些数字只属于那一次那一版，不当基线。
+
+### 通用解析层现在还不能说「接完」——四条明确缺口
+- **GridControl 的控制器回退链缺中间一跳**：`dataController` 声明在 `BaseView` 上，而解析器目前只在控件自身的类型链上找 `dataController`/`dataAdapter`——GridControl 要经 `mainView` 才到视图。现网那一发因为 `dataSource` 直连所以没暴露这个洞，但 `dataSource` 为空或异形时，网格的控制器回退根本走不通。
+- **`BindingSource` 没解包**：它既不是 DataTable/DataView 也不是 DataSet，会掉进 `objectList` 只报条数；现场若用 `BindingSource` 绑表，就看不到表数据。应顺它的 `dataSource`/`dataMember` 再跳一层。
+- **「通用」目前只在网格上兑现**：扫描入口仍只认 GridControl 与 DataGridView 两类基类，ComboBox／ListView／TreeList 都没接线，TreeList 的自有行集合（不走 DX 控制器、落自己的 `list`）也没建模。源码已经证明这些控件共用同一个控制器基类，所以缺的是接线与靶形，不是设计。
+- **条数会被列上限截到 300**：`CountOf` 在没有 `_size` 时退化为遍历集合元素，而那条路共用列上限（300），所以超过 300 条且没有计数字段的 `BindingList` 会报成「300 条」。要么给它单独上限，要么这种情况输出「≥300」而不是「300」。
+
 ## 输出契约
 - **四态必须长得不一样：真值 / 空串 / 未读 / 不适用。** 没去取＝`unread` 或字段缺席＋`_meta` 记一笔；取了确认是空＝`""`；该模式给不了＝`notApplicable`。**绝不让"没读"伪装成"空"。**
 - `LockCount`：ClrMD 在 CoreCLR 上给不出锁计数，返回 `unchecked((uint)-1)`，实测连正持有 monitor 的线程也一样。按未读处理——字段缺席 ＋ `_meta.unread: clr.lockCount` ＋ 一条 warning；原样输出会显示成 `4294967295`，读起来像"这线程有 42 亿把锁"。`--attach` 模式另加一句"即使取到也不可信"（ClrMD 文档明写不停住就高度不一致）。

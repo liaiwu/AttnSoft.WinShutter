@@ -19,7 +19,8 @@ internal sealed class ClrLayout
     {
         CtlSite, SiteName, CtlHandleDirect, CtlHandleWrap, HandleInWrap,
         EditValue, FieldName,
-        GridSource, GridWrap,
+        GridSource, GridWrap, DataMember, DataController, ListSource, CurrencyManager,
+        WeakTarget, DataViewTable, DataViewSort, DataViewFilter, DataSetTables, LazyList, LazyArray, ListSize,
         TableName, TableColumns, ColList, ListItems, ColName, ColStorage, StorageValues,
         RowTable, RowRecord, BitsMap, BitsData,
     }
@@ -42,6 +43,26 @@ internal sealed class ClrLayout
         [Slot.FieldName] = ["<FieldName>k__BackingField", "FieldName", "fieldName", "_fieldName"],
         [Slot.GridSource] = ["dataSource", "_dataSource", "dataSourceValue", "<DataSource>k__BackingField"],
         [Slot.GridWrap] = ["<DataConnection>k__BackingField", "dataConnection", "_dataConnection"],
+        // ↓ 通用数据源这几档在 .NET Framework 4.8 活进程上钉过（runtime=Desktop 4.8.10008.0）：
+        // CurrencyDataController 的基类链上确实有 listSource:IList；BaseGridController 上有 dataSource/dataMember；
+        // 视图上有 dataController。列表框（ListBox/ComboBox 家族）的适配器同基类，字段叫 dataAdapter。
+        // 这只证明了一个版本——上线别处仍要看 _meta.values.fields 有没有 (未命中)。
+        [Slot.DataMember] = ["dataMember", "_dataMember"],
+        [Slot.DataController] = ["dataController", "dataAdapter"],
+        [Slot.ListSource] = ["listSource", "_listSource"],
+        [Slot.CurrencyManager] = ["currencyManager", "_currencyManager", "<CurrencyManager>k__BackingField"],
+        // GridControl.dataSource 允许是 WeakReference：属性 getter 会解包，按字段读不会
+        [Slot.WeakTarget] = ["_target", "target"],
+        // 行集合常是 DataView 包着 DataTable；rowFilter 在场就说明界面上只是过滤后的子集
+        [Slot.DataViewTable] = ["table", "_table"],
+        [Slot.DataViewSort] = ["sort", "_sort"],
+        [Slot.DataViewFilter] = ["rowFilter", "_rowFilter"],
+        // DataSet 里的表集合：4.8 叫 tables，net10 实测叫 _tableCollection（FieldProbe 钉的）
+        [Slot.DataSetTables] = ["_tableCollection", "tableCollection", "tables", "_tables"],
+        // DX 的 ListIEnumerable／ListIDictionary：本体懒物化，null 不等于空表
+        [Slot.LazyList] = ["list", "_list"],
+        [Slot.LazyArray] = ["array", "_array"],
+        [Slot.ListSize] = ["_size", "size"],
         [Slot.TableName] = ["tableName", "_tableName"],
         [Slot.TableColumns] = ["columnCollection", "_columnCollection"],
         [Slot.ColList] = ["_list", "columns", "_columns", "list", "innerList"],
@@ -88,6 +109,43 @@ internal sealed class ClrLayout
     }
 
     private static string Key(Slot s) => s.ToString().ToLowerInvariant();
+
+    /// <summary>
+    /// 把"集合对象"展开成元素：数组直取；否则顺 ColList（ArrayList 的 _list、List&lt;T&gt; 的 _columns…）
+    /// 与 ListItems（_items）逐层往下，最多三层。DataColumnCollection、DataTableCollection、List&lt;T&gt;、
+    /// ArrayList 都走这一条，不必每种集合开一个特例。
+    /// </summary>
+    public List<ClrObject> CollectionOf(ClrObject coll)
+    {
+        List<ClrObject> outList = [];
+        Collect(coll, outList, 0);
+        return outList;
+    }
+
+    private void Collect(ClrObject o, List<ClrObject> into, int depth)
+    {
+        if (o.IsNull || o.Type is null || depth > 3 || into.Count >= EngineLimits.MaxColumns) return;
+        if (o.IsArray)
+        {
+            ClrArray arr = o.AsArray();
+            for (int i = 0; i < arr.Length; i++)
+            {
+                ClrObject e = arr.GetObjectValue(i);
+                if (!e.IsNull) into.Add(e);
+            }
+            return;
+        }
+        foreach (Slot slot in new[] { Slot.ColList, Slot.ListItems })
+        {
+            if (Find(slot, o.Type) is not ClrInstanceField f) continue;
+            ClrObject inner;
+            try { inner = f.ReadObject(o.Address, false); } catch { continue; }
+            if (inner.IsNull) continue;
+            int before = into.Count;
+            Collect(inner, into, depth + 1);
+            if (into.Count > before) return;
+        }
+    }
 
     /// <summary>沿基类链按候选名找实例字段（先派生后基类）。命中即记档；找不到返回 null。</summary>
     public ClrInstanceField? Find(Slot slot, ClrType? t)

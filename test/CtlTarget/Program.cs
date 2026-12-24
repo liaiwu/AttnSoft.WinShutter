@@ -24,6 +24,14 @@
 //     `CtlTarget.exe --many 2050`（默认 0）再多加 2050 个只存在于堆上的假编辑器（不进 Controls，别把两棵树撑爆），
 //       用来验"收齐→排序→再截"：期望 editors 恰 2000 条、editorValuesSeen 仍是 2054、truncated 带总数，
 //       且同一进程两发的编辑器序列完全相同（截断若跟着堆枚举顺序走，这条就会翻）。
+//     通用数据源形状（网格共 8 个、表 7 张）的期望：
+//       "过滤表"  ← gridDV：数据源是 DataView，rowcount 必须是 **4（DataTable 全量）**而不是界面上的 2，
+//                   且 notes 里要出现「设了 RowFilter…界面只是过滤后的子集」与 Sort="CODE ASC"
+//       "明细B"    ← dxMember：via 含 `tables[明细B]`（DataSet 按 DataMember 命中）
+//       "明细A"    ← dxFirst ：via 含 `tables[0]`（DataMember 留空，按源侧语义取首表）
+//       dxWrong（dataMember="没这张表"）→ 不出表，进 gridNotes，且必须把现有表名摊出来
+//       dxPoco / dxBind → 不出表，进 gridNotes 且 kind=objectList，条数分别为 2 与 1（不许报 0 行）
+//       dxEmptyList → 同样 kind=objectList，但条数必须是 **0**（确实是空），不能报成"条数读不出"
 //     另有两张**没有任何网格指向**的表（查表源/缓存表形状），值层不该报它们，只在计数里出现：
 //       "速查表" 2 行 × 2 列；"缓存表" 0 行 × 1 列（0 行要读成"确实是空表"，不是没读到）
 //
@@ -86,6 +94,44 @@ dxTable.Rows.Add("A-1001", 1);
 dxTable.Rows.Add("B-2002", 2);
 DevExpress.XtraGrid.GridControl dxGrid = new() { dataSource = dxTable };
 
+// ---- 通用数据源的其余形状：每一种都对着值层解析器的一条分支与一个"假空"陷阱 ----
+// DataView：界面上只有过滤后的 2 行，DataTable 里是 4 行——值层必须把这件事说出来，
+// 否则读出的 rowCount=4 会被当成"界面有 4 行"，或者反过来被当成数据错了。
+DataTable filterTbl = new("过滤表");
+filterTbl.Columns.Add("CODE", typeof(string));
+filterTbl.Columns.Add("QTY", typeof(int));
+filterTbl.Rows.Add("F-01", 5);
+filterTbl.Rows.Add("F-02", 0);
+filterTbl.Rows.Add("F-03", 7);
+filterTbl.Rows.Add("F-04", 0);
+DataView dv = new(filterTbl) { RowFilter = "QTY > 0", Sort = "CODE ASC" };
+DataGridView gridDV = new() { Name = "gridDV", DataSource = dv, Width = 8, Height = 8 };
+form.Controls.Add(gridDV);
+
+// DataSet：同一份源配三种 DataMember——命中、留空取首表、名字写错（源侧返回 null 不抛异常，
+// 所以"写错"和"空表"在数据侧长得一样，只能由工具把现有表名摊出来）
+DataSet ds = new("业务集");
+DataTable aTbl = ds.Tables.Add("明细A");
+aTbl.Columns.Add("K", typeof(string));
+aTbl.Rows.Add("A-1");
+DataTable bTbl = ds.Tables.Add("明细B");
+bTbl.Columns.Add("K", typeof(string));
+bTbl.Rows.Add("B-1");
+bTbl.Rows.Add("B-2");
+DevExpress.XtraGrid.GridControl dxMember = new() { dataSource = ds, dataMember = "明细B" };
+DevExpress.XtraGrid.GridControl dxFirst = new() { dataSource = ds };
+DevExpress.XtraGrid.GridControl dxWrong = new() { dataSource = ds, dataMember = "没这张表" };
+
+// 对象列表与 BindingList：有行是事实，但"列"不是堆上现成的表——值层只能报形状与条数
+List<PocoRow> poco = [new("P-1", 3), new("P-2", 4)];
+BindingList<PocoRow> blist = [new("Q-1", 9)];
+DevExpress.XtraGrid.GridControl dxPoco = new() { dataSource = poco };
+DevExpress.XtraGrid.GridControl dxBind = new() { dataSource = blist };
+
+// 空列表：条数必须是 0（"确实是空"），不能因为 0 就掉回"条数读不出"——这两种结局对使用者是两回事
+List<PocoRow> pocoEmpty = [];
+DevExpress.XtraGrid.GridControl dxEmptyList = new() { dataSource = pocoEmpty };
+
 // 两张没有网格指向的表：值层只报"有网格指向"的，它们进计数、不进 Tables（现实里这类表成把存在，全打出来淹掉结果）
 DataTable lookup = new("速查表");
 lookup.Columns.Add("K", typeof(string));
@@ -96,7 +142,7 @@ DataTable empty = new("缓存表");
 empty.Columns.Add("ID", typeof(int));
 // 不挂到任何控件上，但要有个活的引用根（挂 form.Tag）——不然 Release 下 JIT 认为它们已死，
 // 快照时这两张表可能早回收了，"没扫到"就变成假通过。
-List<object> roots = [lookup, empty, dxGrid, dxTable];
+List<object> roots = [lookup, empty, dxGrid, dxTable, filterTbl, dv, ds, aTbl, bTbl, dxMember, dxFirst, dxWrong, dxPoco, dxBind, dxEmptyList, poco, blist, pocoEmpty];
 form.Tag = roots;
 
 // ---- 可选：`--many <n>` 批量造假编辑器，验截断是不是确定的 ----
@@ -150,12 +196,18 @@ namespace DevExpress.XtraGrid
     // 而值层认网格靠的正是"全名等于 DevExpress.XtraGrid.GridControl"这条。
     class GridControl : Control
     {
+        // 字段名照真 DevExpress 的 GridControl 抄：显式命名字段，不是 auto-property（没有 k__BackingField），
+        // 值层沿基类链按候选名找的就是这两个。
         public object? dataSource;
+        public string? dataMember;
     }
 }
 
 /// <summary>刻意把字段名起成跟 DevExpress BaseEdit 一样的 `fEditValue`，用来验字段查找与装箱取值；
 /// `FieldName` 也照抄 IDbEdit 的 auto-property 形状（ClrMD 里看到的是 &lt;FieldName&gt;k__BackingField）。</summary>
+/// <summary>对象列表的行形状：值层看得见"有 2 条"，但它的"列"不是堆上现成的表，只能报形状与条数。</summary>
+record PocoRow(string Code, int Qty);
+
 file class FakeEdit : TextBox
 {
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]

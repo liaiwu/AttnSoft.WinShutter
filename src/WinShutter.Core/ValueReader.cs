@@ -34,7 +34,9 @@ internal static class ValueReader
         Dictionary<ulong, string> tables = [];                 // DataTable 地址 → 表名
         Dictionary<ulong, HashSet<int>> records = [];          // DataTable 地址 → 堆上 DataRow 的 record 号
         Dictionary<ulong, List<string>> owners = [];           // DataTable 地址 → 指向它的网格
-        List<(string Label, ulong Source)> grids = [];
+        Dictionary<ulong, string> vias = [];                   // DataTable 地址 → 解析路径
+        Dictionary<ulong, List<string>> srcNotes = [];          // DataTable 地址 → 解析时发现的注意事项
+        List<(string Label, ulong Source, string Path, string? Note)> grids = [];
         List<EditorInfo> editors = [];
         ClrType? sampleControl = null;
         bool warnedLayout = false;   // 每种"布局不认识"的事一发只响一次（不能是 static：MCP host 会连着采好几发）
@@ -53,9 +55,19 @@ internal static class ValueReader
                 if (GridBases.Any(g => lay.DerivesFrom(t, g)))
                 {
                     vm.GridsFound++;
-                    ulong src = GridSourceOf(lay, obj, out string why);
-                    if (src == 0) { vm.GridsUnresolved++; Log.Debug("网格 {Type} 没读到数据源：{Why}", tn, why); }
-                    else grids.Add((SiteLabel(lay, obj, t), src));
+                    // 通用解析，不再假设"DataSource 本身就是 DataTable"：4.8 活进程实测行集合是 DataView 包着表，
+                    // 也可能是 DataSet＋DataMember、BindingList，或 DX 的懒物化包装——形状不同、能不能给行也不同，
+                    // 每种结局都必须有自己的名字，不能让"没读到"混进"这表没行"。
+                    DataSourceResolver.Resolution res = DataSourceResolver.Resolve(lay, obj);
+                    string label = SiteLabel(lay, obj, t);
+                    if (res.HasTable) grids.Add((label, res.Table.Address, res.Via, res.Note));
+                    else
+                    {
+                        vm.GridsUnresolved++;   // 计数与 GridNotes 条数一致，让人一眼扫过也能看出有几个没解出来
+                        string g = $"{tn} 站点名={label} → {res.Kind}（路径 {res.Via}）" + (res.Note is null ? "" : "：" + res.Note);
+                        vm.GridNotes.Add(g);
+                        Log.Debug(g);
+                    }
                 }
 
                 ClrInstanceField? evF = lay.Find(ClrLayout.Slot.EditValue, t);
@@ -163,13 +175,31 @@ internal static class ValueReader
         grids.Sort((a, b) =>
         {
             int c = string.CompareOrdinal(a.Label, b.Label);
-            return c != 0 ? c : a.Source.CompareTo(b.Source);
+            if (c != 0) return c;
+            c = a.Source.CompareTo(b.Source);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.Path, b.Path);
+            return c != 0 ? c : string.CompareOrdinal(a.Note, b.Note);
         });
-        foreach ((string label, ulong src) in grids)
+        foreach ((string label, ulong src, string path, string? note) in grids)
         {
-            if (!tables.TryGetValue(src, out string? name)) { vm.GridsUnresolved++; Log.Debug("网格 {Label} 的数据源 0x{Addr:x} 不是 DataTable（堆上表 {Seen} 张）", label, src, tables.Count); continue; }
+            if (!tables.TryGetValue(src, out string? name))
+            {
+                vm.GridsUnresolved++;
+                string g = $"{label} → 解析到的表对象 0x{src:x} 不在本趟扫到的 DataTable 里（堆上表 {tables.Count} 张）";
+                vm.GridNotes.Add(g);
+                Log.Debug(g);
+                continue;
+            }
             if (!owners.TryGetValue(src, out List<string>? list)) owners[src] = list = [];
             if (!list.Contains(label)) list.Add(label);
+            if (!vias.ContainsKey(src)) vias[src] = path;
+            else if (!vias[src].Contains(path, StringComparison.Ordinal)) vias[src] += " | " + path;
+            if (note is not null)
+            {
+                if (!srcNotes.TryGetValue(src, out List<string>? nl)) srcNotes[src] = nl = [];
+                if (!nl.Contains(note)) nl.Add(note);
+            }
         }
         List<TableInfo> outTables = [];
         foreach ((ulong addr, List<string> gridLabels) in owners
@@ -179,16 +209,19 @@ internal static class ValueReader
             if (outTables.Count >= EngineLimits.MaxTables) { Cut(vm, $"表只报前 {EngineLimits.MaxTables} 张（堆上共 {tables.Count} 张）"); break; }
             gridLabels.Sort(StringComparer.Ordinal);
             outTables.Add(BuildTable(lay, rt, addr, tables[addr], gridLabels,
-                                     records.GetValueOrDefault(addr, []), vm));
+                                     records.GetValueOrDefault(addr, []), vm,
+                                     vias.GetValueOrDefault(addr, "(未知路径)"),
+                                     srcNotes.GetValueOrDefault(addr)));
         }
         r.Tables = outTables;
 
         // MarkMisses 必须在所有 Find（包括建表时的列/存储槽位）之后跑，否则建表阶段的 miss 不会进 fields。
         lay.MarkMisses();
-        // 字典序列化顺序＝插入顺序，而插入顺序跟着堆枚举走：按槽位名排死，两发 diff 才稳定。
+        // 字典/list 顺序按堆枚举走会漂：fields 按槽位名、gridNotes 按文本排死，两发 diff 才稳定。
         vm.Fields = lay.Hit
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
+        vm.GridNotes.Sort(StringComparer.Ordinal);
         vm.Editors = editors.Count;
         vm.Tables = outTables.Count;
         r.Meta.Values = vm;
@@ -215,33 +248,6 @@ internal static class ValueReader
         if (!vm.Truncated.Contains(what)) vm.Truncated.Add(what);
     }
 
-    /// <summary>网格的数据源地址：先找直达字段（DevExpress 那条），没有再走包装对象一跳（DataGridView 在 modern .NET 的形状）。
-    /// todo(claude): DataSource 指向 DataSet／BindingList 时还要顺 DataMember 才选得出表，这里不猜、按未解析计。</summary>
-    private static ulong GridSourceOf(ClrLayout lay, ClrObject grid, out string why)
-    {
-        why = "";
-        if (lay.Find(ClrLayout.Slot.GridSource, grid.Type) is ClrInstanceField dsF)
-        {
-            try { return dsF.ReadObject(grid.Address, false).Address; }
-            catch (Exception e) { why = e.GetType().Name; return 0; }
-        }
-        if (lay.Find(ClrLayout.Slot.GridWrap, grid.Type) is not ClrInstanceField wrapF)
-        {
-            why = $"字段链上既没有数据源字段也没有包装对象（真实字段：{ClrLayout.FieldNames(grid.Type, 20)}）";
-            return 0;
-        }
-        ClrObject wrap;
-        try { wrap = wrapF.ReadObject(grid.Address, false); } catch (Exception e) { why = $"{wrapF.Name} 读不出:{e.GetType().Name}"; return 0; }
-        if (wrap.IsNull) { why = $"{wrapF.Name} 为空"; return 0; }
-        if (lay.Find(ClrLayout.Slot.GridSource, wrap.Type) is not ClrInstanceField innerF)
-        {
-            why = $"{wrap.Type?.Name} 里没有数据源字段（真实字段：{ClrLayout.FieldNames(wrap.Type, 20)}）";
-            return 0;
-        }
-        try { return innerF.ReadObject(wrap.Address, false).Address; }
-        catch (Exception e) { why = $"{wrap.Type?.Name}.{innerF.Name} 读不出:{e.GetType().Name}"; return 0; }
-    }
-
     /// <summary>网格标签：优先站点名（设计期真名），没有就用类型名——归属这一跳必须能被使用者核对。</summary>
     private static string SiteLabel(ClrLayout lay, ClrObject obj, ClrType? t)
     {
@@ -260,9 +266,14 @@ internal static class ValueReader
 
     /// <summary>一张表：列（名与存储数组的元素类型）+ 行（按 record 升序）+ 这表归属哪个网格。</summary>
     private static TableInfo BuildTable(ClrLayout lay, ClrRuntime rt, ulong addr, string name,
-                                        List<string> gridLabels, HashSet<int> recs, ValuesMeta vm)
+                                        List<string> gridLabels, HashSet<int> recs, ValuesMeta vm,
+                                        string path, List<string>? notes)
     {
-        TableInfo ti = new() { Name = name, Grids = gridLabels, RowCount = recs.Count };
+        TableInfo ti = new()
+        {
+            Name = name, Grids = gridLabels, RowCount = recs.Count, Via = path,
+            Notes = [.. notes ?? []],
+        };
         List<ClrObject> storages = [];
         ClrObject tobj = rt.Heap.GetObject(addr);
         foreach (ClrObject col in Columns(lay, tobj))

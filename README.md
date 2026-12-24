@@ -69,6 +69,12 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia --red
 > `unsupported`（这一档不会解它的类型）／`nofield`／`unread`，别把"没读到"当"空"。
 > **要外发或入库务必带 `--redact`**：值层是业务数据最大的一处（抹值、留列名与表名这些结构）。
 
+> 网格归属是**自证**的，不靠猜：每张表带 `via`（实际走过的字段路径，如 `dataSource→tables[明细B]`、
+> `dataConnection→dataSource→table`）与 `notes`（例："行集合是 DataView 且设了 RowFilter，DataTable 是全量、界面只是子集"）。
+> 解析不出行集合的网格逐个进 `_meta.values.gridNotes` 并**分种**——`nullListSource`（BindingContext 缺失，dump 上常见）、
+> `lazyList`（DX 的懒物化包装）、`typeSource`（源是个 Type，会现造空表）、`objectList`（对象列表，报条数不报列）——
+> **没有一种会伪装成「这表没行」**。`_meta.values.fields` 则回显每个字段档实际用的名字，找过而没命中的标 `(未命中)`。
+
 > 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64，x86 目标要 `dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained` 出一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
 
 > 快照会短暂挂起目标（几十到几百毫秒）。把透视生产进程当成一个需要刻意为之的动作。

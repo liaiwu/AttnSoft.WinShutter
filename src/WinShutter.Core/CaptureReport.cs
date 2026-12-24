@@ -97,6 +97,11 @@ public sealed class TableInfo
     public List<List<string?>> Rows { get; set; } = [];
     /// <summary>这张表里没读到/不会解的东西，一条一句。</summary>
     public List<string> Unread { get; set; } = [];
+    /// <summary>这张表是怎么被认出来的：走过的字段路径，例 <c>dataSource</c>、<c>dataSource→table</c>、
+    /// <c>dataController→listSource</c>。多个网格指向同一张表时并列。归属与形状全靠它自证，不靠猜。</summary>
+    public string? Via { get; set; }
+    /// <summary>解析时发现的注意事项，例如"行集合是 DataView 且设了 RowFilter：DataTable 是全量、界面只是子集"。</summary>
+    public List<string>? Notes { get; set; }
 }
 
 public sealed class ColumnInfo
@@ -121,8 +126,13 @@ public sealed class ValuesMeta
     /// <summary>没有原生句柄的编辑器数——这些在 UIA／Win32 树里本来就不出现，配对配不上不是 bug。</summary>
     public int EditorsNoHandle { get; set; }
     public int GridsFound { get; set; }
-    /// <summary>认出来了但没读到数据源、或数据源不是 DataTable 的网格数（原因在 Debug 日志）。</summary>
+    /// <summary>没解析出 DataTable 的网格数（等于 <see cref="GridNotes"/> 的条数）。</summary>
     public int GridsUnresolved { get; set; }
+    /// <summary>每个没解析出的网格一条，写明控件类型、站点名、结局与路径与原因。
+    /// 结局分种：<c>nullListSource</c>（BindingContext 缺失，不代表没行）、<c>lazyList</c>（DX 的懒物化包装还没物化）、
+    /// <c>typeSource</c>（数据源是个 Type，源侧会现造空表，是假空）、<c>objectList</c>（自定义对象列表，本档不读它的字段值）、
+    /// <c>unresolved</c>（连形状都没认出来）。<b>这些都不是"表是空的"。</b></summary>
+    public List<string> GridNotes { get; set; } = [];
     /// <summary>堆上 DataTable 总数（含没人指向的查表源/缓存表——它们只进这个计数，不出细节）。</summary>
     public int TablesSeen { get; set; }
     public int Tables { get; set; }

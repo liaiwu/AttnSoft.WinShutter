@@ -23,7 +23,9 @@
 
 ## Todo
 - [ ] split-core-cli-mcp（#1）: 三层骨架——Core 引擎库 ＋ CLI ＋ MCP ｜ 状态: 在跑
-- [x] read-control-values（#2）—— complete（改动在工作区，未提交）｜ 值层实测见 `progress.md` 2026-12-24 节
+- [x] resolve-datasource-generic（#2 的延伸）—— complete（改动在工作区，未提交）｜ 网格归属改成通用解析（via/notes/gridNotes），net10 靶六种形状 + 4.8 现网活进程双实测
+- [x] read-control-values（#2）—— complete｜ 值层实测见 `progress.md` 2026-12-24 节
+- [ ] wire-list-controls: 把通用解析接到 ComboBox/ListView/TreeList（含 TreeList 自有 list）、补 GridControl 的 mainView→dataController 回退、解包 BindingSource、长列表条数不被列上限截 ｜ 状态: 排队 ｜ Blocked by: read-control-values
 - [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队 ｜ Blocked by: read-control-values
 - [ ] dual-bitness-release（#4）: x86/x64 自包含发布 ＋ 位数 launcher ＋ golden 回归 ｜ 状态: 排队 ｜ Blocked by: split-core-cli-mcp
 - [ ] read-from-dump（#5）: 值层接到 dump ｜ 状态: 排队 ｜ Blocked by: read-control-values
@@ -84,11 +86,11 @@
 ## 下次会话交接
 > 覆盖重写，上限 15 行。写于 2026-12-24：当时为真，动手前先核对分支与未提交改动。
 
-1. **开工第一件事：把值层这批未提交改动落地**——经用户点头后按主题拆分提交，用**显式具名 `git add`**（别用 `git add -A`；务必带上两个新文件 `src/WinShutter.Core/ClrLayout.cs`、`src/WinShutter.Core/ValueReader.cs`，漏了就编不过）→ 提交 → 推送。远端 tip `34f089b`；这批内容：`--help` 四种写法、值层（`--values`/MCP `values`：编辑器值 + 网格数据表 + `_meta.values` 读取档自述）、`CtlTarget` 的假网格、中英 README 与三件套同步。全部实测见 `progress.md` 2026-12-24 节的验证表。
+1. **开工第一件事：把通用数据源这一批未提交改动落地**——经用户点头后提交并推送（显式具名 `git add`，别用 `-A`；新文件 `src/WinShutter.Core/DataSourceResolver.cs` 必须带上，改动的 `ClrLayout.cs`/`ValueReader.cs`/`CaptureReport.cs`/靶/中英 README/三件套一起）。远端 tip `df63dcc`。这一批**已全部实测**（见 `progress.md` 2026-12-24 通用解析那节的验证表），拆一个 commit 就够：`值层：网格归属改为通用数据源解析（via/notes/gridNotes）`。
 2. 现值全在 `doc/active/progress.md`〈仍然成立〉块；值层的新事实（DBNull 位图、句柄三代、DataGridView 两跳、`Control.Name` 在属性袋、HWND 三种形态）在 `findings.md`〈值层〉一节。
 3. `split-core-cli-mcp`（#1）只等你**逐条认可〈验收标准〉**就能判 complete；真实业务进程那一发仍未闭环，卡在完整性级别——要用户以**管理员**身份跑 x86 产物 `src\WinShutter.Cli\bin\Release\net10.0-windows\win-x86\publish\WinShutter.exe --name <目标> --ui --uia --redact`（**别加 `--arch`**，那是 dump 专用的位数告知，加了会把位数判成不匹配、托管层整层跳过）。
 4. 下一刀候选：`sample-and-diff`（#3，要连续快照 + `diff`）或 `read-from-dump`（#5，把值层接到 dump）；小件 `name-visible-window-filter`、`keep-partial-uia-on-timeout`、`unify-log-emit`。
-5. 值层已知的三块短板都在代码里以 `todo(claude):` 标出：DataSource 是 DataSet/BindingList 时没顺 `DataMember` 选表（按未解析计）、字段名只认第一档（数据绑定那档要解 propertyStore）、装箱枚举只给底层整数。另外候选名里 **Framework 那一档未在活进程复核**（本地无 Framework 靶）——现网目标都是 4.8，第一次打过去先看 `_meta.values.fields` 有没有 `(未命中)`。
+5. 值层短板分两处看：**通用解析层**的四条（缺 `mainView→dataController` 回退、`BindingSource` 未解包、ComboBox/ListView/TreeList 未接线、无计数字段的长列表条数被列上限截到 300）已在 `findings.md`〈通用解析层现在还不能说「接完」〉列全，对应 Todo `wire-list-controls`；**其余**（数据绑定字段名第二档要解属性袋、装箱枚举只给底层整数、服务端模式 `IListServer` 没验）在代码里 `todo(claude):` 标着。Framework 那档候选名**已不是短板**——现网 4.8 活进程实测命中。
 6. 两条口径已定死，别再来回：主窗标题**默认明文**（红线只在入库/外发，理由见 `findings.md`）；停靶只用 `stop.flag` 哨兵、**不用 kill**（已写进全局规则）。
 7. 不该做的：写操作、把 `net48` 掺进别的事、把内部上下文（客户串／内部工具名／私有框架细节）写进仓库——扫描词表在记忆，跑法在 `progress.md`。
 8. 待用户定：`--list --where <子串>` 要不要加。
