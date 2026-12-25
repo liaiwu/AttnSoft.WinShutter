@@ -24,7 +24,11 @@ internal static class ValueReader
     /// 与 WinForms 自带的 DataGridView（本仓库靶子的形状，net10 实测中间多一层 DataConnection 包装）、
     /// ListControl（ComboBox／ListBox／CheckedListBox 的共同基类，条目与数据源各在一档）、ListView（只有自有条目，没有 DataSource）。
     /// 认的是基类全名而不是实例类型名——靶里的假类就是照真 DevExpress 的全名做的。
-    /// 走的是同一条 DataSourceResolver，控件类型只决定"从哪一栏进"，不决定解析规则。</summary>
+    /// 走的是同一条 DataSourceResolver，控件类型只决定"从哪一栏进"，不决定解析规则。
+    /// todo(claude): 现网实测还漏一类——原生 `System.Windows.Forms.TreeView`（界面上的"数据库浏览器"那棵树就是它），
+    ///   白名单里没有它 ⇒ 结果里完全看不见这棵树。接它之前要先解决一件事：`TreeNodeCollection` 自己不装数组
+    ///   （只握 `owner`/`_owner`），节点真躺在 `TreeNode.children : TreeNode[]`（4.8）里，`CollectionOf` 那条
+    ///   下降路走不通——对路的读法是仿 `DataRow`：堆上枚举 `TreeNode`、按 `treeView` 字段归组（见 doc/active/plan.md 待办）。</summary>
     private static readonly string[] DataBases =
     [
         "DevExpress.XtraGrid.GridControl",
@@ -367,10 +371,10 @@ internal static class ValueReader
 
     /// <summary>控件的界面路径：<c>顶层窗体标题/容器/本控件/</c>（尾带 <c>/</c>，分段约定同 <see cref="NodePath"/>，
     /// 段内的 <c>/</c> 换成 <c>∕</c>，这样一条路径不会被拆成两段）。走的是与 <see cref="OwnerChain"/> 同一条
-    /// <c>_parent</c> 链，只是把形状换成**能跟 UiNode.Path／UiANode.Path 并列比对**的那种——两条路都说同一个位置，
-    /// 才谈得上互校；对不上就该报"停在第几层"，而不是各信一边。
-    /// 段名依次取：顶端窗体的窗口标题 → 站点名 → 框架自己的 Name 字段（.NET Framework 有明面 <c>nameValue</c>，
-    /// modern .NET 挪进 PropertyStore 就没有，只能退到类型全名）→ 类型全名。上限 20 层；
+    /// <c>_parent</c> 链，只是把形状换成**能跟 UiNode.Path／UiANode.Path 并列给人比对**的那种。并列不等于互校：
+    /// 工具不拿这两条串比对方，等长双链那层已按用户决定不做（依据与翻案触发器见 <see cref="PathCheckInfo"/>）。
+    /// 段名依次取：顶端窗体的窗口标题 → 站点名 → 框架自己的 Name 字段（⚠ 两档实测都是 `(未命中)`：Name 在
+    /// PropertyStore 属性袋里没有明面字段）→ 类型全名。上限 20 层；
     /// 链上某层连类型都读不出就整条放弃（字段缺席），不给半条路径让人当完整的读。</summary>
     private static string? PathOf(ClrLayout lay, ClrObject control)
     {

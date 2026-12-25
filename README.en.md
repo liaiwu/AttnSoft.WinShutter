@@ -87,7 +87,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > UIA's `ValuePattern` returns *display text* (measured: a date cell reads back `12:00` while the managed value is
 > `00:00`). So `editors[].value` and `tables[].rows` are the accurate copies; match them to names in the `uia`
 > tree by `hwnd`, one hop. Every value carries a `valueState` — `value` / `null` / `dbnull` / `unsupported`
-> (this profile can't decode that type) / `nofield` / `unread` — never read "not fetched" as "empty".
+> (this profile can't decode that type) / `unread` — never read "not fetched" as "empty".
 > **This tool reports what it reads — it masks nothing.** Window text, control display names, editor values and grid
 > cells contain exactly what's on screen (usernames, accounts, document numbers, amounts). The line is drawn when the
 > output is written into a file, a ticket or a chat: strip it there, by hand. A tool that blanks a field can no longer
@@ -100,7 +100,11 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > can't be resolved are listed one by one in `_meta.values.gridNotes`, **typed** — `nullListSource` (BindingContext
 > missing, typical in dumps), `lazyList` (DX's lazily-materialised wrapper), `typeSource` (the source is a Type,
 > which gets instantiated as an empty list), `objectList` (list of objects: count reported, columns are not on the
-> heap) — and none of them is ever reported as "this table has no rows". `_meta.values.fields` echoes the field
+> heap), plus two fallbacks — `unresolved` (the shape itself wasn't recognised) and `tableNotScanned` (a table was
+> resolved but its address isn't among the `DataTable`s this heap pass collected) —
+> and none of them is ever reported as "this table has no rows". Those entries also exist in structured form as
+> `_meta.values.unresolved[]` (type / site name / `Hwnd` / `path` / `uiaPath` / kind / field chain); `gridNotes` is
+> its text view. `_meta.values.fields` echoes the field
 > name each profile slot actually resolved, with `(未命中)` for slots that were looked up and missed.
 
 > Two common walls: **bitness** — an x86 target needs an x86 build (`dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained`); `--list` tells you which one you're facing. **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.

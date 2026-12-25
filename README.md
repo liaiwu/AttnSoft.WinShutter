@@ -79,7 +79,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > 编辑器也不走窗口文本（`WM_GETTEXT` 多半是空的），UIA 的 `ValuePattern` 给的是**显示文本**
 > （日期格实测回读带 `12:00`，托管值是 `00:00`）。所以 `editors[].value` 与 `tables[].rows` 才是准的那一份，
 > 跟 `uia` 树里的名字按 `hwnd` 一跳配对。每个值都带 `valueState`——`value`／`null`／`dbnull`／
-> `unsupported`（这一档不会解它的类型）／`nofield`／`unread`，别把"没读到"当"空"。
+> `unsupported`（这一档不会解它的类型）／`unread`，别把"没读到"当"空"。
 > **本工具抓到什么就报什么，不做任何掩码。** 窗口文本、控件显示名、编辑器值、表格单元格里就是界面上的真实内容
 > （用户名、账号、单据号、金额都在这儿）。红线在"把结果写进文件、工单或对话"那一刻——那时由使用者自己摘，
 > 工具不替你决定抹掉什么，因为它一旦抹了就无法证明"这里本来有没有值"。
@@ -87,8 +87,9 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > 网格归属是**自证**的，不靠猜：每张表带 `via`（实际走过的字段路径，如 `dataSource→tables[明细B]`、
 > `dataConnection→dataSource→table`）与 `notes`（例："行集合是 DataView 且设了 RowFilter，DataTable 是全量、界面只是子集"）。
 > 解析不出行集合的网格逐个进 `_meta.values.gridNotes` 并**分种**——`nullListSource`（BindingContext 缺失，dump 上常见）、
-> `lazyList`（DX 的懒物化包装）、`typeSource`（源是个 Type，会现造空表）、`objectList`（对象列表，报条数不报列）——
-> **没有一种会伪装成「这表没行」**。`_meta.values.fields` 则回显每个字段档实际用的名字，找过而没命中的标 `(未命中)`。
+> `lazyList`（DX 的懒物化包装）、`typeSource`（源是个 Type，会现造空表）、`objectList`（对象列表，报条数不报列），
+> 外加两种兜底 `unresolved`（连形状都没认出来）与 `tableNotScanned`（解到的表不在本趟扫到的表里）——
+> **没有一种会伪装成「这表没行」**。这些条目另有结构化那一份 `_meta.values.unresolved[]`（类型／站点名／`Hwnd`／`path`／`uiaPath`／种类／字段链），`gridNotes` 是它的文本视图。`_meta.values.fields` 则回显每个字段档实际用的名字，找过而没命中的标 `(未命中)`。
 
 > 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64，x86 目标要 `dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained` 出一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
 

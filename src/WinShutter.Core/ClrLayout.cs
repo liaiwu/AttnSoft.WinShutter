@@ -93,10 +93,12 @@ internal sealed class ClrLayout
         // 没有明面字段——它埋在 Control 的 state/BitVector32 里，位值随版本变，所以本工具不读它，
         // 只报「顶层窗体 + 有没有句柄 + 在不在界面树里」这三件站得住的事。
         [Slot.CtlParent] = ["_parent", "parent"],
-        // 控件自己的 Name（界面路径的段名用）：.NET Framework 的 Control.Name 就存在明面字段 nameValue 上，
-        // 所以现网 4.8 那一侧能直接读出 "panel1"、"cmbServerName" 这种设计期名字；modern .NET 把它挪进了
-        // PropertyStore 属性袋（没有明面字段），那侧只能退到类型名，等 read-binding-member 解袋才补得回来。
-        // ⚠ nameValue 只在现网 4.8 活进程命中过才算数（net10 靶上这条必须是 (未命中)，别当两档对称）。
+        // 控件自己的 Name（界面路径的段名用）。⚠ **nameValue 这条假设已被现网推翻**：2026-12-25 现网 4.8 活进程
+        // 实测 `fields.ctlname=["(未命中)"]`，net10 靶同样未命中——**两档都没有明面的 Name 字段**（.NET Framework
+        // 也把 Name 收在属性袋里，不是我以为的裸字段）。所以 path 的段名只能靠 站点名 或类型名，
+        // 真名要拿 UIA 的 AutomationId（实测可用：现网一个 ListView 的 id 就是它的控件名）。
+        // 这也把 read-binding-member（解 PropertyStore）的必要性从"modern .NET 那一侧"扩到**两档都要**。
+        // 候选名留着不删：命中回显是 (未命中) 正是这条假设被证伪的自证。
         [Slot.CtlName] = ["nameValue", "_name"],
         [Slot.TableName] = ["tableName", "_tableName"],
         [Slot.TableColumns] = ["columnCollection", "_columnCollection"],

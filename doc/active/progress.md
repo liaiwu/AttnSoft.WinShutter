@@ -6,7 +6,7 @@
 - **通用数据源解析已接完列表控件**（ComboBox/ListBox 走 ListControl 基类、ListView、DX TreeList、DX BaseListBoxControl），四条缺口都补了：`BindingSource` 解包（可嵌套，hops≤3）、GridControl 经 `mainView→dataController→listSource` 的回跳、自有条目集合（`_itemsCollection`/`nodes`→`nodesCore`）、计数不再借列上限（独立上限 1000，到顶报「≥」）。**4.8 活进程已命中 `ownitems=["itemsCollection"]`（裸名档对）**，而 `owncount`/`mainview`/`datacontroller` 在现网显式 `["(未命中)"]`——现网那批网格类**没有** DX 的 `mainView`/`dataController` 这一串，靠 `dataSource` 直连，所以缺口①的"经主视图回退"对它们不适用；`listItemsArray`/`itemCount`/`entries` 这三档现网画面上没有对应控件，仍未验；坑：ListBox 的 `_itemsCount` 名字像条数、实测 4 条读回 0（是"排版后可见项数"那一类），**故意没收**——字段名对≠语义对。缺口清单见 `findings.md`〈通用解析层：四条已接〉
 - 私有字段名按 **(Flavor, 版本) 两维**选档，且两档都在活进程上实测过（4.8 与 net10）；命中情况回显在 `_meta.values.fields`（槽位→字段名数组，`["(未命中)"]` 才是证伪过的）
 - 空单元格两副面孔：引用类型看元素本身，值类型列的真空在 `DataStorage._dbNullBits` 位图；**位图字宽按数组元素类型定**（4.8 是 `Int32[]` 32 位一字，net10 是 `Byte[]` 8 位一字），漏读就把 NULL 报成 0
-- 值 ↔ 界面树的连接键是 HWND（Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算）；值层每个控件带两条：**人读定位** `path`（`顶层窗体标题/容器/本控件/`，走 `_parent` 链，段名 站点名→`Slot.CtlName`→类型全名；net10 无明面 Name 字段故常退类型名，`fields.ctlname=["(未命中)"]`）＋**机走回溯键** `uiaPath`／`automationId`（UIA 树算，段=AutomationId，同父撞车加 `[i]`，无 id 用 `Name#ControlType[i]`）。唯一性看 `_meta.values.pathCheck` 的 `DuplicatePaths`/`DuplicateIds`（靶实测均 0）；**没原生句柄两个键都字段缺席——回溯不了，不是没读到**（dump 全如此）。两条只管逻辑归属不管几何；`path` 顶段是窗体标题、`uiaPath` 顶段是 AutomationId，是同一条链的两个视图
+- 值 ↔ 界面树的连接键是 HWND（Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算）；值层每个控件带两条：**人读定位** `path`（`顶层窗体标题/容器/本控件/`，走 `_parent` 链，段名 站点名→`Slot.CtlName`→类型全名；⚠ `fields.ctlname` **两档都 `(未命中)`**——"4.8 有明面 `nameValue`"那句是我猜错的，两档的 Name 都在属性袋里，段名基本只剩 站点名/类型名，带真名的定位只能走 UIA `AutomationId`）＋**机走回溯键** `uiaPath`／`automationId`（UIA 树算，段=AutomationId，同父撞车加 `[i]`，无 id 用 `Name#ControlType[i]`）。唯一性看 `_meta.values.pathCheck` 的 `DuplicatePaths`/`DuplicateIds`（靶实测均 0）。**两条路拿键**：跟 UIA 树走 ＋ 树里没有的按 `FromHandle` 补——现网实测 25 条窗口"句柄有效但被未激活停靠页挡住（真可见=false）"，只走树会整批发 `Anchored=0`。**纯数字 AutomationId 不算真名**（WinForms 拿 HWND 顶的，跨启动就变）。**没原生句柄两个键都字段缺席——回溯不了，不是没读到**（dump 全如此）。两条只管逻辑归属不管几何；`path` 顶段是窗体标题、`uiaPath` 顶段是 AutomationId，是同一条链的两个视图
 - `editors[]` 已无 `fieldName`（那不是绑定来源）；"这编辑器绑哪一列"要等新 Todo `read-binding-member`，契约键已定名 `editors[].bindingMember`，且**要连原始路径一起报**（数据源给 DataSet 时绑定常写 `Table.SP_NO`）
 - 表归属能追到窗体（`owner`/`ownerTitle`/`forms`/`repeatedForms`）；**关掉的窗体接不回父链是设计**（`Form.Close()`→Dispose 清 `parent`），工具如实退化而不是硬凑
 - **窗体标题按两档读**：活句柄走系统侧 `GetWindowText`，拿不到再退托管存文字段 `Slot.CtlText = ["text","_text"]`。4.8 **兑现**（已关、无句柄的窗体也能报出它最后一次设的标题，现网实测）；modern .NET 的 `_text` 字段在但**是空壳**（Find 命中、ReadString 回 null），标题实存在 `PropertyStore` 属性袋——那侧关掉的窗体仍报不出，要等 `read-binding-member` 那台机器。**判"窗体已关"从此只认 `Hwnd==0`／`OwnerHasHandle==false`，别再拿"标题缺席"当证据**
@@ -107,7 +107,7 @@
 - **复测**：数据控件 27 → 出表 12 ＋ gridNotes 14（`GridsUnresolved==len(GridNotes)`）、DX 列表框两条都中、同进程两发值层子树逐字节全等、六工程 0 警告 0 错误——**跑的就是含这些改动的二进制**
 
 ### 界面 Path 落地（2026-12-25，用户点名要的"看一眼就知道位置"）
-- `ValueReader.PathOf()`：沿 `_parent` 链拼 `顶层窗体标题/容器/本控件/`，段名依次 站点名 → `Slot.CtlName`（4.8 明面 `nameValue`；modern .NET 没有就退类型全名）→ 类型全名，顶端优先窗口标题，分段走与两棵树同一个 `NodePath` 约定
+- `ValueReader.PathOf()`：沿 `_parent` 链拼 `顶层窗体标题/容器/本控件/`，段名依次 顶端窗体标题 → 站点名 → `Slot.CtlName` → 类型全名（⚠ `CtlName` **两档都 `(未命中)`**，Name 在两档都在 `PropertyStore` 属性袋里；旧：4.8 存在明面 `nameValue`、只有 modern .NET 没有，2026-12-25 现网改判），顶端优先窗口标题，分段走与两棵树同一个 `NodePath` 约定
 - 挂到 `editors[].path` 与新的 `_meta.values.unresolved[]` 上；未解析控件同时结构化（Type／SiteName／Hwnd／Path／Kind／Via／Note），**`gridNotes` 改为由它生成文本视图**（两根同源，判据 `GridsUnresolved==len(Unresolved)==len(GridNotes)`）
 - 实测形状：`对照窗体/editSited/`（站点名段对上）、`对照窗体/pnlSited/System.Windows.Forms.ComboBox/`（容器有站点、控件没有）、`对照窗体/comboEmpty/`；假网格不挂窗体 ⇒ `dxListNull/` 一段（＝不在界面上）
 - 靶加 `pnlSited`＋`comboPath`（无站点、运行时创建）；数据控件 25→**28**、注记 12→**15**、`fields.ctlname` 在 net10 显式 `(未命中)`
@@ -116,6 +116,25 @@
 - ⚠ 修掉自己刚写的一个 bug：同父撞车判定原本"匹配到就算"，忘了把自己算进去 ⇒ 每段都被贴 `[0]`（`editSited[0]`）。改成数到 >1 才对——**这类 bug 只有把真实形状打出来才露**，所以路径这种东西先打样再定契约。
 - **等长双链按用户决定不做了**：一条串已唯一（dup=0）就不必维护两条串的段号对齐；层级互参留着等真出现重复再说。
 - **判据分两种（新事实）**：带 `--uia` 时 UIA 节点数会随瞬时元素变（实测 117↔118），所以"值层子树两发全等"只在**纯 `--values`** 下成立；带 `--uia` 的比对要剔除 `PathCheck.UiaNodes` 与 UIA 树本身
+
+### 回溯键补上第二条路（A 自述 ＋ B 按句柄补），现网实测 25/25
+- **A（自述）**：`pathCheck` 加 `ViaHandle`／`HandleFailed`／`HandleTimeout`／`WithKey`／`NotInUia`。起因是现网出现"25 条控件有句柄、`Anchored` 却归零"——**那 25 条在结果里凭空蒸发**，读的人只会以为工具坏了
+- **先判死活**：拿同发的 Win32 树一比，25/25 都在树里、全部 `自身 WS_VISIBLE=True` 而 `真可见=False`（挂在深度 9，被未激活的停靠页/tab 挡住）⇒ **不是关闭，是被挡住**；UIA ControlView 不枚举不可见子树，所以只跟树走会随"当前哪一页在前台"起伏
+- **B（第二条路）**：树里没有的改走 `AutomationElement.FromHandle(hwnd)` 往上爬拼路径。现网实测 **25 条全补上、`HandleFailed=0`、无超时**；靶上 `NotInUia=0`（都可见，第二条路用不上）——两条都得有，缺一条就在现网归零
+- ⚠ **纯数字的 AutomationId 不是真名**（WinForms 拿 HWND 顶的，现网 63 个）：不判就补出 `…/919888/68524/控件真名` 这种路径——**HWND 每次启动都变，等于"当场能用、跨启动全废"**，而跨启动正是回溯唯一的用途。改成与 `UiaWalker.IsRealName` 同一条判据
+- ⚠ **兄弟序号只算末段**：每层都问一次 `FindAll` 实测把 8s 预算打满（25 条只补到 19，剩 6 条靠 `HandleTimeout` 明说没补）。上层段是上下文，唯一性靠末段真名 ＋ `DuplicatePaths`/`DuplicateIds` 兜
+- **两发全等口径**：靶纯 `--values` 全等 ✓；现网带 `--uia` 剔除 `UiaNodes` 后全等 ✓，且那 25 条 `uiaPath` 两发集合一致
+- 六工程 0 警告 0 错误；靶回归 14/14；MCP/CLI 值层子树键路径 81/81
+
+### 现网 4.8 第三发（换画面）：ListView 命中两档，TreeList 堆上零实例
+- `ownitems=["itemsCollection","listItemsArray"]`、`owncount=["itemCount"]` —— 挂着的三档命中两档；那个 ListView 的 `via=listItemsArray→itemCount` 读到 **3 条**（真值，且 `AutomationId` 配上、hwnd 有值）⇒ **只剩 `entries` 未命中**
+- `datacontroller=["dataAdapter"]`、`listsource=["listSource"]` 同发命中（一个 DX 内置弹层的类型链上 `dataAdapter→listSource` → `nullListSource`）⇒ DX 那条链在现网 4.8 真走通，不再只有 25.2 元数据当证据；`mainview` 仍 `(未命中)`
+- ⚠ **`ctlname` 两档都 `(未命中)`：我原先"4.8 的 Control.Name 存在明面 `nameValue`"是错的**，两档都在属性袋里 ⇒ `path` 段名在现网基本只剩 站点名/类型全名；**`read-binding-member` 的解袋不再是 modern .NET 专属，两档都要**（`ClrLayout` 那条注释已改成实测口径）
+- ⚠ **`currencymanager` `(未命中)`**：那条 `nullListSource` 是 DX 一个视图类报的，它的 currencyManager 不在候选名里 ⇒ 要么补档，要么别让那句注记断言"currencyManager 也为空"——现在这句话的根据比它说的弱
+- ⚠ **TreeList 与 BaseListBoxControl 现网堆上一个实例都没有**（FieldProbe 扫 543,360 个对象，连类型名含 TreeList 的都没有；BaseListBoxControl 只剩引用它的委托/泛型）⇒ `nodes`→`nodesCore` 那两档**没机会验**，DX 树形控件是打开弹层那一刻才 new 的，要人现场开一个树形界面
+- 回溯键现网实数：UIA 节点 323；值层条目 94 —— 配到 **26**、没句柄回溯不了 **68**（多是已关窗体里的控件与没建句柄的编辑器），`Ambiguous=0`、`DuplicatePaths=0`、`DuplicateIds=0` ⇒ "只靠 AutomationId 一条串"在这屏成立，**代价是覆盖 26/94**
+- 已关窗体那侧的 `path` 顶段自动退化成**类型全名**（标题随句柄一起没了，`TitleOf` 读不到就退类型名）——这是正确行为，别读成"窗体改名了"；同一批发出来的 `via=itemsCollection` 那几条 hwnd=0，就是这些已关窗体里的控件
+- 两发的 UIA 树本身（去句柄/计时/地址）逐字节全等；靶上那个 117↔118 的瞬时漂在这屏没复现。`GridsUnresolved==len(Unresolved)==len(GridNotes)` 在现网也成立（16 → 8 出表 ＋ 8 未解析）
 
 ### 现网 .NET Framework 4.8 两发（验收第 3 条的这一半补上了）
 - 第一发：330 控件 / 51 编辑器 / **数据控件 6 → 出表 6、注记 0**；第二发（现场打开一个带原生下拉框的画面后）：**数据控件 9 → 出表 6、注记 3**，两次 elapsed 801/822 ms
@@ -132,3 +151,21 @@
 - 快照模式下没跑过 `--dump`／`--attach`（这条老账仍在）
 - "≥N" 这一档**只有代码没有靶**：真实形状里能降到的都降到了（305 条走 `_size`），要构造一个"只能逐个元素数到 1000"的东西就得自造类型，那是为了让分支可测而造形状——按 D5（不写自造单测）不做，**这一分支目前未验**
 - 离线读程序集元数据那件一次性工具留在临时目录，**没进仓库**；按 D6（元工具进解决方案）该不该收进 `test/` 待用户定
+
+# 2026-12-25 口径残留清洗（只动注释与 Markdown，逻辑零改动）
+
+### 做了什么
+- **现网推翻的「4.8 的 `Control.Name` 存在明面 `nameValue`」这句话还剩 5 处**，全部改到实测口径：`CaptureReport.cs` 的 `EditorInfo.Path` 契约注释、靶 `test/CtlTarget/Program.cs` 两处、`findings.md`〈输出契约〉、本文件本日节；`ClrLayout`／`ValueReader.PathOf`／`PathPairing` 上一轮已改对。**靶那两处最要紧**——头注释就是回归 oracle，留着会把下一个跑靶的人带去照错的期望判靶
+- **「双 Path 互校」这个词名不副实**：`CaptureReport.cs`（`PathCheck` 的说明 ＋ `Path` 的尾句）、`ValueReader.PathOf()` 注释、`CaptureEngine` 收尾注释都写着「互校」，但等长双链已按用户决定不做，代码里没有任何一处拿 `path` 与 `uiaPath` 比过。统一改成「并列给人比对，工具自己不互校；`pathCheck` 只量 `uiaPath` 这一条串的覆盖率与唯一性」
+- **`.gitignore` 末尾叫使用者 `WinShutter --redact`**：该开关 2026-12-24 已删，而这是公开库文件——等于给外部人一条不存在的命令；改成「工具不掩码，外发前人工摘要」
+- **「输出全 ASCII」两处**（`Cli/Program.cs` 的控制台编码注释、`findings.md`〈日志〉）：改成「结果 JSON 是原样 UTF-8，消费方必须按 UTF-8 解」。JSONL 那一路的转义行为**本轮没验**，据实标未验，没顺手断言
+- **第 6 处不在批准清单内**（同属"契约值清单没跟着代码走"，一并做了）：`UnresolvedInfo.Kind` 实际会产出 `tableNotScanned`（`ValueReader.cs`），而契约注释、`findings.md`、两份 README 都没登记 → 补上；顺带清掉两份 README 的 `valueState` 清单里那个**已随 `fieldName` 一起撤掉的 `nofield`**
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 本轮改动只在注释与 Markdown | 过 ｜ 四个 `.cs` 文件逐行过滤"非注释改动行"全为空；`CaptureReport.cs` 里唯一的非注释改动是上一轮那 5 个 `PathCheck*` 属性 | 有人随后在同一批文件里动了代码 |
+| 六工程编译 | 过 ｜ `dotnet build -c Release` 0 警告 0 错误，逐条数过确实编了 6 个工程 | 只读"已成功生成"这句话 |
+| 旧串清零 | 过 ｜ 跟踪＋未跟踪全量 grep 五串（`nameValue`／`全 ASCII`／`nofield`／`--redact`／`互校`），残留只剩三类：带日期的改判括注、`Slot.SiteName` 的候选名 `nameValue`（那是**站点对象**的 name 字段，与 `Control.Name` 无关）、`ClrLayout` 里解释"这条假设已被推翻"的注释 | 新写段落时照旧口径抄一遍 |
+| 提交前红线扫描 | 过 ｜ 现场词表 **0**、本机落点 **0**、私有符号仅 `.gitignore:2` 一条公开历史旧账；扫到 52 份文件（含 10 份归档件与两份未跟踪讨论稿） | 新写的每一段没重扫 |
+| 靶回归 | **没跑** ｜ 逻辑零改动，但靶的期望注释改了措辞——下次按 `test/README.md` 跑靶时顺手确认新的 `ctlname`／`pathCheck` 措辞与实测一致 | 有人把这次的措辞改动当成了实测 |

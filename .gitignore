@@ -25,5 +25,7 @@ Thumbs.db
 
 # NOTE: any JSON captured from a real customer process can contain usernames,
 # company/account identifiers, business records and absolute source paths.
-# Such artifacts are deliberately NOT committed. Use `WinShutter --redact`
-# before sharing any capture, and keep real captures out of the repo.
+# Such artifacts are deliberately NOT committed. The tool has no masking option
+# by design (it reports exactly what it reads, so it can also prove whether a
+# field was empty), so strip sensitive text by hand before sharing, and keep
+# real captures out of the repo.

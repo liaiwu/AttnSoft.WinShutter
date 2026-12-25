@@ -73,10 +73,13 @@ public sealed class EditorInfo
     /// dbnull 取到了是数据库空 / unsupported 取到了但这一档不会解它的类型 / unread 读取出错。
     /// 曾经还有一档 nofield（类型链上没有值字段、只带框架自己的字段名）——那条判据随 `fieldName` 一起撤了，
     /// 现在认编辑器只认存值字段，没有值字段的对象根本不进 `editors`。</summary>
-    /// <summary>界面路径：<c>顶层窗体标题/容器/本控件/</c>（尾部带 <c>/</c>）。段名依次取 站点名 → 框架自己的
-    /// <c>Control.Name</c> 字段（.NET Framework 存在明面 <c>nameValue</c> 上，modern .NET 挪进 PropertyStore
-    /// 就没有明面字段，只能退到类型全名）；顶端那一段优先用窗口标题。走的是托管 <c>_parent</c> 链，
-    /// 分段约定与 <see cref="UiNode.Path"/>／<see cref="UiANode.Path"/> 一致，两条路才比得上、互校得了。
+    /// <summary>界面路径：<c>顶层窗体标题/容器/本控件/</c>（尾部带 <c>/</c>）。段名依次取 顶端窗体标题 → 站点名 →
+    /// 框架自己的 <c>Control.Name</c> 字段 → 类型全名。⚠ <b>第三档在两档运行时都实测 <c>(未命中)</c></b>：
+    /// <c>Name</c> 在 .NET Framework 与 modern .NET 都收在 PropertyStore 属性袋里，没有明面字段
+    /// （旧：以为 4.8 存在明面 <c>nameValue</c> 上，2026-12-25 现网改判，见 <c>ClrLayout.Slot.CtlName</c> 注释），
+    /// 所以现网段名实际只剩 站点名 或 类型全名，带真名的定位走 <see cref="AutomationId"/>。走的是托管 <c>_parent</c> 链，
+    /// 分段约定与 <see cref="UiNode.Path"/>／<see cref="UiANode.Path"/> 同一条（<c>NodePath</c>），所以能**并列给人比对**——
+    /// 工具自己不做互校，见 <see cref="PathCheckInfo"/>。
     /// <b>它给的是逻辑归属不是几何</b>：谁在谁里面它有，谁挨着谁要看界面树的 <see cref="UiNode.Rect"/>。</summary>
     public string? Path { get; set; }
     /// <summary><b>能走回去的那一条</b>：从 UIA 树算的可寻址路径，段名依次 AutomationId →（同父撞车时）<c>id[i]</c>
@@ -156,8 +159,19 @@ public sealed class PathCheckInfo
     public int UiaNodes { get; set; }
     /// <summary>值层里参与认领的条数（editors ＋ unresolved）。</summary>
     public int ValueItems { get; set; }
-    /// <summary>按原生句柄在 UIA 树里配到节点、于是拿到 <c>uiaPath</c> 的条数。</summary>
+    /// <summary>跟着 UIA 树配到的条数（便宜那条路）。</summary>
     public int Anchored { get; set; }
+    /// <summary>树里没有、改用 <c>AutomationElement.FromHandle</c> 补上的条数。
+    /// 典型原因：窗体还活着、句柄有效，但被未激活的停靠页/tab 挡住（<c>真可见=false</c>），ControlView 不枚举不可见子树。</summary>
+    public int ViaHandle { get; set; }
+    /// <summary>按句柄也问不到元素的条数（窗口销毁了、或没有 provider）——这些<b>回溯不了</b>。</summary>
+    public int HandleFailed { get; set; }
+    /// <summary>按句柄补键的预算用完、剩下的没补：为 true 时 <see cref="ViaHandle"/> 只是下限。</summary>
+    public bool HandleTimeout { get; set; }
+    /// <summary>最终拿到回溯键的条数 = <see cref="Anchored"/> ＋ <see cref="ViaHandle"/>。</summary>
+    public int WithKey { get; set; }
+    /// <summary>有原生句柄、却不在 UIA 树里的条数（= 送去按句柄补的那批）。</summary>
+    public int NotInUia { get; set; }
     /// <summary>没有原生句柄的条数（dump 与句柄未创建时必然）——这些<b>回溯不了</b>，字段缺席。</summary>
     public int NoHandle { get; set; }
     /// <summary>同父撞 AutomationId 的 UIA 节点数：这些段被加了 <c>[i]</c> 才唯一。</summary>
@@ -186,7 +200,10 @@ public sealed class UnresolvedInfo
     public string? UiaPath { get; set; }
     /// <summary>这个控件自己的 AutomationId，同 <see cref="EditorInfo.AutomationId"/>。</summary>
     public string? AutomationId { get; set; }
-    /// <summary>结局种类：objectList／nullListSource／lazyList／typeSource／unresolved。<b>没有一种是"表是空的"。</b></summary>
+    /// <summary>结局种类：objectList／nullListSource／lazyList／typeSource／unresolved／tableNotScanned。
+    /// 最后一种是<b>自相矛盾的兜底形状</b>：解析到了一个 DataTable，但它的地址不在本趟堆枚举扫到的表里（堆上表数写进
+    /// <c>note</c>）——它也得进这一根，否则 <c>GridsUnresolved==len(Unresolved)==len(GridNotes)</c> 那条判据就不成立。
+    /// <b>这六种没有一种是"表是空的"。</b></summary>
     public string Kind { get; set; } = "";
     /// <summary>走过的字段路径，例 <c>itemsCollection</c>、<c>dataSource→BindingSource.dataSource→tables[明细B]</c>。</summary>
     public string Via { get; set; } = "";
@@ -219,10 +236,14 @@ public sealed class ValuesMeta
     /// <summary><see cref="Unresolved"/> 的文本视图，一条一句，给人一眼扫读；身份与坐标以上面那根为准。
     /// 结局分种：<c>nullListSource</c>（BindingContext 缺失，不代表没行）、<c>lazyList</c>（DX 的懒物化包装还没物化）、
     /// <c>typeSource</c>（数据源是个 Type，源侧会现造空表，是假空）、<c>objectList</c>（自定义对象列表，本档不读它的字段值）、
-    /// <c>unresolved</c>（连形状都没认出来）。<b>这些都不是"表是空的"。</b></summary>
+    /// <c>unresolved</c>（连形状都没认出来）、<c>tableNotScanned</c>（解到了表但那张表不在本趟扫到的表里，见
+    /// <see cref="UnresolvedInfo.Kind"/>）。<b>这些都不是"表是空的"。</b></summary>
     public List<string> GridNotes { get; set; } = [];
-    /// <summary>双 Path 互校的结果（同时开了 <c>--values</c> 与 <c>--uia</c> 才有；否则字段缺席并记进 _meta.unread）。
-    /// 它回答的是"这两条路径能不能互指"，也就是<b>回溯到底可不可信</b>——别拿没互校过的路径去定位控件。</summary>
+    /// <summary>回溯键这次到底配上了多少、配上的那些唯不唯一（同时开了 <c>--values</c> 与 <c>--uia</c> 才有；
+    /// 否则字段缺席并记进 _meta.unread）。它回答的是<b>回溯可不可信</b>：<see cref="PathCheckInfo.WithKey"/> 是覆盖率，
+    /// <see cref="PathCheckInfo.DuplicatePaths"/> 与 <see cref="PathCheckInfo.DuplicateIds"/> 是唯一性。
+    /// ⚠ 它<b>只量 <c>uiaPath</c> 这一条串</b>——<c>path</c> 与 <c>uiaPath</c> 之间<b>没有互校</b>，两个数也不拿对方当判据
+    /// （等长双链 2026-12-25 已按用户决定不做：dup 实测为 0 时一条串已经指得准，真撞了再加参照）。</summary>
     public PathCheckInfo? PathCheck { get; set; }
     /// <summary>堆上 DataTable 总数（含没人指向的查表源/缓存表——它们只进这个计数，不出细节）。</summary>
     public int TablesSeen { get; set; }

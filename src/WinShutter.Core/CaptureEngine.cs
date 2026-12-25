@@ -242,7 +242,8 @@ public static class CaptureEngine
         swAll.Stop();
         r.Meta.ElapsedMs = swAll.ElapsedMilliseconds;
 
-        // 双 Path：UIA 与值层都跑完了才互校（顺序无关，两条结果都齐了就在此合并）
+        // 回溯键：UIA 与值层都跑完才配（顺序无关，两份结果都齐了才在此合并）。它只算 uiaPath 一条串的覆盖与唯一性，
+        // 不拿值层的 path 跟它互校——等长双链已按用户决定不做，理由见 PathCheckInfo。
         if (r.Meta.Values is not null)
         {
             if (r.UiA is not null) PathPairing.Annotate(r);

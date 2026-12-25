@@ -14,7 +14,8 @@ internal static class Program
     {
         // 重定向后 .NET 写控制台用的是系统 ANSI 码页，机器侧按 UTF-8 解日志就全是乱码。编码没有"只管 stderr"的开关，
         // 所以这里定 UTF-8 并**显式不要 BOM**：BOM 会落在 stdout 开头，把结果 JSON 弄脏。
-        // 结果 JSON 本身不受影响——System.Text.Json 默认把非 ASCII 转义成 \uXXXX，输出全是 ASCII。
+        // 结果 JSON 里的中文是**原样 UTF-8**（CaptureJson 用 UnsafeRelaxedJsonEscaping，2026-12-24 起不再转义成
+        // \uXXXX），所以消费方必须按 UTF-8 解这份 stdout；这里定编码对它同样必要，不是只管日志。
         Console.OutputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
         if (!TryParse(argv, out Args a, out string err))

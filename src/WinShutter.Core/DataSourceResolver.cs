@@ -134,6 +134,9 @@ internal static class DataSourceResolver
             {
                 // 雷 A：BindingContext 缺失时 DX 把 listSource 直接置 null，而界面上行是照常有地——
                 // 尤其 dump 与"句柄未创建的活控件"必然这样。绝不能报"表空"。
+                // todo(claude): 现网 4.8 实测 `fields.currencymanager=["(未命中)"]`——DX 这个版本的视图类里没有这三个
+                //   候选名中的任何一个，所以下面那句"currencyManager 也为空"是**没读到**却当成了"确认为空"。
+                //   要么补候选名，要么把这句话降格成"控制器在、行集合为空"（见 doc/active/plan.md 待办）。
                 ClrObject cm = SafeFirst(ctl, lay, ClrLayout.Slot.CurrencyManager);
                 string why = cm.IsNull ? "且 currencyManager 也为空＝BindingContext 缺失（dump 或控件未创建句柄时必然），不代表没有行"
                                        : "currencyManager 在场却没有行集合，可能是真没数据";

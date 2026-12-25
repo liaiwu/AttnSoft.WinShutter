@@ -71,16 +71,22 @@
 //         comboEmpty→ 对照窗体/comboEmpty/，且 kind=objectList「读到 0 条」
 //       ⚠ 那几个假网格不挂任何窗体 ⇒ 整条路径只有它自己一段（`dxListNull/`）。**这等于说它不在界面上**，
 //          别把它读成"有个窗体叫 dxListNull"；链顶不是 Form 时就是这个形状。
-//       ⚠ `fields.ctlname` 在 net10 必须是 ["(未命中)"]（没有明面 Name 字段）；4.8 的 nameValue 是明面字段，
-//          那档段名该出 "panel1"/"comboPath" 这种设计期名字——**待现网回显，别当已验**
+//       ⚠ `fields.ctlname` **两档都必须是 ["(未命中)"]**：net10 靶与现网 4.8 活进程各实测一次，都是未命中——
+//          Control.Name 在两档都收在 PropertyStore 属性袋里，没有明面字段可挖（旧：以为 4.8 的 nameValue 是明面字段、
+//          那档段名会出 "panel1"/"comboPath"，2026-12-25 现网改判）。所以段名实际只剩 站点名 / 类型全名，
+//          **带真名的定位只认 UIA 的 AutomationId**（下面回溯键那一段）；要挖袋子里的 Name 见 Todo read-binding-member
 //       回溯键（同批，`--values`＋`--uia` 同开时）：`editors[].uiaPath`／`unresolved[].uiaPath` ＋ `.automationId`，
 //         由 UIA 树算：段=AutomationId，同父撞车才加 [i]，没 id 的段用 `Name#ControlType[i]`
 //           editA   → ctlTargetForm/panel1/editA        comboOwn → ctlTargetForm/comboOwn
 //           comboPath（故意没命名）→ ctlTargetForm/pnlSited/#ComboBox[0]
 //         ⚠ 顶端段是 AutomationId（ctlTargetForm），人读那条是窗体标题（对照窗体）——同一条链的两个视图，别当成两条链
-//         `_meta.values.pathCheck` 期望：Anchored 10、NoHandle 9、Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**
+//         `_meta.values.pathCheck` 期望：Anchored **10**、ViaHandle **0**、NotInUia **0**、HandleFailed 0、HandleTimeout false、
+//           NoHandle 9、Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**
 //           后两个数为 0 才是"只靠 AutomationId 就能唯一指到控件"的证据；NoHandle 那 9 条（假网格与堆上控件）
 //           UIA 里根本没有节点 ⇒ uiaPath/automationId 字段缺席，**回溯不了，不是没读到**
+//           ViaHandle/NotInUia 在靶上**必须都是 0**（靶的窗口全可见，第二条路用不上）——现网实测那一发是
+//           Anchored 0、NotInUia 25、ViaHandle 25：窗体被未激活的停靠页挡住时 UIA 树不枚举它，全靠第二条路补回来。
+//           纯数字的 AutomationId（WinForms 拿 HWND 顶的）**不算真名**，段里出现 919888 那种数字就是回归
 //         纯 `--values`（没 --uia）时 pathCheck 整个字段缺席，并且 `_meta.unread` 里有 `values.pathCheck`
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
@@ -99,8 +105,8 @@
 //       "速查表" 2 行 × 2 列；"缓存表" 0 行 × 1 列（0 行要读成"确实是空表"，不是没读到）
 //
 // 刻意设计：装箱 DateTime 与装箱 int 是不同读法；`editSited` 的 `Control.Name` 为空、只有站点名，
-// 用来验「先 site 再 nameValue」那条取名顺序；`editNull` 验 null 不抛；`editA` 的日期值用来复现
-// "UIA 的 Value 是显示文本、托管 EditValue 才是准的"那条差异。
+// 用来验「先站点名、再框架自己的 Name 字段」那条取名顺序（第三档两档运行时都读不到，见上面 `fields.ctlname` 那条）；
+// `editNull` 验 null 不抛；`editA` 的日期值用来复现"UIA 的 Value 是显示文本、托管 EditValue 才是准的"那条差异。
 // 网格那侧：decimal 与 DateTime 在 storage 里是**带类型数组的内联结构**、bool 存成字节、
 // 空单元格是 DBNull（必须跟"没读到"长得不一样）；Guid 那一列故意留成值层没解的一档，
 // 逼它把"这一档不会解"显式说出来而不是静默给空串。所有值写死，不许用 Guid.NewGuid()——
@@ -307,8 +313,10 @@ components.Add(dxListNull, "dxListNull");
 
 // ==== 界面路径（Path）====
 // 一个**有站点**的容器里放一个**运行时创建、无站点**的下拉框：段名要把"站点名对得上"与"对不上就退类型全名"
-// 两种样子同时摆出来。modern .NET 的 Control.Name 埋在 PropertyStore（读不到），comboPath 这一段就只能出类型全名；
-// .NET Framework 的 Control.Name 存在明面字段 nameValue 上——那档能不能真读出 "comboPath"，等现网回显。
+// 两种样子同时摆出来。comboPath 这一段**在两档运行时都只能出类型全名**：Control.Name 在 .NET Framework 与 modern .NET
+// 都埋在 PropertyStore 属性袋里（4.8 现网 2026-12-25 实测 `fields.ctlname=["(未命中)"]`，与 net10 一致）。
+// 另注意这个下拉框**压根没设 Name**（只有变量名叫 comboPath）——所以就算哪天解袋做成，这一段的期望仍是类型全名，
+// 别把它当"解袋之后就会出 comboPath"的靶形来改。
 Panel pnlSited = new() { Dock = DockStyle.Right, Width = 140 };
 components.Add(pnlSited, "pnlSited");
 ComboBox comboPath = new() { Dock = DockStyle.Top };
