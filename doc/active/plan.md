@@ -5,15 +5,15 @@
 ## 当前进度怎么读
 - 当前任务：`values-gap-closeout`（值层现网缺口收口）；结论与现值不在本文件
 - 当前值：`doc/active/progress.md` 顶部〈仍然成立〉块 → `grep -n '^## ' doc/active/progress.md | head -2` 拿块首，读到 `## 历史节` 为止
-- 最近过程：`grep -n '^# [0-9]' doc/active/progress.md | tail -1` → 从该行读起（2026-12-25 的最后两节＝**原生 TreeView 接入 ＋ currencyManager 降格**（32/32 实测）、口径残留清洗）
+- 最近过程：`grep -n '^# [0-9]' doc/active/progress.md | tail -1` → 从该行读起（末节＝**源码全读**带出的 6 处口径残留已清；往前一节是原生 TreeView 接入 ＋ currencyManager 降格，32/32 实测）
 - 已完成任务：`doc/archive/2026-12-24-*/归档.md`（蒸馏）与同目录 `流水.md`（原文）——冷启动不读，别从归档恢复上下文
 - 跨任务追溯：`grep -rn -e "<关键词>" doc/active/ doc/archive/`
 - ⚠ 不要整篇 Read `progress.md`，分段读
 
 ## 当前任务
 - **Slug:** values-gap-closeout
-- **状态:** 在跑。前两刀已做完并 net10 靶实测（32/32 断言）：①`currencyManager` 断言按三态降格；②原生 `TreeView` 接入（新契约一根 `treeViews[]`）。**都还没提交**。下一刀按用户裁定的顺序是 `typed-dataset-derive`
-- **上一任务:** `wire-list-controls` —— 用户 2026-12-25 裁定 **complete**（只剩 `entries` 一档现网没有靶面，已挪独立待办）；**待归档**，等用户点头才写 `doc/archive/`
+- **状态:** 在跑。前两刀（①`currencyManager` 断言按三态降格 ②原生 `TreeView` 接入，新契约一根 `treeViews[]`）已 net10 靶实测 32/32 并**已提交推送**；2026-12-25 另把 `src/`＋`test/` 全读一遍，清掉 6 处口径残留（只动注释与 Markdown，**未提交**）。下一刀按用户裁定的顺序是 `typed-dataset-derive`
+- **上一任务:** `wire-list-controls` —— 用户 2026-12-25 裁定 **complete**（按技能规矩落成 **complete with warnings**，两条 warning 见 `archive/2026-12-25-wire-list-controls/归档.md`）；**已归档并推送**
 
 ## 目标
 把现网实测暴露出来的值层缺口逐条收掉：**界面上有的要看得见、数出来的要对、说不清的必须明说**。不新增机制，不为可测性造形状。
@@ -35,15 +35,16 @@
 - [x] **`nullListSource` 被自有条目档盖掉**（复核改动带出来的假 0 路）—— 已修（2026-12-25，复核方就地改 `DataSourceResolver.cs`）：控制器失败分软/硬两类，只有「载体字段本身为空」的软失败才让 OwnItems 说话；`nullListSource` 与「基类链上没有 listSource」这两类硬失败优先返回。靶补 `DevExpress.XtraEditors.BaseListBoxControl` 假类一正一反（`dxListOwn`→3 条；`dxListNull`→`nullListSource`），net10 实测通过
 - [x] **gridNotes 换成结构化 `unresolved[]`**（现网实测暴露，2026-12-25 已实施）：每条带 `Type`／`SiteName`／`Hwnd`／`Owner`／`OwnerHasHandle`／`Kind`／`Via`／`Note`，与 `tables[]` 同一套身份口径，能按 Hwnd 落回 UIA/Win32 树——现在三条注记前缀全同、两条逐字节相同，指认不了任何一个。连带：判据 `GridsUnresolved==len(Unresolved)==len(GridNotes)`、靶补了"容器有站点、控件无站点"的 `comboPath`、两前端同构键数 72→**81 对齐**（CLI/MCP 差集为空）。契约加键但**不跳号**（未发布、无旧消费方） ｜ 状态: 完成，已提交 `d325434`
 - [x] **界面位置给两条串（用户口径）** —— 落地为「人读的 `path`（`_parent` 链，段名 顶端窗体标题→站点名→`Slot.CtlName`→类型全名；第三档**两档运行时都 `(未命中)`**）＋机走的 `uiaPath`/`automationId`（UIA 树算）」；与上一条 `unresolved[]` 并成一件事做完。**等长双链按用户决定不做**——`pathCheck` 实测 `DuplicatePaths=0`/`DuplicateIds=0`，一条串已唯一；两条串之间**也没有互校**（旧口径：句柄链＋名字链等长、空段 `?` 占位、逐层互校、对不上停在第几层，2026-12-25 改判，原文见 `findings.md`〈输出契约〉那条括注） ｜ 状态: 完成（已提交 `d325434`），现网三发实测 `DuplicatePaths=0` / `DuplicateIds=0`
+- [x] **口径残留清洗第二轮（六处，只动注释与 Markdown）** —— 全读源码带出的，都是上轮清洗漏的：契约 XML 注释两处仍把内部虚拟根写成 `TreeNode+CollectionNode`（D19 已推翻它，而这两处会被 IDE Hover／文档工具直接读出去）、`DataBases` 注释里那条"TreeView 白名单里没有它"的 `todo(claude):` 已过期（读法正是同一个文件已实现的）、`ClrLayout` 树那四档"还没在活进程上钉过"与 net10 靶已钉冲突、靶头注释把已接入的树写成"完全看不见"（靶头是回归 oracle）、`test/README.md` 把已被 A/B 否掉的"前台/可见性"归因当现值写。逻辑零改动 ｜ 状态: 完成（**未提交**）｜ 验证表见 `progress.md` 同日节
 - [x] **口径残留清洗**（六处，只动注释与 Markdown）—— 现网推翻的「4.8 有明面 `nameValue`」还剩 5 处未清（含**靶头注释两处**，那是回归 oracle）；「双 Path 互校」这个词与实现不符（等长不做后代码里从没比过）；`.gitignore` 还叫使用者 `--redact`；「输出全 ASCII」两处；`Kind` 的 `tableNotScanned` 与 README 的 `nofield` 两份清单没跟着代码走 ｜ 状态: 完成，**已提交推送 `d325434`**，详情与验证表见 `progress.md` 同日节
-- [x] **把原生 `TreeView` 接进值层**（现网实测暴露的漏）—— 落地为**独立一根** `_meta.values.treeViews[]`（身份四件套 ＋ `TopLevelNodes`/`NodesOnHeap`/`Texts`/`TextsTruncated`/`Note`）＋ 四个计数，不进 `tables[]`/`unresolved[]`、不计入 `GridsFound`；`TreeNode` 走与 `DataRow` 同一条堆枚举归组（net10 实测 `_treeView`/`_parent`/`_text`/`_root` 全命中）。节点 text 按用户裁定**报**。判据等式 `sum(NodesOnHeap)+TreeNodesUnowned+TreeNodesInternal==TreeNodesSeen`（靶 5+1+2==8），**32/32 断言全中** ｜ 状态: 完成，**未提交**｜ 遗留：4.8 那档四个字段名未验（靠命中回显证伪，认不出时退 `parent==0` 并在 note 里说明）；`VirtualMode` 与未 Databind 的层没有 TreeNode 实例，`NodesOnHeap` 只是下限
-- [x] **`currencymanager` 断言降格**（前半件）—— `SafeFirst` 把"这条类型链上没这个字段"与"字段在、值为空"折成同一个 `IsNull`，现网那一发于是拿**没读到**当**确认为空**。改成 `lay.Find` 拿字段本身、按三态各说各话 ｜ 状态: 完成（未提交）
+- [x] **把原生 `TreeView` 接进值层**（现网实测暴露的漏）—— 落地为**独立一根** `_meta.values.treeViews[]`（身份四件套 ＋ `TopLevelNodes`/`NodesOnHeap`/`Texts`/`TextsTruncated`/`Note`）＋ 四个计数，不进 `tables[]`/`unresolved[]`、不计入 `GridsFound`；`TreeNode` 走与 `DataRow` 同一条堆枚举归组（net10 实测 `_treeView`/`_parent`/`_text`/`_root` 全命中）。节点 text 按用户裁定**报**。判据等式 `sum(NodesOnHeap)+TreeNodesUnowned+TreeNodesInternal==TreeNodesSeen`（靶 5+1+2==8），**32/32 断言全中** ｜ 状态: 完成，**已提交推送 `9cd5779`**｜ 遗留：4.8 那档四个字段名未验（靠命中回显证伪，认不出时退 `parent==0` 并在 note 里说明）；`VirtualMode` 与未 Databind 的层没有 TreeNode 实例，`NodesOnHeap` 只是下限
+- [x] **`currencymanager` 断言降格**（前半件）—— `SafeFirst` 把"这条类型链上没这个字段"与"字段在、值为空"折成同一个 `IsNull`，现网那一发于是拿**没读到**当**确认为空**。改成 `lay.Find` 拿字段本身、按三态各说各话 ｜ 状态: 完成（**已提交推送 `9cd5779`**）
 - [ ] **`currencymanager` 补候选名**（后半件）—— 现网装的 DX 版本这个字段到底叫什么仍无活进程证据，**不猜名字**；要用 `test/FieldProbe` 在有 `nullListSource` 的那个视图类上钉出来再登记 ｜ 状态: 排队（要挂现网）
-- [ ] **`typed-dataset-derive`：认派生表与派生行**（`findings.md`〈值层〉记着的静默缺陷）—— 现在四处按全名精确比 `System.Data.DataTable`/`DataRow`，typed DataSet 的派生类型一律不认 ⇒ `rowCount` 报 0 而长得像"确实是空表"。改成走 `ClrLayout.DerivesFrom`（现成、带缓存），**四处判点要一并列全**（`ValueReader` 的表与行两处、`DataSourceResolver.HasTable`、以及归组侧），靶补两个派生假类一正一反 ｜ 状态: 排队 ｜ ⚠ 认派生类后 `TablesSeen` 计数会变，**28/12/15 基线与靶期望要重跑**
+- [ ] **`typed-dataset-derive`：认派生表与派生行**（`findings.md`〈值层〉记着的静默缺陷）—— ADO 那几类按类型全名精确比，typed DataSet 的派生类型一律不认；**判点实为 6 处**（表侧 3＋行侧 1＋`Classify` 的 `dataView`/`dataSetTable`），清单与一发 grep 在 `findings.md`〈值层〉第一条（行号会漂，别再抄进本文件）。改成走 `ClrLayout.DerivesFrom`（现成、带缓存），靶补派生假表/假行一正一反 ｜ 状态: 排队 ｜ ⚠ 三条硬约束：①**表侧与行侧必须同批改**，只改表侧会把今天诚实的 `unresolved` 换成 `rowCount` 假 0；②补靶后**先在未改代码上跑一发**，钉今天到底报 `unresolved` 还是把列数当条数报成 `objectList`；③认派生类后 `TablesSeen` 会变，**28/12/15 基线与靶期望要重跑**
 - [ ] meta-closed-but-alive-forms: `_meta.values.closedButAliveTopForms`——顶层且无句柄的窗体计数，现在靠人工数 ｜ 状态: 排队
 - [ ] table-column-fingerprint: 表的**列名指纹**——现场结果表 `TableName` 常为空串，跨快照只能按行列数认；与"多网格共一张表时 owner 只取第一个"一并做（见 `findings.md`〈窗体归属与标题〉） ｜ 状态: 排队
 - [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`；契约键已定 `editors[].bindingMember`，**要连原始路径一起报** ｜ 状态: 排队
-- [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队
+- [ ] sample-and-diff（#3）: `--watch` 前台 ring ＋ MCP 会话内 `diff` ｜ 状态: 排队 ｜ Blocked by: table-column-fingerprint
 - [ ] dual-bitness-release（#4）: x86/x64 自包含发布 ＋ 位数 launcher ＋ golden 回归 ｜ 状态: 排队
 - [ ] read-from-dump（#5）: 值层接到 dump ｜ 状态: 排队
 - [ ] ui-portrait（#6）: 单 JSON 画像 ｜ 状态: 排队 ｜ Blocked by: dual-bitness-release
@@ -65,13 +66,13 @@
 - [x] MUST（待确认）：`currencyManager` 那一档**不再拿"没读到"当"确认为空"**——`(未命中)` 时措辞必须说"没能据此判断 BindingContext" —— **实测过**：靶两条 `nullListSource` 的 note 都改了口径，`fields.currencymanager` 仍如实 `(未命中)`
 - [x] MUST（待确认）：值层仍然可复现 —— **实测过**：纯 `--values` 两发去 `RunId`/计时后逐字节等；六工程 0 警告 0 错误
 - [ ] MUST（待确认）：两前端仍然同构 —— **差一条没钉死**：CLI 12 发 vs MCP 14 发并集 217/216，唯一差集是 `PathCheck.Notes[]`（只在第二条路触发时才出现的键，MCP 那 14 发一次都没触发）。补法：等 `Anchored<ViaHandle` 那种状态再现时跑一发 MCP，或找到稳定的触发办法。旧的 96/96、81/81 是**单发数法**，与并集不可比
-- [ ] MUST（待确认）：树这一路在 **.NET Framework 4.8 活进程**上至少命中一次（`_root`/`treeView`/`parent`/`text` 四档的裸名档）—— **没跑**，要挂现网（单独点头）
+- [ ] MUST（待确认）：树这一路在 **.NET Framework 4.8 活进程**上至少命中一次（`_root`/`treeView`/`parent`/`text` 四档的裸名档）—— **没跑**，要挂现网（单独点头）；那一发还要顺带钉 `root` 认不出时退 `parent==0` 会不会把虚拟根那条文本一起报进 `Texts`（`findings.md`〈界面上的树〉倒数第二条，代码读出来的形状、未实测）
 - [x] SHOULD（待确认）：**文本四态各长得不一样**——真文本／空串（确实没有）／空集合（确实没有节点）／字段缺席（那档没认出来），差额写进 `note` —— **实测过**：靶 `treeEmpty` 给 `[]`、`treeNative` 给 5 条 Ordinal
 - [ ] MAY（待确认）：`MaxTreeViews`/`MaxTreeTexts` 两道截断——**代码有、靶没有**（靶只有 2 棵树、5 条文本），真实形状够不着；按 D5 不为分支可测造假形状，**这两道未验**
 
 ## 阶段（当前任务）
 
-**当前阶段:** Phase 1 已做完并 net10 靶实测（32/32），**未提交**；下一刀 Phase 2
+**当前阶段:** Phase 1 已做完、net10 靶实测 32/32、**已提交推送 `9cd5779`**；下一刀 Phase 2
 
 ### Phase 0: 先查现成答案（本任务硬门槛）
 - [x] 查本仓另一侧 → `TreeNode` 归组照抄 `ValueReader.cs` 的 `DataRow`（堆枚举 + 按字段归组，不要求树先被扫到）；`DerivesFrom` 已现成带缓存
@@ -84,7 +85,9 @@
 - [x] 节点 text 按用户裁定报；上限只卡条数
 
 ### Phase 2: `typed-dataset-derive`
-- [ ] 先列全四处判点 → 改 `DerivesFrom` → 靶补派生假表/假行一正一反 → **重跑 28/12/15 基线与两前端同构**
+- [x] 列全判点 → **6 处**（表侧 3＋行侧 1＋`Classify` 的 `dataView`/`dataSetTable`），清单与 grep 在 `findings.md`〈值层〉；同条改判：假 0 是半改之后的形状
+- [ ] 在**未改代码**上先跑派生靶一发，钉今天到底报 `unresolved` 还是把列数当条数报成 `objectList`
+- [ ] 改 `DerivesFrom`（**表侧与行侧同批**）→ 靶补派生假表/假行一正一反 → **重跑 28/12/15 基线与两前端同构**
 
 ### Phase 3: `uia-walk-cancel`（节点边界标志 ＋ MCP host 互斥）
 - [ ] 先测：超时后到底还在发多少跨进程请求（别只按 74 ms/节点推算）
@@ -118,22 +121,15 @@
 - 靶占着自己的 exe 时编译报 MSB3021/MSB3027，会白跑一发旧二进制 → 顺序固定 `stop.flag → build → 起靶`
 - 树这一路连踩两次四态合并（虚拟根按类型名猜不中、空树的 `[]` 被折成字段缺席）——都是**先把形状打出来才发现的**，见 `progress.md` 2026-12-25 最后一节
 - 「靶上 `ViaHandle` 必须为 0」这条旧口径被实测推翻（`comboPath` 真会掉出 ControlView 树）→ 靶上钉等式，不钉单个数。⚠ **但"为什么掉"我第一版归因成"前台/可见性"，A/B 实验把它否了**（挡住时 8/8 不掉、另一个实例 6/6 都掉、再一个 14/14 都不掉）→ 归因收回，进 `findings.md`〈待决问题〉与下面这条待办
+- `dotnet build -c Debug` 第一次在 `test/FieldProbe` 上报过 `NETSDK1047`（"指定的 framework 为 net10.0-android"），单工程与整解决方案重跑都是 6 工程 0 警告 0 错误、**未复现**，也没动任何配置——真撞上时先重跑一次再说，别按 android 去查 csproj
 - 无阻塞
 
 ## 下次会话交接
 > 覆盖重写，上限 15 行。写于 2026-12-25（本轮末）：当时为真，动手前先核 `git status --porcelain`、`git log --oneline -3` 现取，别信本文档。
-1. **本批随归档一起提交推送**（`currencymanager` 三态降格 ＋ 原生 `TreeView` 接入 ＋ 复核方三处收尾 ＋ `wire-list-controls` 归档 ＋ 三件套同步）——哈希现取 `git log --oneline -4`，别抄本文档；脏项清单现取 `git status --porcelain`。
-2. **`wire-list-controls` 已归档**到 `doc/archive/2026-12-25-wire-list-controls/`（`归档.md` 蒸馏 ＋ `流水.md` 原文），状态是 **complete with warnings**，不是 complete：两条 warning（`entries` 现网从未命中、「≥N」分支按 D5 不造靶永久未验）都在归档件里，别当已验。
-3. 当前任务 `values-gap-closeout` **在跑**，下一刀是 **`typed-dataset-derive`**（认派生表/派生行）。动手前先列全四处判点（`ValueReader` 的表与行两处、`DataSourceResolver.HasTable`、归组侧），改完**必须重跑 28/12/15 基线与两前端同构**——`TablesSeen` 会变。
-4. 已实测基线（net10 靶，含复核改动后重跑）：数据控件 **28** → 出表 **12** ＋ `unresolved`/`gridNotes` **15**；editors 4；树 **2 棵 / 8 节点 / 内部根 2 / 游离 1**，等式 `5+1+2==8`；树期望 **32/32**；六工程 0 警告 0 错误。
-5. 回溯键只钉**等式**不钉单个数：`ValueItems 21`、`WithKey 12`、`NoHandle 9`、`dup 0`；`Anchored`/`ViaHandle` 的分配会变（掉出树时 `11+1`，不掉时 `12+0`），**为什么掉没定住** → 待办 `uia-dropout-cause`。
-6. **两前端同构还差一条没钉死**：并集 217/216，差的 `PathCheck.Notes[]` 只在"掉出树"那种状态下出现，MCP 14 发都没赶上 ⇒ 验收里保持未勾；旧的 96/96、81/81 是单发数法，**别和并集混**。
-7. 跑法：起靶 → `WinShutter.exe --pid <pid> --values [--ui --uia]`；停靶**只放哨兵**（禁 kill），顺序固定 `stop.flag → build → 起靶`；钉字段名用 `test/FieldProbe <pid> <类型子串>`。树/等式/同构的核对脚本本轮放在临时目录，**没进仓库**（要不要落成 `test/` 里的正式回归件，问用户）。
-8. 代码里挂着 `todo(claude):` 的两块：①`currencyManager` 候选名（措辞已降格，**没有活进程证据不猜**）；②`PropertyStore` 解袋（`read-binding-member`）——Name／DataBindings／modern 侧关窗标题三样都卡它。
-9. 四条坑：①字段名像≠语义对（`_itemsCount`，D15）；②纯数字 `AutomationId` 不是真名；③UIA 树只枚举此刻可见的界面；④**内部结构只能按地址认，不能按类型名猜**（`TreeView._root` 指的是普通 `TreeNode`，D19）。
-10. 不变的口径：契约键 **PascalCase**；`hops` 只列对象之间的边（旧采集件跳数 −1 读）；`--redact` 已删别复活；工具不掩码，红线只在"写进文件／工单／仓库"那一刻。
-11. 打现网规矩：先 `dotnet publish` 重出 x86 产物（`win-x86/publish/` 那份停在 12-24 12:31，没有此后任何改动，**树这一路 4.8 也从没验过**）；快照挂起目标几百毫秒到几秒，**每次单独同意**；结果 JSON 只落本机临时目录，**绝不进仓库**。
-12. **本机绝对路径一律不写进本仓**；已推送历史里那 3 个提交含本机路径，用户裁定不重写，别再提。**提交前固定动作**：跑红线扫描（命令与词表在记忆 `winshutter-pii-redline`，含未跟踪文件与刚写的每一段，**归档件同样要扫**），扫不过就不提交。
-13. 两份 UIA 讨论稿（`doc/uia-walk-cost.md`、`doc/external-tools.md`）**不入库**：别提交、别在三件套里建指向；另一工具留下的记忆目录放着不删。那件离线读程序集元数据的一次性工具**已定收进 `test/`**（Todo `meta-tool-into-test`），搬之前先清掉里面的本机路径、补正式 CLI 与 README。
-14. 顺序（用户裁定的这条）：`typed-dataset-derive` → `uia-walk-cancel`（标志＋MCP 互斥，**别按"加 volatile 即可"做**，见 `findings.md`〈三条采集路〉）→ `table-column-fingerprint` → 才开 `sample-and-diff`；`uia-walk-subprocess` 单独评估。**写阶段（点击/改值）另立任务，权限模型要用户定。**
-15. 现值只有一处：`progress.md`〈仍然成立〉块（**20 条已到上限**，再加先合并同类，不许删条目凑数）；块与任何节冲突时以块为准，并当场改掉节里那句。
+1. **git 定性**：前两刀（`currencymanager` 三态降格 ＋ 原生 `TreeView` 接入 ＋ 复核方收尾 ＋ `wire-list-controls` 归档）已提交推送，哈希与脏项清单都现取。本轮那 6 处口径修复**只动注释与 Markdown，还没提交**——提交前照旧跑红线扫描（命令与词表在记忆 `winshutter-pii-redline`，含未跟踪文件与刚写的每一段，归档件同样要扫），扫不过就不提交；**本机绝对路径一律不写进本仓**（已推送历史里含它的那几个提交，用户裁定不重写，别再提）。
+2. **有意不入库的两项**：`doc/uia-walk-cost.md`、`doc/external-tools.md` 两份讨论稿别提交、也别在三件套里建指向；另一工具留下的记忆目录放着不删。那件离线读程序集元数据的一次性工具**已定收进 `test/`**（Todo `meta-tool-into-test`），搬之前先清掉里面的本机路径、补正式 CLI 与 README。
+3. **下一刀 `typed-dataset-derive` 的入口**：读 `findings.md`〈值层〉倒数两条——判点 **6 处**与那发 grep 在前一条，后一条是顺序硬约束（**别只改表侧**，那会把今天诚实的 `unresolved` 换成 `rowCount` 假 0）。补靶后先在**未改代码**上跑一发，钉今天到底报 `unresolved` 还是把列数当条数报成 `objectList`；改完必须重跑靶基线与两前端同构（`TablesSeen` 会变）。
+4. **当前不应继续做的**：别猜 `currencyManager` 候选名（没有活进程证据就不猜）；别擅自挂现网——快照要挂起目标几百毫秒到几秒，**每次单独同意**，且先 `dotnet publish` 重出 x86 产物，结果 JSON 只落本机临时目录；`Anchored`/`ViaHandle` 的**绝对值**不能拿来下结论（成因未定，待办 `uia-dropout-cause`）。
+5. **仓库外的临时手段**：树／等式／同构的核对脚本本轮放在临时目录，**没进仓库**；要不要落成 `test/` 里的正式回归件，问用户。
+6. **顺序（用户裁定）**：`typed-dataset-derive` → `uia-walk-cancel`（节点边界标志＋MCP host 互斥，**别按"加个 volatile 即可"做**，见 `findings.md`〈三条采集路〉）→ `table-column-fingerprint` → 才开 `sample-and-diff`；`uia-walk-subprocess` 单独评估。**写阶段（点击/改值）另立任务，权限模型要用户定。**
+7. **其余现值一律回 `progress.md`〈仍然成立〉块查，本文件不复述**：靶基线、回溯键三条等式、两前端同构差额、跑法与停靶哨兵顺序、口径不变项都在块里；代码里 `todo(claude):` 挂在哪几处用 `grep -rn "todo(claude):" src test` 现取。块 **20 条已到上限**，再加先合并同类，不许删条目凑数；块与任何节冲突时以块为准，并当场改掉节里那句。

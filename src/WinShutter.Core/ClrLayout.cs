@@ -119,8 +119,9 @@ internal sealed class ClrLayout
         [Slot.BitsMap] = ["_dbNullBits", "dbNullBits"],
         [Slot.BitsData] = ["_array", "m_array"],
         // ↓ 原生 System.Windows.Forms.TreeView 的节点档（TreeNode 不是 Control，是 Component，所以只能像
-        //   DataRow 那样在堆上枚举、按"这是哪棵树的节点"归组）。⚠ **这四档都还没在活进程上钉过**——
-        //   候选名按两档的命名习惯各留一个（4.8 裸名／modern 下划线），命中回显 fields 是唯一的判据，
+        //   DataRow 那样在堆上枚举、按"这是哪棵树的节点"归组）。⚠ **四档都只在 net10 靶上钉过**
+        //   （2026-12-25 FieldProbe：<c>_treeView</c>/<c>_parent</c>/<c>_text</c>/<c>_root</c>），
+        //   **4.8 那一档一次都没钉过**——候选名按两档的命名习惯各留一个，命中回显 fields 是唯一的判据，
         //   对不上就是 ["(未命中)"]，不许看着像就当它读到了（同 _itemsCount 那次的教训）。
         [Slot.TreeNodeOwner] = ["treeView", "_treeView"],
         [Slot.TreeNodeParent] = ["parent", "_parent"],

@@ -16,7 +16,7 @@
 - 两前端同构（CLI vs MCP 键路径）：**并集口径 217 / 216，差一条**——`_meta.Values.PathCheck.Notes[]` 只在第二条路触发时才出现，MCP 那 14 发一次都没触发 ⇒ **这条键的 MCP 同构还没钉死**（不是形状不同构）。值层子树 118 条。旧数 96/96 与 81/81 是**单发计数**，与并集不可直接比——同构检查要固定数法，否则每次都在跟自己的口径打架
 - 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）
 - 位数：`src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/` 那份 x86 产物是 12:31 编的，**没有此后的任何改动（含标题两档与去转义）**，要打现网先重新 publish
-- 未验范围：`--dump`、`--attach`、`net48`；装箱枚举只给底层整数；`listsize` 在 4.8 未命中。**原生树这一路只验过 net10 一档**——`TreeView._root`／`TreeNode._treeView`／`_parent`／`_text` 在 4.8 的裸名档全靠命中回显证伪，没命中就退"`parent==0` 数顶层 ＋ note 明说不可信"。`LockCount` 已在 4.8 现场给过**真值**（非 -1 哨兵、出现非 0），但**"0＝没持锁"仍未证伪**——缺一个已知持锁的样本
+- 未验范围：`--dump`、`--attach`、`net48`；装箱枚举只给底层整数；`listsize` 在 4.8 未命中。**原生树这一路只验过 net10 一档**——`TreeView._root`／`TreeNode._treeView`／`_parent`／`_text` 在 4.8 的裸名档全靠命中回显证伪，没命中就退"`parent==0` 数顶层 ＋ note 明说不可信"（⚠ 退这条时 `Texts` 也不再剔虚拟根那一条，`note` 目前没说这件事——2026-12-25 读代码发现、**未实测**，细节在 `findings.md`〈界面上的树〉倒数第二条）。`LockCount` 已在 4.8 现场给过**真值**（非 -1 哨兵、出现非 0），但**"0＝没持锁"仍未证伪**——缺一个已知持锁的样本
 - 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻
 - 操作顺序照做：**`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**；停靶只用哨兵，不用 kill
 - 已完成任务的现值与流水都在 `doc/archive/2026-12-24-*/`（`归档.md` 是蒸馏、`流水.md` 是原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
@@ -120,3 +120,31 @@
 | 纯 `--values` 两发全等 | 过 ｜ 去 `RunId` 与两处 `ElapsedMs` 后逐字节等（原始差异就这 3 对） | 任何按堆枚举顺序输出的改动 |
 | currencyManager 降格 | 过 ｜ 靶上两条 `nullListSource` 的 note 都改成"这一发没能据此判断 BindingContext"，`fields.currencymanager` 仍如实 `["(未命中)"]` | 有人又把它折回一个 IsNull |
 | 现网回显（树 + `entries`） | **没跑** ｜ 挂现网要单独点头；`--referrers` 本轮未跑（没动那块代码） | 4.8 档 `_root`/`treeView`/`_parent`/`_text` 对不上时 |
+
+# 2026-12-25 全读源码复核 ＋ 口径残留清洗第二轮（6 处，只动注释与 Markdown）
+
+### 做了什么
+- 按 `plan.md`〈当前进度怎么读〉的入口读完三件套后，把 `src/` 22 个文件 ＋ `test/` 7 个（约 5000 行，含 csproj 与 `test/README.md`）全读一遍逐条对文档：一条快门的四段、6 类数据承载控件共用 `DataSourceResolver.Resolve`、四态在 `ShowValue`/`ReadCell`/`ReadString` 三处分死、节点的等式与两把回溯键——**都在文档说的位置上，没读出行为层面的偏差**。
+- 清掉 6 处口径残留，全部是文字，逻辑零改动：
+
+| # | 位置 | 原来写着 | 现在 |
+|---|---|---|---|
+| 1 | `CaptureReport.cs` 的 `TreeViewInfo.TopLevelNodes` 注释 | 虚拟根是 `TreeNode+CollectionNode` | 普通 `TreeNode`、按 `TreeView._root` 的地址认；补"4.8 那档还没验" |
+| 2 | 同文件 `TreeNodesInternal` 注释 | 同上 | 同上，并写清第一版按类型名猜会报 0、不剔它顶层数会掉成 1 |
+| 3 | `ValueReader.cs` 的 `DataBases` 注释里那条 `todo(claude):` | "TreeView 白名单里没有它 ⇒ 结果里完全看不见" | 删过期 todo，换成一句"原生树刻意不在这一栏，另走 `treeViews` 一根" |
+| 4 | `ClrLayout.cs` 树那四档的注释 | "这四档都还没在活进程上钉过" | "四档都只在 net10 靶上钉过，**4.8 一次都没钉过**" |
+| 5 | `test/CtlTarget/Program.cs` 树那一节节头 | "界面上那棵树在结果里完全看不见" | 改成"以前完全看不见 → 2026-12-25 接上；期望见头注释 ⑦"（靶头注释是判靶的东西，不能留现在时态的旧漏） |
+| 6 | `test/README.md` 的 `CtlTarget` 行 | "`comboPath` 会**因前台/可见性**掉出 ControlView 树" | 掉是实测事实、**为什么掉没定住**；旧归因已被 A/B 否掉，指路 `findings.md`〈待决问题〉与待办 `uia-dropout-cause` |
+
+- `findings.md`〈值层〉补两条（读源码带出的，不是本轮改出来的）：① ADO 判点**是 6 处不是 4 处**（表侧 3＋行侧 1＋`Classify` 的 `dataView`/`dataSetTable`），附一发 grep 钉位置；② **表侧与行侧必须同批改**——只改表侧会把今天诚实的 `unresolved` 换成 `rowCount` 假 0。同条记下"今天到底报哪种"**还没实测**：`Slot.ColList` 候选名里有 `columns`/`_columns`，若它顺到 DataTable 自己的列集合字段，`CountOf` 会把**列数当条数**报成 `objectList`。
+- `plan.md`〈下次会话交接〉按技能〈plan.md〉的规矩从 15 条压到 7 条：块里已有的基线数字、回溯键三条等式、同构差额、跑法、坑、口径改成指路。**这条是可回退的**，不接受就照 `git diff` 还原那一节。
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|---|---|---|
+| 六工程编译（注释改动后） | 过 ｜ `dotnet build -c Release` 6 工程、0 警告 0 错误（数法 `dotnet build -c Release --nologo -v m 2>&1 \| grep -cE ' \-> .*\.dll'`）；`-c Debug` 同 | 注释里写 `<see cref="…">` 指到 internal 成员会报 CS1574（本轮先写了 `TreeViewRoot`，已退回普通代码体） |
+| 旧口径串已清 | 过 ｜ `CollectionNode` 在 `src`＋`test` 只剩 2 处"第一版就是按它猜"的改判叙述；`漏一类`／`看不见这棵树`／`因前台` 三串在 `src`＋`test` 已归零 | 新写的注释复活旧口径 |
+| 判点 grep 可复跑 | 过 ｜ `findings.md`〈值层〉那条 grep 恰好 6 行命中 | 有人改了判型写法——那条 findings 要跟着改 |
+| 三件套格式 | 过 ｜ `grep -n '^# [0-9]' doc/active/progress.md` 一发拿到目录；〈仍然成立〉块**仍 20 条**（第 19 条就地改，没加行） | 块加到 21 条 |
+| 靶行为未回归 | **没跑** ｜ 逻辑零改动，靶没起；下一刀 `typed-dataset-derive` 本来就要重跑 32/32 与基线，届时一并覆盖 | 若注释改动其实动了代码，只有重跑才看得见 |
+| 红线扫描 | **待提交前跑** ｜ 本轮新写的每一段（含上面两张表）都归入词表扫描集 | 提交前没扫就算不上验过 |

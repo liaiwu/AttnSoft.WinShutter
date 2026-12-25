@@ -361,7 +361,9 @@ components.Add(comboLong, "comboLong");
 form.Controls.Add(comboLong);
 
 // ==== 原生 TreeView（2026-12-25 接入）====
-// 现网暴露的漏：界面上那棵"数据库浏览器"树在结果里**完全看不见**（白名单里没有原生 TreeView）。
+// 这一根为什么存在（现网暴露的漏）：界面上那棵"数据库浏览器"树**以前**在结果里完全看不见——白名单里没有原生
+// TreeView，2026-12-25 才接上（树不是表，所以走 treeViews 一根，不进 tables/gridNotes，也不计 gridsFound）。
+// 计数、路径与判据等式的期望全部写死在头注释 ⑦，这一节只放形状。
 // 三个形状同时摆出来，正反都有：treeNative 有节点、treeEmpty 一个都没加、orphan 是 new 出来没 Add 的游离节点。
 // 读法与 DataRow 同一条：TreeNode 不是 Control，只能在堆上枚举、按"这是哪棵树的节点"归组。
 TreeView treeNative = new() { Name = "treeNative" };

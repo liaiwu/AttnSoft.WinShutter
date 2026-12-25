@@ -227,9 +227,12 @@ public sealed class TreeViewInfo
     public string? UiaPath { get; set; }
     /// <summary>这棵树自己的 AutomationId，同 <see cref="EditorInfo.AutomationId"/>。</summary>
     public string? AutomationId { get; set; }
-    /// <summary><b>顶层节点数</b>，不含内部虚拟根。判据两档不同（2026-12-25 靶实测）：4.8 是 <c>parent</c> 为空，
-    /// modern .NET 是 <c>parent</c> 指向那棵树的 <c>TreeNode+CollectionNode</c>——只认前者会把现代档判成 1 个顶层。
-    /// 这一档不看展开，比 <see cref="NodesOnHeap"/> 硬；判不出来时 <see cref="Note"/> 会明说它不可信。</summary>
+    /// <summary><b>顶层节点数</b>，不含内部虚拟根。判据两档不同（modern 一档 2026-12-25 靶实测，4.8 一档未验）：
+    /// modern .NET 是 <c>parent</c> 指向这棵树的<b>内部虚拟根</b>——它是 <c>TreeView._root</c> 指着的一个
+    /// <b>普通 <c>TreeNode</c></b>，不是派生类，按类型名筛不掉；只认"parent 为空"会把现代档整个判成 1 个顶层。
+    /// 4.8 那档应是 <c>parent</c> 为空（<b>还没在 4.8 活进程上验过</b>）：认不出虚拟根时只能按这条数，
+    /// 并在 <see cref="Note"/> 里明说数出来的顶层数不可信。
+    /// 这一档不看展开，比 <see cref="NodesOnHeap"/> 硬。</summary>
     public int TopLevelNodes { get; set; }
     /// <summary><b>堆上真实存在的节点总数</b>（含各层子节点，<b>不含</b> <see cref="ValuesMeta.TreeNodesInternal"/>
     /// 那个内部虚拟根）。⚠ 这是<b>下限</b>不是全量：
@@ -294,9 +297,11 @@ public sealed class ValuesMeta
     /// <summary>没能归到任何一棵树上的节点数（"这节点属于哪棵树"那一档字段名对不上，或 <c>owner</c> 本就为空——
     /// 手工 new 出来还没 <c>Add</c> 的节点确实长这样）。</summary>
     public int TreeNodesUnowned { get; set; }
-    /// <summary>被剔掉的<b>内部虚拟根</b>数：现代 WinForms 每棵 <c>TreeView</c> 底下垫一个
-    /// <c>TreeNode+CollectionNode</c>（2026-12-25 靶实测：不剔就每棵树多半一个节点，且真顶层的 <c>parent</c>
-    /// 指着它、<c>parent==null</c> 那条判据会掉成 1）。它不是界面上的节点，但必须进等式，不能静默丢。</summary>
+    /// <summary>被剔掉的<b>内部虚拟根</b>数：现代 WinForms 每棵 <c>TreeView</c> 底下垫一个<b>普通 <c>TreeNode</c></b>
+    /// （2026-12-25 靶实测：<c>TreeView._root</c> 指着它，<c>TreeNodeCollection._owner</c> 同指一个对象；
+    /// 它不是派生类，<b>按类型名筛不掉</b>，只能按地址扣——第一版就是按 <c>+CollectionNode</c> 猜的，结果这一档报 0、
+    /// 每棵树多半一个节点。不剔它还更坏：真顶层的 <c>parent</c> 指着它、<c>parent==null</c> 那条判据会掉成 1）。
+    /// 它不是界面上的节点，但必须进等式，不能静默丢。</summary>
     public int TreeNodesInternal { get; set; }
     /// <summary>回溯键这次到底配上了多少、配上的那些唯不唯一（同时开了 <c>--values</c> 与 <c>--uia</c> 才有；
     /// 否则字段缺席并记进 _meta.unread）。它回答的是<b>回溯可不可信</b>：<see cref="PathCheckInfo.WithKey"/> 是覆盖率，

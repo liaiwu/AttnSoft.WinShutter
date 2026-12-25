@@ -29,10 +29,8 @@ internal static class ValueReader
     /// ListControl（ComboBox／ListBox／CheckedListBox 的共同基类，条目与数据源各在一档）、ListView（只有自有条目，没有 DataSource）。
     /// 认的是基类全名而不是实例类型名——靶里的假类就是照真 DevExpress 的全名做的。
     /// 走的是同一条 DataSourceResolver，控件类型只决定"从哪一栏进"，不决定解析规则。
-    /// todo(claude): 现网实测还漏一类——原生 `System.Windows.Forms.TreeView`（界面上的"数据库浏览器"那棵树就是它），
-    ///   白名单里没有它 ⇒ 结果里完全看不见这棵树。接它之前要先解决一件事：`TreeNodeCollection` 自己不装数组
-    ///   （只握 `owner`/`_owner`），节点真躺在 `TreeNode.children : TreeNode[]`（4.8）里，`CollectionOf` 那条
-    ///   下降路走不通——对路的读法是仿 `DataRow`：堆上枚举 `TreeNode`、按 `treeView` 字段归组（见 doc/active/plan.md 待办）。</summary>
+    /// 原生 <c>TreeView</c> <b>刻意不在这一栏里</b>：它没有"这里本该带一张表"的语义，塞进来等于假报，
+    /// 所以另走 <c>_meta.values.treeViews</c> 一根（见 <see cref="WinFormsTreeView"/> 与 <see cref="WinFormsTreeNode"/>）。</summary>
     private static readonly string[] DataBases =
     [
         "DevExpress.XtraGrid.GridControl",
