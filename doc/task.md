@@ -15,8 +15,8 @@
 | 完成 | read-control-values | 读编辑器值与网格数据；含通用数据源解析与表归属到窗体 |
 | 完成 | find-referrers | 反查引用链：谁在攥着不放、经哪些字段（2026-12-24 判 complete，含链语义与取目标口径） |
 | 完成（带 warning） | wire-list-controls | 四条缺口接完 ＋ 现网 4.8 三发回显，**2026-12-25 归档** `archive/2026-12-25-wire-list-controls/`；两条 warning：`entries` 从未命中、「≥N」分支未验 |
-| **在跑** | values-gap-closeout | 值层现网缺口收口：`currencymanager` 三态降格与原生 `TreeView` 接入已完成并靶实测，下一刀 `typed-dataset-derive` |
-| 排队 | sample-and-diff | `--watch` 前台采样；MCP 会话内连续快照与 `diff`（**被 `table-column-fingerprint` 挡着**：没列名指纹跨快照认不出同一张表） |
+| **在跑** | values-gap-closeout | 值层现网缺口收口：`currencymanager` 降格、原生 `TreeView`、`typed-dataset-derive`、UIA 取消＋属性打包、归属按控件各带一份＋列名指纹**都已落地并靶实测**；剩 `net48-tree-toplevel`（等现网那一发的命中字段名与计数）｜**全部未提交** |
+| 排队 | sample-and-diff | `--watch` 前台采样；MCP 会话内连续快照与 `diff`（原阻塞 `table-column-fingerprint` 已清：跨快照配表可用 `tables[].Fingerprint` ＋ `Owners[].Hwnd`） |
 | 排队 | dual-bitness-release | x86/x64 自包含发布、位数 launcher、golden 回归 |
 | 排队 | read-from-dump | 从崩溃转储读值（此时没有 UIA） |
 | 排队 | ui-portrait | 一份 JSON 把身份+值+坐标+线程拼齐 |

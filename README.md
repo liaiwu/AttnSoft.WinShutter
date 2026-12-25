@@ -86,6 +86,8 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 
 > 网格归属是**自证**的，不靠猜：每张表带 `via`（实际走过的字段路径，如 `dataSource→tables[明细B]`、
 > `dataConnection→dataSource→table`）与 `notes`（例："行集合是 DataView 且设了 RowFilter，DataTable 是全量、界面只是子集"）。
+> 指向同一张表的控件**一个一条**记在 `tables[].owners[]`（各自带自己那条到顶的归属链与句柄）——多个网格共用一张表时不再只报第一个。
+> 每张表还有一个 `fingerprint`（表名＋列名的 64 位哈希）：现场的结果表八成都市没有表名，跨快照本来只剩"几行几列"可比。⚠ 它是 **schema 键不是实例键**——表名与列名都一样的两张表就是同一个键，要落到"哪一个界面的哪一张"得配 `owners[].hwnd`；列被上限截过时键尾带 `+`。
 > 解析不出行集合的网格逐个进 `_meta.values.gridNotes` 并**分种**——`nullListSource`（BindingContext 缺失，dump 上常见）、
 > `lazyList`（DX 的懒物化包装）、`typeSource`（源是个 Type，会现造空表）、`objectList`（对象列表，报条数不报列），
 > 外加两种兜底 `unresolved`（连形状都没认出来）与 `tableNotScanned`（解到的表不在本趟扫到的表里）——
