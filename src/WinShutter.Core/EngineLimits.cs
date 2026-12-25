@@ -14,6 +14,11 @@ internal static class EngineLimits
     public const int MaxRowsPerTable = 200;
     public const int MaxForms = 60;
 
+    /// <summary>界面上树的棵数与每棵树报出的节点 text 条数（工具不掩码，所以**条数**是唯一的体积闸，
+    /// text 本身不截——与单元格里那一份口径一致）。超了写进 <c>TreeViewInfo.TextsTruncated</c> 与 _meta。</summary>
+    public const int MaxTreeViews = 40;
+    public const int MaxTreeTexts = 200;
+
     /// <summary>数条数专用的上限，**不借列上限**（300）：借了会把 305 条报成 300 条。
     /// 只有"这个集合上没有计数字段、只能逐个元素数"时才会走到这，走到顶就停并报「≥上限」。</summary>
     public const int MaxListElements = 1000;

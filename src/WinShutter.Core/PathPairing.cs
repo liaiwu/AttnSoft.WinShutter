@@ -54,6 +54,10 @@ internal static class PathPairing
         foreach (UnresolvedInfo u in vm.Unresolved)
             Take(u.Hwnd, byTree, "unresolved " + u.Type, ref anchored, ref noHandle, missed,
                 (p, id) => { u.UiaPath = p; u.AutomationId = id; });
+        // 树也要能走回去：回溯键这一档对 TreeView 与对未解析控件是同一件事（将来要点开哪个节点都得先定位到这棵树）
+        foreach (TreeViewInfo t in vm.TreeViews)
+            Take(t.Hwnd, byTree, "treeview " + t.Type, ref anchored, ref noHandle, missed,
+                (p, id) => { t.UiaPath = p; t.AutomationId = id; });
 
         int viaHandle = 0, handleFailed = 0;
         bool timeout = false;
@@ -115,6 +119,8 @@ internal static class PathPairing
                 if (e.UiaPath is not null) got.Add((e.UiaPath, e.AutomationId, "edit " + e.Type));
         foreach (UnresolvedInfo u in vm.Unresolved)
             if (u.UiaPath is not null) got.Add((u.UiaPath, u.AutomationId, "unresolved " + u.Type));
+        foreach (TreeViewInfo t in vm.TreeViews)
+            if (t.UiaPath is not null) got.Add((t.UiaPath, t.AutomationId, "treeview " + t.Type));
         int dupPath = got.Count(g => got.Count(x => x.Path == g.Path) > 1);
         int dupId = got.Count(g => g.Id is not null && got.Count(x => x.Id == g.Id) > 1);
 
@@ -130,7 +136,7 @@ internal static class PathPairing
         vm.PathCheck = new PathCheckInfo
         {
             UiaNodes = uiaNodes,
-            ValueItems = (r.Editors?.Count ?? 0) + vm.Unresolved.Count,
+            ValueItems = (r.Editors?.Count ?? 0) + vm.Unresolved.Count + vm.TreeViews.Count,
             Anchored = anchored,
             ViaHandle = viaHandle,
             HandleFailed = handleFailed,

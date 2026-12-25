@@ -134,12 +134,18 @@ internal static class DataSourceResolver
             {
                 // 雷 A：BindingContext 缺失时 DX 把 listSource 直接置 null，而界面上行是照常有地——
                 // 尤其 dump 与"句柄未创建的活控件"必然这样。绝不能报"表空"。
-                // todo(claude): 现网 4.8 实测 `fields.currencymanager=["(未命中)"]`——DX 这个版本的视图类里没有这三个
-                //   候选名中的任何一个，所以下面那句"currencyManager 也为空"是**没读到**却当成了"确认为空"。
-                //   要么补候选名，要么把这句话降格成"控制器在、行集合为空"（见 doc/active/plan.md 待办）。
-                ClrObject cm = SafeFirst(ctl, lay, ClrLayout.Slot.CurrencyManager);
-                string why = cm.IsNull ? "且 currencyManager 也为空＝BindingContext 缺失（dump 或控件未创建句柄时必然），不代表没有行"
-                                       : "currencyManager 在场却没有行集合，可能是真没数据";
+                // ⚠ currencyManager 这一档必须分**三态**。旧写法用 SafeFirst，把"这条类型链上根本没有这个字段"
+                //   与"字段在、值确实为空"折成同一个 IsNull，于是 2026-12-25 现网那一发
+                //   （fields.currencymanager=["(未命中)"]）被报成"currencyManager 也为空＝BindingContext 缺失"——
+                //   那是拿**没读到**当**确认为空**，正是本仓库四态纪律反复踩的那类坑。现在按三态各说各话。
+                //   todo(claude): 另一半没做——现网装的 DX 版本这个字段到底叫什么仍无活进程证据，别凭命名习惯猜候选名。
+                ClrInstanceField? cmF = lay.Find(ClrLayout.Slot.CurrencyManager, ctl.Type);
+                string why = cmF is null
+                    ? "控制器在、行集合为空；但 " + (ctl.Type?.Name ?? "(类型读不出)") +
+                      " 的基类链上没有 currencyManager 这一档，**这一发没能据此判断 BindingContext**，不代表没有行"
+                    : SafeObject(cmF, ctl).IsNull
+                        ? "且 currencyManager 也为空＝BindingContext 缺失（dump 或控件未创建句柄时必然），不代表没有行"
+                        : "currencyManager 在场却没有行集合，可能是真没数据";
                 hardFail ??= new(default, "nullListSource", ctlVia, why);
                 continue;
             }

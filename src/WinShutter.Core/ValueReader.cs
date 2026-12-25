@@ -18,6 +18,10 @@ namespace AttnSoft.WinShutter.Core;
 internal static class ValueReader
 {
     private const string WinFormsControl = "System.Windows.Forms.Control";
+    /// <summary>原生树与它的节点。TreeView 是 Control（在控件那一支里收），<b>TreeNode 不是</b>——它是 Component，
+    /// 只能像 <c>DataRow</c> 那样在堆上枚举、按"这是哪棵树的节点"归组（见 <see cref="Collect"/> 末尾那段）。</summary>
+    private const string WinFormsTreeView = "System.Windows.Forms.TreeView";
+    private const string WinFormsTreeNode = "System.Windows.Forms.TreeNode";
 
     /// <summary>认这几类**数据承载控件**（键名与计数仍叫 grids，见 CaptureReport 的 _meta.values）：
     /// DevExpress 的网格与列表框、TreeList（现网目标的形状，4.8/net8 实测从 dataSource 字段直达数据源），
@@ -55,6 +59,10 @@ internal static class ValueReader
         Dictionary<string, int> formTypes = new(StringComparer.Ordinal);   // 顶层窗体类型 → 活实例数（泄漏线索，不是结论）
         Dictionary<ulong, (string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle, int GridHwnd)> ownersMeta = [];
         List<EditorInfo> editors = [];
+        // 原生 TreeView：这一本收"哪棵树"（地址＋身份），另一本按节点自己的 owner 地址归组，末尾才配对——
+        // 与 tables/records 同一套做法：归组不要求树先被扫到，所以仍然只需一趟堆枚举。
+        List<(ulong Addr, ulong Root, TreeViewInfo Info)> trees = [];
+        Dictionary<ulong, TreeNodes> tnodes = [];
         ClrType? sampleControl = null;
         bool warnedLayout = false;   // 每种"布局不认识"的事一发只响一次（不能是 static：MCP host 会连着采好几发）
 
@@ -86,6 +94,26 @@ internal static class ValueReader
                         // 窗体也能报出它最后一次设定的标题；判"还在不在/活着没"看 Hwnd，不靠标题缺席。
                         Text = TitleOf(lay, obj, fh),
                     });
+                }
+
+                // 原生 TreeView 单列一根（trees[]）：节点不是表，既不该进 tables[]，也不该塞进 unresolved[]——
+                // 那根的每一条都在说"这里本该有一张表"，把树塞进去就是假报。它也不计入 GridsFound，
+                // 于是 GridsUnresolved==len(Unresolved)==len(GridNotes) 这条判据不用背一件它不该背的事。
+                if (lay.DerivesFrom(t, WinFormsTreeView))
+                {
+                    vm.TreeViewsFound++;
+                    ulong tvh = lay.HandleOf(obj) ?? 0;
+                    // 内部虚拟根的地址：认得出它，节点数与顶层数才有正确的扣法（现代档的"parent==null"那条判据
+                    // 会把整棵树的顶层数压成 1，见 ClrLayout.Slot.TreeViewRoot）
+                    ulong root = 0;
+                    if (lay.Find(ClrLayout.Slot.TreeViewRoot, t) is ClrInstanceField rootF)
+                    {
+                        try { root = rootF.ReadObject(obj.Address, false).Address; } catch { root = 0; }
+                    }
+                    trees.Add((obj.Address, root, new TreeViewInfo
+                    {
+                        Type = tn, SiteName = SiteOf(lay, obj, t), Hwnd = (int)tvh, Path = PathOf(lay, obj),
+                    }));
                 }
 
                 if (DataBases.Any(g => lay.DerivesFrom(t, g)))
@@ -184,6 +212,55 @@ internal static class ValueReader
                 if (ta == 0) continue;
                 if (!records.TryGetValue(ta, out HashSet<int>? set)) records[ta] = set = [];
                 set.Add(rec);
+            }
+
+            // 原生树的节点。TreeNode 不是 Control（是 Component），进不了上面那一支，所以走与 DataRow 完全同一条路：
+            // 整堆枚举、按"这是哪棵树的节点"归组。计数与文本都从这里取——Nodes 集合那一层只有顶层，
+            // 拿不到"这棵树此刻铺开多少"，而现网要看的就是这个。
+            // Contains 先筛一道是省代价：DerivesFrom 对每个新类型都要走一遍基类链（虽然有缓存）。
+            if (tn.Contains("TreeNode", StringComparison.Ordinal) && lay.DerivesFrom(t, WinFormsTreeNode))
+            {
+                vm.TreeNodesSeen++;
+                // 归不进去的节点必须有名字，否则等式 sum(NodesOnHeap) + TreeNodesUnowned == TreeNodesSeen 就背不住
+                if (lay.Find(ClrLayout.Slot.TreeNodeOwner, t) is not ClrInstanceField ownF)
+                {
+                    if (vm.TreeNodesUnowned == 0)
+                        Log.Warning("TreeNode 的「属于哪棵树」这一档字段名对不上，节点全按没挂上计；它的真实字段：{Fields}",
+                            ClrLayout.FieldNames(t));
+                    vm.TreeNodesUnowned++;
+                    continue;
+                }
+                ClrObject ownObj;
+                try { ownObj = ownF.ReadObject(obj.Address, false); } catch { ownObj = default; }
+                if (ownObj.IsNull) { vm.TreeNodesUnowned++; continue; }   // 手工 new 出来还没 Add 的节点确实如此
+
+                if (!tnodes.TryGetValue(ownObj.Address, out TreeNodes? g)) tnodes[ownObj.Address] = g = new TreeNodes();
+                // 每棵树底下还垫着一个内部虚拟根（modern .NET 实测它是**普通 TreeNode**，按类型名筛不掉）。
+                // 不在这里剔：虚拟根的地址只能从 TreeView._root 拿到（本轮第一发就是按类型名猜 +CollectionNode，
+                // 结果 treeNodesInternal=0、每棵树都多半一个节点、顶层数掉成 1），所以这里一律照实收，
+                // 末尾按 root 地址扣进 TreeNodesInternal。
+                ulong par = 0;
+                if (lay.Find(ClrLayout.Slot.TreeNodeParent, t) is ClrInstanceField parF)
+                {
+                    try { par = parF.ReadObject(obj.Address, false).Address; }
+                    catch { par = ParentUnreadable; }   // 判不了顶层就明说，不猜成顶层也不猜成子节点
+                }
+                else par = ParentUnreadable;
+                g.Nodes.Add((obj.Address, par));
+                // 文本三态：字段档没有＝读不出（计入 TextUnread）；字段在而值为 null＝这节点确实没有文本，是空串；
+                // 有值才取。把前两种折一起，就会拿"没解出来"冒充"界面上是空白"。
+                bool txtKnown = false; string txt = "";
+                if (lay.Find(ClrLayout.Slot.TreeNodeText, t) is ClrInstanceField txtF)
+                {
+                    try
+                    {
+                        ClrObject tv = txtF.ReadObject(obj.Address, false);
+                        txt = tv.IsNull ? "" : (string?)tv ?? "";
+                        txtKnown = true;
+                    }
+                    catch { }
+                }
+                if (txtKnown) g.Texts.Add((obj.Address, txt)); else g.TextUnread++;   // 带地址：末尾要把虚拟根那条剔掉
             }
         }
         editors.Sort((a, b) =>
@@ -304,6 +381,73 @@ internal static class ValueReader
         vm.GridNotes = [.. vm.Unresolved.Select(NoteText)];
         vm.GridsUnresolved = vm.Unresolved.Count;
         foreach (string g in vm.GridNotes) Log.Debug(g);
+
+        // 原生树：先把每棵填完（TreeNodesInternal 要按**全部**树累计，等式才与 TreeNodesSeen 同域），
+        // 再收齐→排序→再截（与编辑器／窗体同一套纪律：截断跟着堆枚举顺序走，两发就会各留一半）
+        List<TreeViewInfo> filled = [];
+        int internalAll = 0;
+        foreach ((ulong addr, ulong root, TreeViewInfo ti) in trees)
+        {
+            if (!tnodes.TryGetValue(addr, out TreeNodes? g))
+            {
+                // "一棵树的节点一个都没归到"有两种成因，长得一样但意思相反，必须分开说
+                ti.Note = vm.TreeNodesSeen == 0
+                    ? "堆上没有 TreeNode 实例——这棵树是空的，或节点压根没创建（未 Databind／VirtualMode 都长这样）"
+                    : $"扫到 {vm.TreeNodesSeen} 个 TreeNode 但没有一个归到这棵树上（owner 为空或字段档对不上，别读成空树）";
+                continue;
+            }
+            // 虚拟根按 TreeView._root 的地址扣（现代档才有；4.8 那档认不出时 root=0，就按 parent==0 数顶层）
+            int internalHere = root != 0 ? g.Nodes.Count(n => n.Addr == root) : 0;
+            internalAll += internalHere;
+            int badParent = g.Nodes.Count(n => n.Parent == ParentUnreadable);
+            ti.NodesOnHeap = g.Nodes.Count - internalHere;
+            ti.TopLevelNodes = root != 0
+                ? g.Nodes.Count(n => n.Parent == root)
+                : g.Nodes.Count(n => n.Parent == 0);
+            List<string> tn = [];
+            if (root == 0 && g.Nodes.Count > 0)
+                tn.Add("没认出这棵树的内部虚拟根（TreeViewRoot 那档 (未命中)），topLevelNodes 按 parent==0 数——" +
+                       "现代 WinForms 上这样会把顶层数压成 1，读到小的别当结论");
+            if (badParent > 0) tn.Add($"{badParent} 个节点的 parent 读不出：没算进 topLevelNodes，也没当成子节点");
+            if (ti.NodesOnHeap > 0 && ti.TopLevelNodes == 0)
+                tn.Add("一个顶层都没判出来（多半是内部虚拟根那一档换了名）——topLevelNodes 这次不可信");
+            if (g.TextUnread > 0) tn.Add($"{g.TextUnread} 个节点的 text 这一档读不出（既没算进 Texts，也没当成空文本）");
+            List<string> texts = [.. g.Texts.Where(x => x.Addr != root).Select(x => x.Text)
+                                      .OrderBy(s => s, StringComparer.Ordinal)];
+            // 空集合＝读了、确实没有（空树就是这样）；字段缺席只留给"text 这一档一个都没认出来"那种——
+            // 判据别反过来写：本轮第一发就是拿"读出的条数"当条件，把一棵真空树的 [] 折成了缺席。
+            if (texts.Count > 0 || g.TextUnread == 0)
+            {
+                if (texts.Count > EngineLimits.MaxTreeTexts)
+                {
+                    string trunc = $"树 \"{ti.SiteName ?? ti.Type}\" 的节点 text 共 {texts.Count} 条，排序后只报前 {EngineLimits.MaxTreeTexts} 条";
+                    ti.TextsTruncated = trunc;
+                    Cut(vm, trunc);
+                    texts.RemoveRange(EngineLimits.MaxTreeTexts, texts.Count - EngineLimits.MaxTreeTexts);
+                }
+                ti.Texts = texts;
+            }
+            if (tn.Count > 0) ti.Note = string.Join("；", tn);
+            filled.Add(ti);
+        }
+        vm.TreeNodesInternal = internalAll;   // 按全部树累计，等式才与 TreeNodesSeen 同域（截断只砍报出的那些棵）
+        filled.Sort((x, y) =>
+        {
+            int c = string.CompareOrdinal(x.Path, y.Path);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.Type, y.Type);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.SiteName, y.SiteName);
+            if (c != 0) return c;
+            return x.Hwnd.CompareTo(y.Hwnd);
+        });
+        if (filled.Count > EngineLimits.MaxTreeViews)
+        {
+            Cut(vm, $"TreeView 扫到 {filled.Count} 棵，排序后只报前 {EngineLimits.MaxTreeViews} 棵（等式里的内部根按全部树算，不受这条影响）");
+            filled.RemoveRange(EngineLimits.MaxTreeViews, filled.Count - EngineLimits.MaxTreeViews);
+        }
+        vm.TreeViews = filled;
+
         lay.MarkMisses();
         // 字典/list 顺序按堆枚举走会漂：fields 按槽位名、gridNotes 按文本排死，两发 diff 才稳定。
         vm.Fields = lay.Hit
@@ -314,15 +458,17 @@ internal static class ValueReader
         vm.Tables = outTables.Count;
         r.Meta.Values = vm;
 
-        Log.Information("值层 控件={Ctl} 编辑器={Ed}（值 {V} 条、不会解 {U} 条、无句柄 {NoHwnd} 个） 数据控件={Grid} 表={Tbl}/{TblSeen} 行={Rows}",
+        Log.Information("值层 控件={Ctl} 编辑器={Ed}（值 {V} 条、不会解 {U} 条、无句柄 {NoHwnd} 个） 数据控件={Grid} 表={Tbl}/{TblSeen} 行={Rows} " +
+                        "树={Tree}棵/{TreeNodes}节点（没归上的 {TreeOrphan}）",
             vm.ControlsScanned, vm.Editors, vm.EditorValuesRead, vm.EditorValuesUnsupported,
-            vm.EditorsNoHandle, vm.GridsFound, vm.Tables, vm.TablesSeen, vm.RowsSeen);
+            vm.EditorsNoHandle, vm.GridsFound, vm.Tables, vm.TablesSeen, vm.RowsSeen,
+            vm.TreeViewsFound, vm.TreeNodesSeen, vm.TreeNodesUnowned);
 
-        if (editors.Count == 0 && vm.GridsFound == 0)
+        if (editors.Count == 0 && vm.GridsFound == 0 && vm.TreeViewsFound == 0)
         {
             string m = sampleControl is null
                 ? "值层没读到东西：堆上没有 System.Windows.Forms.Control 派生对象——这进程可能不是 WinForms 界面进程。"
-                : "值层没读到东西：有 WinForms 控件，但一个编辑器字段（fEditValue）与网格都没认出来——读取档对不上，" +
+                : "值层没读到东西：有 WinForms 控件，但编辑器、网格与树都没认出来——读取档对不上，" +
                   $"先看 {sampleControl.Name} 的真实字段再补候选名：" + ClrLayout.FieldNames(sampleControl);
             Log.Warning(m);
             r.Warnings.Add(m);
@@ -334,6 +480,20 @@ internal static class ValueReader
     private static void Cut(ValuesMeta vm, string what)
     {
         if (!vm.Truncated.Contains(what)) vm.Truncated.Add(what);
+    }
+
+    /// <summary>parent 读不出的哨兵（真实对象地址不会是 this），调用方按"判不了顶层"处理并写进 Note。</summary>
+    private const ulong ParentUnreadable = ulong.MaxValue;
+
+    /// <summary>一棵树在堆上归到的节点账。节点只记地址（父地址、文本各带一份），
+    /// 顶层与虚拟根都等到末尾才判——虚拟根的地址来自 <c>TreeView._root</c>，与堆枚举先后无关。
+    /// <see cref="TextUnread"/> 单独记：text 那一档没认出来时，既不能把这些节点当成"没有文本"，
+    /// 也不能混进 Texts 里凑数。</summary>
+    private sealed class TreeNodes
+    {
+        public List<(ulong Addr, ulong Parent)> Nodes = [];
+        public List<(ulong Addr, string Text)> Texts = [];
+        public int TextUnread;
     }
 
     /// <summary>沿 parent 链往上走（≤20 层），返回"顶层 › … › 本控件"的可读链、顶层的句柄与是否有句柄。

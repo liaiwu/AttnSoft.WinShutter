@@ -107,6 +107,13 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > its text view. `_meta.values.fields` echoes the field
 > name each profile slot actually resolved, with `(未命中)` for slots that were looked up and missed.
 
+> A native `TreeView` on screen gets **its own list, `_meta.values.treeViews[]`** — nodes aren't a table, so they
+> appear neither in `tables` nor in those notes. Each tree reports its top-level node count, how many nodes are
+> materialised on the heap, and the node texts. ⚠ The materialised count is a **floor**: nodes under `VirtualMode`
+> or an un-databound level have no `TreeNode` instance at all. An empty list means "this tree really has no nodes";
+> only an absent field means "we couldn't read the text slot". Invariant: nodes across all trees \+ unowned
+> \+ internal roots == total `TreeNode`s seen.
+
 > Two common walls: **bitness** — an x86 target needs an x86 build (`dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained`); `--list` tells you which one you're facing. **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.
 
 > A snapshot briefly suspends the target (tens to a few hundred ms). Treat inspecting a production process as a deliberate act.

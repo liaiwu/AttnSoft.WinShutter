@@ -157,7 +157,7 @@ public sealed class FormInfo
 public sealed class PathCheckInfo
 {
     public int UiaNodes { get; set; }
-    /// <summary>值层里参与认领的条数（editors ＋ unresolved）。</summary>
+    /// <summary>值层里参与认领的条数（editors ＋ unresolved ＋ treeViews）。</summary>
     public int ValueItems { get; set; }
     /// <summary>跟着 UIA 树配到的条数（便宜那条路）。</summary>
     public int Anchored { get; set; }
@@ -210,6 +210,46 @@ public sealed class UnresolvedInfo
     public string? Note { get; set; }
 }
 
+/// <summary>界面上的一棵原生 <c>System.Windows.Forms.TreeView</c>。
+/// 它的节点<b>不是表</b>——没有列、也不是 <c>DataTable</c>，所以既不进 <c>tables[]</c> 也不该塞进
+/// <c>unresolved[]</c>（那根的每一条都在说"这里本该有一张表"），单列一根才不假报。
+/// 身份口径与 <see cref="UnresolvedInfo"/> 同一套（类型／站点名／Hwnd／两条路径），能按 Hwnd 落回界面树。</summary>
+public sealed class TreeViewInfo
+{
+    public string Type { get; set; } = "";
+    /// <summary>设计期真名（来自站点）。字段缺席＝没有站点，或有站点但名字读不出，不是"名字为空串"。</summary>
+    public string? SiteName { get; set; }
+    /// <summary>这棵树自己的原生句柄，0＝还没创建。与 <see cref="UiANode.NativeHwnd"/> 同一把钥匙。</summary>
+    public int Hwnd { get; set; }
+    /// <summary>界面路径，同 <see cref="EditorInfo.Path"/>；读不出就字段缺席。</summary>
+    public string? Path { get; set; }
+    /// <summary>可回溯的那一条，同 <see cref="EditorInfo.UiaPath"/>；没句柄就字段缺席。</summary>
+    public string? UiaPath { get; set; }
+    /// <summary>这棵树自己的 AutomationId，同 <see cref="EditorInfo.AutomationId"/>。</summary>
+    public string? AutomationId { get; set; }
+    /// <summary><b>顶层节点数</b>，不含内部虚拟根。判据两档不同（2026-12-25 靶实测）：4.8 是 <c>parent</c> 为空，
+    /// modern .NET 是 <c>parent</c> 指向那棵树的 <c>TreeNode+CollectionNode</c>——只认前者会把现代档判成 1 个顶层。
+    /// 这一档不看展开，比 <see cref="NodesOnHeap"/> 硬；判不出来时 <see cref="Note"/> 会明说它不可信。</summary>
+    public int TopLevelNodes { get; set; }
+    /// <summary><b>堆上真实存在的节点总数</b>（含各层子节点，<b>不含</b> <see cref="ValuesMeta.TreeNodesInternal"/>
+    /// 那个内部虚拟根）。⚠ 这是<b>下限</b>不是全量：
+    /// 未物化的绑定层与 <c>VirtualMode</c> 下的子节点压根没有 <c>TreeNode</c> 实例（虚拟模式只有
+    /// <c>VirtualTreeNode</c>），所以"这里比界面上的少"是设计，不是漏读。</summary>
+    public int NodesOnHeap { get; set; }
+    /// <summary>节点显示文本，按 Ordinal 排死（只为两发可比对，<b>不代表界面上的先后</b>——那是几何与展开顺序）。
+    /// <b>工具不掩码</b>（用户 2026-12-25 定：报）——
+    /// 界面上那棵树里可能就是服务器名与库名，红线在"写进文件／工单"那一刻由使用者摘。
+    /// <b>空串＝这个节点确实没有文本</b>（WinForms 的 <c>TreeNode.Text</c> 就这么回），不是没读到；
+    /// <b>空集合＝这棵树确实没有节点</b>（2026-12-25 靶实测的 treeEmpty 就是这个形状）。
+    /// 整个字段缺席只有一种意思：<b>text 这一档一个都没认出来</b>——不是"树是空的"。
+    /// 条数少于 <see cref="NodesOnHeap"/> 时，差额是"读不出"的那些，写在 <see cref="Note"/> 里。</summary>
+    public List<string>? Texts { get; set; }
+    /// <summary>text 被条数闸截过就说清截到哪、还剩几条；缺席＝没截。</summary>
+    public string? TextsTruncated { get; set; }
+    /// <summary>节点归组没走通的原因（<c>treeView</c>／<c>parent</c> 两档字段名对不上）。缺席＝正常。</summary>
+    public string? Note { get; set; }
+}
+
 /// <summary>值层自述：这次扫了多少、读到多少、哪些档对不上、有没有截。</summary>
 public sealed class ValuesMeta
 {
@@ -239,6 +279,25 @@ public sealed class ValuesMeta
     /// <c>unresolved</c>（连形状都没认出来）、<c>tableNotScanned</c>（解到了表但那张表不在本趟扫到的表里，见
     /// <see cref="UnresolvedInfo.Kind"/>）。<b>这些都不是"表是空的"。</b></summary>
     public List<string> GridNotes { get; set; } = [];
+    /// <summary>界面上扫到的原生 <c>TreeView</c> 棵数（详情在 <see cref="TreeViews"/>）。
+    /// 它<b>不计入</b> <see cref="GridsFound"/>：那一档数的是"本该带一张表"的数据控件，把树混进去等于让
+    /// <c>GridsUnresolved==len(Unresolved)==len(GridNotes)</c> 这条判据去背一件它不该背的事。</summary>
+    public int TreeViewsFound { get; set; }
+    /// <summary>每棵原生 <c>TreeView</c> 一根（节点不是表，见 <see cref="TreeViewInfo"/>）。
+    /// 空集合＝这堆上没有 TreeView；<b>整个字段缺席才是"没跑值层"</b>。</summary>
+    public List<TreeViewInfo> TreeViews { get; set; } = [];
+    /// <summary>堆上扫到的 <c>TreeNode</c> 实例总数（含内部虚拟根）。
+    /// <b>判据</b>：各棵树的 <c>NodesOnHeap</c> 之和 ＋ <see cref="TreeNodesUnowned"/> ＋
+    /// <see cref="TreeNodesInternal"/> ＝＝ 这个数——归不进去的必须有名字，不能让节点静默消失。
+    /// （树多到被 <c>MaxTreeViews</c> 截过时，报出的那些棵之和自然小于总数，<c>truncated</c> 里会说。）</summary>
+    public int TreeNodesSeen { get; set; }
+    /// <summary>没能归到任何一棵树上的节点数（"这节点属于哪棵树"那一档字段名对不上，或 <c>owner</c> 本就为空——
+    /// 手工 new 出来还没 <c>Add</c> 的节点确实长这样）。</summary>
+    public int TreeNodesUnowned { get; set; }
+    /// <summary>被剔掉的<b>内部虚拟根</b>数：现代 WinForms 每棵 <c>TreeView</c> 底下垫一个
+    /// <c>TreeNode+CollectionNode</c>（2026-12-25 靶实测：不剔就每棵树多半一个节点，且真顶层的 <c>parent</c>
+    /// 指着它、<c>parent==null</c> 那条判据会掉成 1）。它不是界面上的节点，但必须进等式，不能静默丢。</summary>
+    public int TreeNodesInternal { get; set; }
     /// <summary>回溯键这次到底配上了多少、配上的那些唯不唯一（同时开了 <c>--values</c> 与 <c>--uia</c> 才有；
     /// 否则字段缺席并记进 _meta.unread）。它回答的是<b>回溯可不可信</b>：<see cref="PathCheckInfo.WithKey"/> 是覆盖率，
     /// <see cref="PathCheckInfo.DuplicatePaths"/> 与 <see cref="PathCheckInfo.DuplicateIds"/> 是唯一性。

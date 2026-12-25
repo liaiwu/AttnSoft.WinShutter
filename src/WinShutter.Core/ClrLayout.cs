@@ -24,6 +24,7 @@ internal sealed class ClrLayout
         CtlParent, CtlName,
         TableName, TableColumns, ColList, ListItems, ColName, ColStorage, StorageValues,
         RowTable, RowRecord, BitsMap, BitsData,
+        TreeNodeOwner, TreeNodeParent, TreeNodeText, TreeViewRoot,
     }
 
     private static readonly Dictionary<Slot, string[]> Names = new()
@@ -117,6 +118,19 @@ internal sealed class ClrLayout
         // 值类型列的空值不占数组元素，记在这张位图上；位图本体 net10 是 _array:Byte[]，4.8 是 m_array:Int32[]
         [Slot.BitsMap] = ["_dbNullBits", "dbNullBits"],
         [Slot.BitsData] = ["_array", "m_array"],
+        // ↓ 原生 System.Windows.Forms.TreeView 的节点档（TreeNode 不是 Control，是 Component，所以只能像
+        //   DataRow 那样在堆上枚举、按"这是哪棵树的节点"归组）。⚠ **这四档都还没在活进程上钉过**——
+        //   候选名按两档的命名习惯各留一个（4.8 裸名／modern 下划线），命中回显 fields 是唯一的判据，
+        //   对不上就是 ["(未命中)"]，不许看着像就当它读到了（同 _itemsCount 那次的教训）。
+        [Slot.TreeNodeOwner] = ["treeView", "_treeView"],
+        [Slot.TreeNodeParent] = ["parent", "_parent"],
+        [Slot.TreeNodeText] = ["text", "_text"],
+        // 每棵原生树的**内部虚拟根**：modern .NET 在 TreeView 上直接给它留了字段（2026-12-25 FieldProbe 实测
+        // `_root:System.Windows.Forms.TreeNode`，同场的 `TreeNodeCollection._owner` 也指着同一个对象）。
+        // 为什么非得认出来：它是**普通 TreeNode**（不是派生类，按类型名筛不掉），却既占节点数、
+        // 又让"parent==null 才算顶层"这条判据在现代档整发失效——真顶层节点的 parent 指着它。
+        // ⚠ 4.8 那一档没验过：对不上就报 (未命中)，此时按 parent==0 数顶层（4.8 本来就该这么数）。
+        [Slot.TreeViewRoot] = ["_root", "root"],
     };
 
     private readonly Dictionary<string, ClrInstanceField?> _fields = [];

@@ -89,7 +89,11 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > 解析不出行集合的网格逐个进 `_meta.values.gridNotes` 并**分种**——`nullListSource`（BindingContext 缺失，dump 上常见）、
 > `lazyList`（DX 的懒物化包装）、`typeSource`（源是个 Type，会现造空表）、`objectList`（对象列表，报条数不报列），
 > 外加两种兜底 `unresolved`（连形状都没认出来）与 `tableNotScanned`（解到的表不在本趟扫到的表里）——
-> **没有一种会伪装成「这表没行」**。这些条目另有结构化那一份 `_meta.values.unresolved[]`（类型／站点名／`Hwnd`／`path`／`uiaPath`／种类／字段链），`gridNotes` 是它的文本视图。`_meta.values.fields` 则回显每个字段档实际用的名字，找过而没命中的标 `(未命中)`。
+> **没有一种会伪装成「这表没行」**。这些条目另有结构化那一份 `_meta.values.unresolved[]`（类型／站点名／`Hwnd`／`path`／`uiaPath`／种类／字段链），`gridNotes` 是它的文本视图。
+
+> 界面上的**原生 `TreeView` 走单独一根 `_meta.values.treeViews[]`**：节点不是表，所以既不进 `tables` 也不进上面那根注记。
+> 每棵树给顶层节点数、堆上已物化节点数与节点文本。⚠ 已物化数是**下限**——`VirtualMode` 与没 Databind 的绑定层压根没有节点实例；
+> 「确实没有节点」是空集合，「text 这一档没认出来」才是字段缺席。判据：各棵树的节点数 ＋ 没归上的 ＋ 内部虚拟根 ＝ 扫到的节点总数。`_meta.values.fields` 则回显每个字段档实际用的名字，找过而没命中的标 `(未命中)`。
 
 > 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64，x86 目标要 `dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained` 出一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
 

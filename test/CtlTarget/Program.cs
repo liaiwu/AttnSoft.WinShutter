@@ -80,14 +80,40 @@
 //           editA   → ctlTargetForm/panel1/editA        comboOwn → ctlTargetForm/comboOwn
 //           comboPath（故意没命名）→ ctlTargetForm/pnlSited/#ComboBox[0]
 //         ⚠ 顶端段是 AutomationId（ctlTargetForm），人读那条是窗体标题（对照窗体）——同一条链的两个视图，别当成两条链
-//         `_meta.values.pathCheck` 期望：Anchored **10**、ViaHandle **0**、NotInUia **0**、HandleFailed 0、HandleTimeout false、
-//           NoHandle 9、Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**
+//         `_meta.values.pathCheck` 期望：**WithKey 12**（接入两棵原生树后从 10 变 12；Anchored 11 或 12、
+//           ViaHandle 1 或 0，两个数按下面的等式互相兜）、HandleFailed 0、HandleTimeout false、NoHandle 9、
+//           Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**；valueItems = editors 4 + unresolved 15 + treeViews 2 = **21**
 //           后两个数为 0 才是"只靠 AutomationId 就能唯一指到控件"的证据；NoHandle 那 9 条（假网格与堆上控件）
 //           UIA 里根本没有节点 ⇒ uiaPath/automationId 字段缺席，**回溯不了，不是没读到**
-//           ViaHandle/NotInUia 在靶上**必须都是 0**（靶的窗口全可见，第二条路用不上）——现网实测那一发是
-//           Anchored 0、NotInUia 25、ViaHandle 25：窗体被未激活的停靠页挡住时 UIA 树不枚举它，全靠第二条路补回来。
+//           ⚠ ViaHandle/NotInUia **不是恒 0**（旧口径"靶的窗口全可见，第二条路用不上"已被 2026-12-25 推翻）：
+//           靶里 comboPath 那个"运行时创建、无站点"的 ComboBox 真会掉出 ControlView 树——某个靶实例连采 6 发
+//           全都掉（Anchored 11 + ViaHandle 1，补回的形状就是 `pnlSited/#ComboBox[0]`），另一个实例连采 14 发
+//           全不掉（12 + 0），拿第二个实例挡在前面反而 8/8 不掉。**"为什么掉"目前没定住**（我第一版归因
+//           "前台/可见性"已被这批 A/B 实验否掉，见 findings〈待决问题〉与待办 uia-dropout-cause）。
+//           ⇒ **靶上能验的只有等式，不是单个数**：
+//             Anchored + ViaHandle + HandleFailed + NoHandle == ValueItems（HandleTimeout 时还要加上没补的那些）
+//             WithKey == Anchored + ViaHandle；NotInUia == ViaHandle + HandleFailed（＋没补的）
+//           ⇒ 这条"树里配不到就按句柄补"的路子以前**只能靠现网验**（那一发 25 条），现在靶上就有了
 //           纯数字的 AutomationId（WinForms 拿 HWND 顶的）**不算真名**，段里出现 919888 那种数字就是回归
 //         纯 `--values`（没 --uia）时 pathCheck 整个字段缺席，并且 `_meta.unread` 里有 `values.pathCheck`
+//     ⑦ 原生 TreeView（2026-12-25 接入）——**树不是表**，所以另走 `_meta.values.treeViews`：
+//       它不进 tables[]、不进 unresolved[]、也**不计入 gridsFound**（那条等式 GridsUnresolved==len(Unresolved)==
+//       len(GridNotes) 数的是"本该带一张表"的数据控件，把树混进去就会让它背一件不该背的事）
+//       计数期望：treeViewsFound **2**、treeNodesSeen **8**、treeNodesUnowned **1**（那个 new 出来没 Add 的 orphan）
+//       判据等式：sum(treeViews[].nodesOnHeap) + treeNodesUnowned + treeNodesInternal == treeNodesSeen → **5 + 1 + 2 == 8**
+//       （treeNodesSeen 含两棵树的虚拟根；2 个内部根在末尾按 TreeView._root 的地址从 NodesOnHeap 里扣掉）
+//       treeNative → topLevelNodes **3**、nodesOnHeap **5**（"乙"的两个子节点在 Add 那一刻就物化了）、
+//                  texts **5 条按 Ordinal：丙、乙、子一、子二、甲**（Ordinal 只为两发可比，不代表界面上的先后）、
+//                  path `对照窗体/treeNative/`、automationId `treeNative`
+//       treeEmpty  → nodesOnHeap **0**、topLevelNodes **0**、texts **[]**、note 缺席
+//                  （2026-12-25 实测：`[]` 才是"读了、确实没有"；字段缺席只表示 text 那一档没认出来）
+//       ⚠ 现代档每棵树底下都垫一个内部虚拟根（net10 实测：`TreeView._root` 指着它，`TreeNodeCollection._owner`
+//         同指一个对象；它是**普通 TreeNode，按类型名筛不掉**）。所以 treeEmpty 也会归到一个对象——
+//         treeNodesInternal 期望 **2**（两棵树各一个），不剔掉它 treeNative 的 nodesOnHeap 会变 6、
+//         topLevelNodes 会从 3 掉成 **1**（真顶层的 parent 指着这个根，不是 null）。
+//         "一个节点都没归到"那条分支在 modern 档不会触发（虚拟根总会归到），要验它得等 4.8 那档
+//       ⚠ treeNative 的 uiaPath 末段实测就是控件本体 `treeNative`（树节点元素没有原生句柄，抢不走这个 HWND）
+//       ⚠ VirtualMode 与未 Databind 的绑定层压根没有 TreeNode 实例 ⇒ 那种树上的 nodesOnHeap 只是**下限**
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -334,6 +360,23 @@ comboLong.Items.AddRange(many305);
 components.Add(comboLong, "comboLong");
 form.Controls.Add(comboLong);
 
+// ==== 原生 TreeView（2026-12-25 接入）====
+// 现网暴露的漏：界面上那棵"数据库浏览器"树在结果里**完全看不见**（白名单里没有原生 TreeView）。
+// 三个形状同时摆出来，正反都有：treeNative 有节点、treeEmpty 一个都没加、orphan 是 new 出来没 Add 的游离节点。
+// 读法与 DataRow 同一条：TreeNode 不是 Control，只能在堆上枚举、按"这是哪棵树的节点"归组。
+TreeView treeNative = new() { Name = "treeNative" };
+TreeNode n1 = new("甲"), n2 = new("乙"), n3 = new("丙");
+n2.Nodes.Add(new TreeNode("子一"));      // 子节点在 Add 那一刻就 new 出来了，所以 nodesOnHeap 数得到 5
+n2.Nodes.Add(new TreeNode("子二"));
+treeNative.Nodes.AddRange([n1, n2, n3]);
+components.Add(treeNative, "treeNative");
+form.Controls.Add(treeNative);
+TreeView treeEmpty = new() { Name = "treeEmpty" };   // 刻意空着：期望 note 说"堆上没有 TreeNode 实例"，而不是"没读到"
+components.Add(treeEmpty, "treeEmpty");
+form.Controls.Add(treeEmpty);
+TreeNode orphan = new("没挂上的节点");   // 故意不 Add → owner 为空，按"没归上"计一笔，界面上本来也看不见它
+                                        // 活引用挂在下面的 roots 上（在它声明之前用 roots 会 CS0841）
+
 // 两张没有网格指向的表：值层只报"有网格指向"的，它们进计数、不进 Tables（现实里这类表成把存在，全打出来淹掉结果）
 DataTable lookup = new("速查表");
 lookup.Columns.Add("K", typeof(string));
@@ -346,7 +389,7 @@ empty.Columns.Add("ID", typeof(int));
 // 快照时这两张表可能早回收了，"没扫到"就变成假通过。
 List<object> roots = [lookup, empty, dxGrid, dxTable, filterTbl, dv, ds, aTbl, bTbl, dxMember, dxFirst, dxWrong, dxPoco, dxBind, dxEmptyList, poco, blist, pocoEmpty,
     gridMainView, srvTbl, gridNoRows, gridBs, bsDirect, bsTbl, gridBsMember, dsBs, gridBsNested, gridBsDead, treeBound, treeTbl, treeOwn,
-    dxListOwn, dxListNull];
+    dxListOwn, dxListNull, orphan];
 form.Tag = roots;
 
 // ---- 关掉但还有人引用的弹窗：验"顶层窗体清单 + 标题 + 有没有句柄"这三件事 ----
