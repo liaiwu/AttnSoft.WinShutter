@@ -19,7 +19,7 @@ internal sealed class ClrLayout
     {
         CtlSite, SiteName, CtlText, CtlHandleDirect, CtlHandleWrap, HandleInWrap,
         EditValue,
-        GridSource, GridWrap, DataMember, DataController, ListSource, CurrencyManager,
+        GridSource, GridWrap, DataMember, DataController, MainView, OwnItems, OwnCount, ListSource, CurrencyManager,
         WeakTarget, DataViewTable, DataViewSort, DataViewFilter, DataSetTables, LazyList, LazyArray, ListSize,
         CtlParent,
         TableName, TableColumns, ColList, ListItems, ColName, ColStorage, StorageValues,
@@ -60,6 +60,21 @@ internal sealed class ClrLayout
         // 这只证明了一个版本——上线别处仍要看 _meta.values.fields 有没有 (未命中)。
         [Slot.DataMember] = ["dataMember", "_dataMember"],
         [Slot.DataController] = ["dataController", "dataAdapter"],
+        // GridControl 自己没有 dataController——那字段声明在 BaseView 上（DevExpress 25.2 程序集元数据钉名：
+        // GridControl.mainView:BaseView、defaultView:BaseView；BaseView.dataController:BaseGridController）。
+        // 所以网格的控制器回退必须经这一跳，否则 dataSource 为空/异形的网格（服务端模式、嵌套明细）根本走不通。
+        [Slot.MainView] = ["mainView", "defaultView"],
+        // 控件自有的条目集合：不绑数据源时行就躺在这一档（下拉框手工 Add 的项、ListView 的项、TreeList 的节点）。
+        // 两档 BCL 名字不同：ComboBox/ListBox＝_itemsCollection(现代)／itemsCollection(4.8)，
+        // ListView＝_listViewItems:List<T>(现代)／listItemsArray:ArrayList(4.8)，DX TreeList＝nodes:TreeListNodes；
+        // items 是 DX 列表框手工加项那一条（ListBoxItemCollection:CollectionBase，本体叫 list/innerList）。
+        // 名单先由程序集元数据钉，net10 靶已在活进程上命中（fields.ownitems）；4.8 那档与 DX TreeList 仍待现网回显。
+        [Slot.OwnItems] = ["_itemsCollection", "itemsCollection", "_listViewItems", "listItemsArray", "nodes", "items"],
+        // 控件自带的条数字段，**优先于自有集合本体**：net10 的 ListView 条数在 _itemCount 上，而集合字段
+        // _listViewItems 实测是空的——按它数会报成 0 条，那是假空；4.8 同名档叫 itemCount。
+        // ⚠ 刻意**不收** ListBox 的 _itemsCount：靶实测 4 条的 ListBox 那里读回 0（net10，未查证它到底是哪一档计数）。
+        //   收进来就是拿一个"看着像条数"的字段名造出一个假 0——字段名对、语义不对，比读不到更坏。
+        [Slot.OwnCount] = ["_itemCount", "itemCount"],
         [Slot.ListSource] = ["listSource", "_listSource"],
         [Slot.CurrencyManager] = ["currencyManager", "_currencyManager", "<CurrencyManager>k__BackingField"],
         // GridControl.dataSource 允许是 WeakReference：属性 getter 会解包，按字段读不会
@@ -80,8 +95,12 @@ internal sealed class ClrLayout
         [Slot.CtlParent] = ["_parent", "parent"],
         [Slot.TableName] = ["tableName", "_tableName"],
         [Slot.TableColumns] = ["columnCollection", "_columnCollection"],
-        [Slot.ColList] = ["_list", "columns", "_columns", "list", "innerList"],
-        [Slot.ListItems] = ["_items", "items", "array"],
+        // 集合本体（CollectionOf 与计数共用的下降档）：_innerList＝modern .NET 的 ComboBox.ObjectCollection 本体
+        // （靶 comboLong 305 条就是从它数出来的），nodesCore＝DX TreeListNodes 的本体（靶 treeOwn 2 条）；
+        // 4.8 那两档走的是同名的不带下划线形状（innerList／entries），现网回显才算验过。
+        [Slot.ColList] = ["_list", "columns", "_columns", "list", "innerList", "_innerList", "nodesCore"],
+        // _entries/entries＝两档 ItemArray 的本体（ListBox 的条目实际落在这里；元素是 Entry 结构体，只数不读值）
+        [Slot.ListItems] = ["_items", "items", "array", "_entries", "entries"],
         [Slot.ColName] = ["_columnName", "columnName"],
         [Slot.ColStorage] = ["_storage", "storage"],
         [Slot.StorageValues] = ["values", "_values"],
@@ -134,17 +153,26 @@ internal sealed class ClrLayout
     public List<ClrObject> CollectionOf(ClrObject coll)
     {
         List<ClrObject> outList = [];
-        Collect(coll, outList, 0);
+        Collect(coll, outList, 0, EngineLimits.MaxColumns);
         return outList;
     }
 
-    private void Collect(ClrObject o, List<ClrObject> into, int depth)
+    /// <summary>带自己上限的那一档：给"数条数"用的。计数不能再借列上限（300）——借了就会把 305 条报成 300 条，
+    /// 那是凭空造数；这里到顶就停，由调用方按「≥上限」说，而不是把上限当成条数。</summary>
+    public List<ClrObject> CollectionOf(ClrObject coll, int cap)
     {
-        if (o.IsNull || o.Type is null || depth > 3 || into.Count >= EngineLimits.MaxColumns) return;
+        List<ClrObject> outList = [];
+        Collect(coll, outList, 0, cap);
+        return outList;
+    }
+
+    private void Collect(ClrObject o, List<ClrObject> into, int depth, int cap)
+    {
+        if (o.IsNull || o.Type is null || depth > 3 || into.Count >= cap) return;
         if (o.IsArray)
         {
             ClrArray arr = o.AsArray();
-            for (int i = 0; i < arr.Length; i++)
+            for (int i = 0; i < arr.Length && into.Count < cap; i++)
             {
                 ClrObject e = arr.GetObjectValue(i);
                 if (!e.IsNull) into.Add(e);
@@ -158,7 +186,7 @@ internal sealed class ClrLayout
             try { inner = f.ReadObject(o.Address, false); } catch { continue; }
             if (inner.IsNull) continue;
             int before = into.Count;
-            Collect(inner, into, depth + 1);
+            Collect(inner, into, depth + 1, cap);
             if (into.Count > before) return;
         }
     }

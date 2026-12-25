@@ -1,9 +1,9 @@
 # 进度日志：wire-list-controls
 
-## 仍然成立（当前值 · 上次核对 2026-12-24）
+## 仍然成立（当前值 · 上次核对 2026-12-25）
 - 六工程 `dotnet build -c Release` 必须 0 警告 0 错误；解决方案是手写 `.slnx`——SDK 11 的 `dotnet sln add` 会写出空文件而构建仍报成功，**构建绿了要核对真编了几个工程**
 - 值层已落地并实测：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 4 个编辑器（装箱 DateTime/String/Int32 ＋ 确认空 null）与假网格逐格对写死数据
-- **通用数据源解析目前只在两类网格上兑现**（GridControl 系与 DataGridView）；本任务的活就是那四条缺口——清单与逐条原因见 `findings.md`〈通用解析层现在还不能说「接完」〉
+- **通用数据源解析已接完列表控件**（ComboBox/ListBox 走 ListControl 基类、ListView、DX TreeList、DX BaseListBoxControl），四条缺口都补了：`BindingSource` 解包（可嵌套，hops≤3）、GridControl 经 `mainView→dataController→listSource` 的回跳、自有条目集合（`_itemsCollection`/`nodes`→`nodesCore`）、计数不再借列上限（独立上限 1000，到顶报「≥」）。**⚠ 新档全部只在 net10 靶命中过，4.8 那档（`itemsCollection`/`listItemsArray`/`itemCount`/`entries`）尚未在活进程上验**；坑：ListBox 的 `_itemsCount` 名字像条数、实测 4 条读回 0（是"排版后可见项数"那一类），**故意没收**——字段名对≠语义对。缺口清单见 `findings.md`〈通用解析层：四条已接〉
 - 私有字段名按 **(Flavor, 版本) 两维**选档，且两档都在活进程上实测过（4.8 与 net10）；命中情况回显在 `_meta.values.fields`（槽位→字段名数组，`["(未命中)"]` 才是证伪过的）
 - 空单元格两副面孔：引用类型看元素本身，值类型列的真空在 `DataStorage._dbNullBits` 位图；**位图字宽按数组元素类型定**（4.8 是 `Int32[]` 32 位一字，net10 是 `Byte[]` 8 位一字），漏读就把 NULL 报成 0
 - 值 ↔ 界面树的连接键是 HWND；Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算
@@ -70,3 +70,45 @@
 ### 遗留
 - 两份 UIA 讨论稿（成本归因、外部工具对照）按用户要求**留在本地未入库**，其中可复用的结论已摘进 `findings.md` 与 `plan.md` 的待办 `uia-perf-attribution`
 - 待办新增 `uia-perf-attribution`（含一条真缺陷：UIA 超时后 worker 线程**没有取消**，会一直按 `MaxNodes` 走下去继续压目标；按实测均值推算超时后还要拖约 310 s）
+
+# 2026-12-25 通用解析接列表控件：四条缺口一次做完（net10 靶实测，4.8 未跑）
+
+### 做了什么
+- **接线扩到列表控件**：`ValueReader` 的白名单由 2 类网格扩到 6 类数据承载控件（＋ DX `BaseListBoxControl`、DX `TreeList`、`ListControl`、`ListView`），全部走同一条 `DataSourceResolver`，没为任何一种控件开解析特例
+- **`mainView` 回跳**（缺口①）：新增 `Slot.MainView`，控制器回退的载体从"只有控件自身"改为 **自己 → 主视图** 两档；GridControl 的 `dataSource` 为空/异形时现在能经 `mainView→dataController→listSource` 拿到行
+- **`BindingSource` 解包**（缺口②）：按 `dataSource`→（空则）`_innerList` 再跳一层，DataMember 在控件那一侧为空时从中间人身上采用；可嵌套，hops≤3 防自引用
+- **自有条目集合**（缺口③）：新增 `Slot.OwnItems`（两档 BCL 名＋`nodes`）与 `Slot.OwnCount`（`_itemCount`/`itemCount`），不绑数据源的下拉框/列表框/ListView/TreeList 从此报 `objectList`＋条数，而不是"表是空的"
+- **计数独立上限**（缺口④）：`CountOf` 改为四步（数组长度→计数字段→往集合本体降一层再走前两步→才逐个元素数），返回 `(Count, Exact)`，只能逐个元素数时到 `MaxListElements=1000` 就停并报 **「≥1000」**；`CollectionOf` 加了带 cap 的重载，**列上限不再兼任条数上限**
+- 靶形一正一反各补齐（见 `test/CtlTarget` 注释〈2026-12-25 四条缺口的靶形〉），假 DX 类按真全名与真字段分层（`TreeList.nodes`→`TreeListNodes.nodesCore`、`GridView.dataController`→`DataControllerBase.listSource`）
+- **字段名一律先钉再登记**：这一批候选名来自**离线读程序集元数据**（PEReader 直读，不加载程序集、不挂任何进程）——DevExpress 25.2 的 Framework/NetCore 两份 ＋ BCL 两档（现代桌面运行时与 4.0.30319），再用 `FieldProbe` 在 net10 靶活进程上复核
+
+### 这发实测到的两处"看着像、其实不是"
+- **`_itemsCount` 不是条数**：4 条项的 ListBox 那里读回 **0**。它是"排版后可见项数"那一类东西（具体是哪一档没查证）。已经从这个槽位里**撤掉**，注释里点名不留候选——收了它等于用一个像样的字段名造出一个假 0
+- **ListView 的条数只在 `_itemCount` 上**：net10 的集合字段 `_listViewItems` 实测为空（12 项照样空），按集合数会报 0 条。所以 `OwnCount` 排在集合本体之前；靶 `listViewOwn` 特意做成"12 项塞 20px 高的框"，报 12 才算读到总条数
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|--------|------|--------|
+| 六工程编译 | 过 ｜ 0 警告 0 错误，核对确实编了 6 个工程 | 有人只读"已成功生成" |
+| 缺口① mainView 回跳 | 过 ｜ 靶出表「控制器表」2×1，via=`mainView→dataController→listSource`；反例 gridNoRows → `nullListSource`，没报成 0 行 | DX 改视图挂载方式 |
+| 缺口② BindingSource | 过 ｜ 「源表」经 `dataSource→BindingSource.dataSource`（BS 套 BS 连跳两层也到），「子表二」via 含 `tables[子表二]`；反例 gridBsDead → `objectList` 读到 0 条 | BCL 改字段名 |
+| 缺口③ 列表控件 | 过 ｜ comboBound→「组合表」、treeBound→「树表」（`tables[树表]`）、comboOwn 3／listOwn 4／listViewOwn 12／treeOwn 2 条；反例 comboEmpty → **读到 0 条**；DX 列表框一正一反：dxListOwn（dataAdapter 空＋items 3）→ 读到 3 条、dxListNull（dataAdapter 在、listSource 空、items 空）→ `nullListSource` | 同上 |
+| 缺口④ 长列表计数 | 过 ｜ comboLong 305 条报 **305**（旧写法在这里被列上限截成 300） | 有人把 cap 参数又并回 MaxColumns |
+| 没有一种结局被报成"表是空的" | 过 ｜ 数据控件 27 → 出表 12 ＋ gridNotes 14，`GridsUnresolved==len(GridNotes)`；14 条里无一条被报成"表是空的" | 新增结局种类时忘了分种 |
+| 值层子树两发全等 | 过 ｜ 同进程连采两发（终版二进制），去句柄/计时/对象地址后逐字节相同（字符数随剔除口径浮动，只当结构可比对的证据） | 任何按堆枚举顺序输出的改动 |
+| 两前端键路径同构 | 过 ｜ 值层子树 CLI 72 vs MCP 72，差集为空（**本次没新增契约键**，基线口径从"整份报告"改成"值层子树"） | 有人另写序列化 options |
+| 旧期望未回归 | 过 ｜ 样例表 3×6、过滤表 4 行＋RowFilter 提示、明细A `tables[0]`、dxWrong 摊出现有表名、editors 4 条全中 | — |
+| `fields` 能证伪 | 部分 ｜ net10 命中 `mainview`/`ownitems`/`owncount`/`collist`(含 `_innerList`,`nodesCore`)/`listitems`(含 `_entries`)；**4.8 那一档一次都没跑** | 见遗留 |
+
+### 复核后的就地修改（另一工具改的，已独立复测）
+- **自有条目档加了门槛**：只有 `src` 为空才走 OwnItems——否则"控件有数据源但认不出"（DataMember 写错、未知源）会被报成「控件自有条目集合…读到 0 条」，把失败原因吞掉
+- **控制器载体不再一遇空字段就收摊**：失败先记下、继续试下一个载体（DX 列表框未绑定时 `dataAdapter` 为空，而手工项就在自有集合里），全部落空才由自有集合或那条失败说话
+- **硬失败优先于自有条目（假 0 路已堵）**：控制器失败分两类——软失败＝载体字段本身为空（`dataAdapter` 没建），可让 OwnItems 说话；硬失败＝`listSource` 空或控制器类型链上没有 `listSource` 这一档，它说的是"**可能有你看不到的行**"，必须在 OwnItems 之前直接返回。补了 `DevExpress.XtraEditors.BaseListBoxControl` 假类一对靶：`dxListOwn`（dataAdapter 空＋items 3 项）→ `objectList` 读到 3 条；`dxListNull`（dataAdapter 在、listSource 空、items 空）→ `nullListSource`，不给报成 0 条
+- **复测**：数据控件 27 → 出表 12 ＋ gridNotes 14（`GridsUnresolved==len(GridNotes)`）、DX 列表框两条都中、同进程两发值层子树逐字节全等、六工程 0 警告 0 错误——**跑的就是含这些改动的二进制**
+
+### 遗留
+- **4.8 现网一次都没验**：新槽位的 4.8 候选名（`itemsCollection`/`listItemsArray`/`itemCount`/`entries`）只钉到程序集元数据这一层，按硬纪律必须看 `_meta.values.fields` 的命中回显才算数；`_listViewItems` 那类"字段在、值为空"的形状在 4.8 可能反过来
+- 快照模式下没跑过 `--dump`／`--attach`（这条老账仍在）
+- **gridNotes 会变长**：接进 ListControl 后，现网那种"几十个没绑数据源的下拉框"每个都会进一条注记。现在没有种类级合并或上限，先观察现网一发再决定要不要限流（别提前加机制）
+- "≥N" 这一档**只有代码没有靶**：真实形状里能降到的都降到了（305 条走 `_size`），要构造一个"只能逐个元素数到 1000"的东西就得自造类型，那是为了让分支可测而造形状——按 D5（不写自造单测）不做，**这一分支目前未验**
+- 离线读程序集元数据那件一次性工具留在临时目录，**没进仓库**；按 D6（元工具进解决方案）该不该收进 `test/` 待用户定

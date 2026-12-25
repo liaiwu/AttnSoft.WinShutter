@@ -16,6 +16,11 @@ namespace AttnSoft.WinShutter.Core;
 /// </summary>
 internal static class DataSourceResolver
 {
+    /// <summary>绑定中间人：它既不是表也不是列表，控件绑它时不解这一层就只能报成"有 N 条"、看不到表数据。</summary>
+    private const string BindingSourceType = "System.Windows.Forms.BindingSource";
+    /// <summary>BindingSource 可以套 BindingSource（级联绑定），给个 hops 上限防自引用把解析拖住。</summary>
+    private const int MaxBindingSourceHops = 3;
+
     /// <summary>一次解析的结果。Table 是可复用现有表读法的 DataTable（解析不到就是 default）。</summary>
     internal readonly struct Resolution
     {
@@ -76,22 +81,55 @@ internal static class DataSourceResolver
                     $"{wrap.Type?.Name ?? "(类型读不出)"} 里没有数据源字段（真实字段：{ClrLayout.FieldNames(wrap.Type, 20)}）");
         }
 
+        // 1.6) BindingSource 解包：现场凡是用它绑表的控件，不跳这一层就只会掉进 objectList——
+        //      条数报得出、表数据看不见。它的 dataMember 只在控件自己没写 DataMember 时采用（源侧语义也是如此）。
+        for (int hop = 0; hop < MaxBindingSourceHops && !src.IsNull && src.Type?.Name == BindingSourceType; hop++)
+        {
+            ClrObject inner = default; string edge = "";
+            if (lay.Find(ClrLayout.Slot.GridSource, src.Type) is ClrInstanceField bsDsF)
+            { inner = SafeObject(bsDsF, src); edge = bsDsF.Name ?? "dataSource"; }
+            if (inner.IsNull && lay.Find(ClrLayout.Slot.ColList, src.Type) is ClrInstanceField bsInF)
+            { inner = SafeObject(bsInF, src); edge = bsInF.Name ?? "_innerList"; }   // 两档 BindingSource 都叫 _innerList
+            if (inner.IsNull) break;   // 解不出下一层就交给 Classify 说"没认出来"，不在这里编一条"绑定没建立"
+            if (dataMember.Length == 0) dataMember = lay.ReadString(lay.Find(ClrLayout.Slot.DataMember, src.Type), src) ?? "";
+            src = inner;
+            via += "→BindingSource." + edge;
+        }
+
         // 2) 直接就是数据形状
         Resolution direct = Classify(lay, src, via, dataMember);
         if (direct.Kind != "unresolved") return direct;
 
-        // 3) 控件上没有数据源，退到控制器的 listSource——这是 DevExpress 各类控件的公共落点
-        foreach (ClrLayout.Slot wrap in new[] { ClrLayout.Slot.DataController })
+        // 3) 控件上没有数据源，退到控制器的 listSource——这是 DevExpress 各类控件的公共落点。
+        //    载体按 自己 → 主视图 排：列表框/TreeList 的适配器挂在控件自身（dataAdapter），
+        //    而 GridControl 的 dataController 声明在 BaseView 上，必须经 mainView 这一跳才到得了
+        //    （DevExpress 25.2 程序集元数据钉名；现网 dataSource 直连时这个洞不暴露，异形源才露）。
+        //    失败分两类，不能混：
+        //    - **软失败**：载体字段本身为空（视图/适配器还没建）。DX 列表框未绑定时 dataAdapter 可能就是空，
+        //      而手工加的项在自有集合里 → 可以先让自有条目说话。
+        //    - **硬失败**：控制器在但读不出行（listSource 为空，或控制器类型链上根本没有 listSource 这一档）。
+        //      它的原话是"可能有你看不到的行"（BindingContext 缺失／布局没见过），而自有条目报的是"确实 0 条"——
+        //      拿后者盖掉前者就是假 0（dump 里的 DX 列表框：dataAdapter 在、listSource 空、items 空）。
+        //      所以硬失败必须在自有条目之前直接返回。
+        Resolution? softFail = null, hardFail = null;
+        foreach ((ClrObject holder, string holderVia) in ControllerCarriers(lay, control))
         {
-            if (lay.Find(wrap, control.Type) is not ClrInstanceField ctlF) continue;
+            if (lay.Find(ClrLayout.Slot.DataController, holder.Type) is not ClrInstanceField ctlF) continue;
             string ctlName = ctlF.Name ?? "控制器字段";
-            ClrObject ctl = SafeObject(ctlF, control);
-            if (ctl.IsNull) { return new(default, "unresolved", ctlName, $"{ctlName} 为空（视图还没建起来）"); }
-            via = ctlName;
+            ClrObject ctl = SafeObject(ctlF, holder);
+            if (ctl.IsNull)
+            {
+                softFail ??= new(default, "unresolved", Join(holderVia, ctlName), $"{ctlName} 为空（视图还没建起来）");
+                continue;
+            }
+            string ctlVia = Join(holderVia, ctlName);
             if (lay.Find(ClrLayout.Slot.ListSource, ctl.Type) is not ClrInstanceField lsF)
-                return new(default, "unresolved", via, $"{ctl.Type?.Name ?? "(类型读不出)"} 的基类链上没有 listSource 这一档（布局没见过，别当没有行）");
+            {
+                hardFail ??= new(default, "unresolved", ctlVia, $"{ctl.Type?.Name ?? "(类型读不出)"} 的基类链上没有 listSource 这一档（布局没见过，别当没有行）");
+                continue;
+            }
             ClrObject ls = SafeObject(lsF, ctl);
-            via += "→" + lsF.Name;
+            ctlVia += "→" + lsF.Name;
             if (ls.IsNull)
             {
                 // 雷 A：BindingContext 缺失时 DX 把 listSource 直接置 null，而界面上行是照常有地——
@@ -99,9 +137,10 @@ internal static class DataSourceResolver
                 ClrObject cm = SafeFirst(ctl, lay, ClrLayout.Slot.CurrencyManager);
                 string why = cm.IsNull ? "且 currencyManager 也为空＝BindingContext 缺失（dump 或控件未创建句柄时必然），不代表没有行"
                                        : "currencyManager 在场却没有行集合，可能是真没数据";
-                return new(default, "nullListSource", via, why);
+                hardFail ??= new(default, "nullListSource", ctlVia, why);
+                continue;
             }
-            Resolution r = Classify(lay, ls, via, dataMember);
+            Resolution r = Classify(lay, ls, ctlVia, dataMember);
             if (r.Kind != "unresolved") return r;
 
             // 4) DX 自己的两种懒包装：list/array 初值是 null，靠随机访问才物化
@@ -112,19 +151,74 @@ internal static class DataSourceResolver
                 string note = inner.IsNull
                     ? "包装列表还没被随机访问过（懒物化没触发），堆上没有物化行集——这不是空表"
                     : "包装列表已物化";
-                return new(default, "lazyList", via + "→" + tn, note);
+                return new(default, "lazyList", ctlVia + "→" + tn, note);
             }
             // 5) 自定义对象列表：有行，但"列"不在堆上现成躺着，得按 fieldName 反查 T 的字段（本档不做）
-            int cnt = CountOf(lay, ls);
-            string listNote = cnt >= 0
-                ? $"行集合类型 {tn}；这一档不读对象列表的字段值，只报形状与条数（读到 {cnt} 条）"
-                : $"行集合类型 {tn}；这一档不读对象列表的字段值，条数也读不出（不是 0 行）";
-            return new(default, "objectList", via + "→" + tn, listNote);
+            (int cnt, bool exact) = CountOf(lay, ls);
+            return new(default, "objectList", ctlVia + "→" + tn,
+                $"行集合类型 {tn}；这一档不读对象列表的字段值，只报形状与条数：{CountText(cnt, exact)}");
         }
+
+        // 硬失败先说话：控制器已存在却读不出行时，自有条目"0 条"不能盖过"可能有看不见的行"
+        if (hardFail.HasValue) return hardFail.Value;
+
+        // 6) 控件自有的条目集合：下拉框、列表框、ListView、TreeList 不绑数据源时，行就躺在这条链上
+        //    （手工 Add 进去的项、TreeList 自建的节点）。这与对象列表同一档：有 N 条是事实，
+        //    但"列"不是堆上现成的表；计数与它们共用 CollectionOf 那一条下降路，没开新特例。
+        //    **只在控件确实没有数据源（src 为空）时才走**：绑定对象存在却没认出来时（DataMember 写错、
+        //    未知数据源），若掉进这一档会把"绑定坏了"报成"自有条目 0 条"，等于把失败原因吞掉。
+        if (src.IsNull && lay.Find(ClrLayout.Slot.OwnItems, control.Type) is ClrInstanceField ownF)
+        {
+            ClrObject own = SafeObject(ownF, control);
+            string ownVia = ownF.Name ?? "自有条目集合";
+            string what = "控件自有的条目集合（非数据源）";
+            // 自带的条数字段排最前（靶 listViewOwn 实测命中 _itemCount，12 条）：ComboBox 走的是集合本体那条，
+            // 所以两条都得留着；顺序是"字段 → 集合 → 集合字段为空才算 0 条"。
+            if (lay.Find(ClrLayout.Slot.OwnCount, control.Type) is ClrInstanceField cntF)
+            {
+                try
+                {
+                    int n = cntF.Read<int>(control.Address, false);
+                    return new(default, "objectList", ownVia + "→" + (cntF.Name ?? "条数字段"),
+                        $"{what}：按控件自带的 {cntF.Name} 读到 {n} 条");
+                }
+                catch { }
+            }
+            if (own.IsNull)
+                return new(default, "objectList", ownVia,
+                    "控件自有的条目集合（非数据源）字段为空＝界面上确实没有条目：读到 0 条");
+            (int ownCnt, bool ownExact) = CountOf(lay, own);
+            return new(default, "objectList", ownVia + "→" + (own.Type?.Name ?? "?"),
+                $"{what}，类型 {own.Type?.Name ?? "?"}：{CountText(ownCnt, ownExact)}");
+        }
+
+        if (softFail.HasValue) return softFail.Value;
         return new(default, "unresolved",
-            via.Length == 0 ? "(没有数据源字段，也没有控制器字段)" : direct.Via + "；也没有控制器字段可退",
+            via.Length == 0 ? "(没有数据源字段，也没有控制器字段)" : direct.Via + (src.IsNull ? "；也没有控制器字段与自有条目集合可退" : "；也没有控制器字段可退"),
             direct.Note);
     }
+
+    /// <summary>控制器可能挂在哪儿：控件自己身上（DX 列表框的 dataAdapter、TreeList 的适配器），
+    /// 或者要经主视图一跳（GridControl 的 dataController 声明在 BaseView 上）。顺序固定，两发才可比对。</summary>
+    private static List<(ClrObject Obj, string Via)> ControllerCarriers(ClrLayout lay, ClrObject control)
+    {
+        List<(ClrObject Obj, string Via)> carriers = [(control, "")];
+        if (lay.Find(ClrLayout.Slot.MainView, control.Type) is ClrInstanceField mvF)
+        {
+            ClrObject view = SafeObject(mvF, control);
+            // 主视图为空不报"没行"：视图还没建起来时下面那层本来就摸不到，交给后面的自有条目集合或 unresolved 说清楚
+            if (!view.IsNull) carriers.Add((view, mvF.Name ?? "mainView"));
+        }
+        return carriers;
+    }
+
+    private static string Join(string a, string b) => a.Length == 0 ? b : a + "→" + b;
+
+    /// <summary>条数怎么说：<b>exact=false 时说「≥N」</b>——N 只是这一档数到的位置，把它当成条数就是凭空造数。
+    /// 读不出也不是 0："条数读不出"与"确实是 0 条"对使用者是两回事。</summary>
+    private static string CountText(int count, bool exact) => count < 0
+        ? "条数读不出（不是 0 行）"
+        : exact ? $"读到 {count} 条" : $"读到 ≥{count} 条（数到 {EngineLimits.MaxListElements} 就停了，实际更多）";
 
     /// <summary>把一个"数据源对象"归成可区分的几种形状。</summary>
     private static Resolution Classify(ClrLayout lay, ClrObject src, string via, string dataMember)
@@ -171,10 +265,10 @@ internal static class DataSourceResolver
 
         // 裸 List<T>/数组/其它带计数的列表：有行是事实，但"列"不在这堆上现成躺着——
         // 报形状与条数（objectList），比笼统说"认不出"有用，也比假装读到了强。
-        int count = CountOf(lay, src);
+        (int count, bool countExact) = CountOf(lay, src);
         if (count >= 0)
             return new(default, "objectList", via + "→" + tn,
-                $"行集合类型 {tn}，读到 {count} 条；这一档不读对象列表的字段值（要按列名反查元素类型的字段）");
+                $"行集合类型 {tn}，{CountText(count, countExact)}；这一档不读对象列表的字段值（要按列名反查元素类型的字段）");
         return new(default, "unresolved", via + "→" + tn, "不是 DataTable/DataView/DataSet/Type，也没读出条数");
     }
 
@@ -195,19 +289,32 @@ internal static class DataSourceResolver
         return default;
     }
 
-    private static int CountOf(ClrLayout lay, ClrObject list)
+    /// <summary>数条数，四步按代价从低到高：①数组长度 ②集合自带的计数字段 ③往集合本体降一层再走①②
+    /// （ComboBox.ObjectCollection→_innerList(List&lt;Entry&gt;)._size、ListBox→_items(ItemArray)→_entries、
+    /// TreeListNodes→nodesCore._size、ListView._listViewItems._size、4.8 的 listItemsArray/entries 同理）
+    /// ④四步都不中才逐个元素数，**数到 MaxListElements 就停并按「≥」报**——旧写法在这里借了列上限（300），
+    /// 于是 305 条的下拉框被报成 300 条；列上限管的是列，不该管条数。
+    /// 0 与读不出是两件事：①②③拿到 0 就是"确实是空"，只有四步全落空才返回 -1。</summary>
+    private static (int Count, bool Exact) CountOf(ClrLayout lay, ClrObject list, int depth = 0)
     {
-        if (list.IsNull) return -1;
-        if (list.IsArray) return list.AsArray().Length;
+        if (list.IsNull) return (-1, false);
+        if (list.IsArray) return (list.AsArray().Length, true);
         if (lay.Find(ClrLayout.Slot.ListSize, list.Type) is ClrInstanceField sz)
         {
-            try { return sz.Read<int>(list.Address, false); } catch { }
+            // 计数字段先于本体数组：List&lt;T&gt;._items 是带空位的容量数组，长度会比 _size 大，按它数就多报
+            try { return (sz.Read<int>(list.Address, false), true); } catch { }
         }
-        // List<T>/ArrayList/BindingList 这类本体可能只暴露 _items/_list：认得出集合字段时
-        // 元素数就是计数——0 个元素是"确实是空"，不能因为 0 就被当成读不出条数。
-        if (lay.Find(ClrLayout.Slot.ColList, list.Type) is not null
-            || lay.Find(ClrLayout.Slot.ListItems, list.Type) is not null)
-            return lay.CollectionOf(list).Count;
-        return -1;   // 读不到条数就是读不到，不给 0
+        if (depth < 2)
+            foreach (ClrLayout.Slot slot in new[] { ClrLayout.Slot.ColList, ClrLayout.Slot.ListItems })
+            {
+                if (lay.Find(slot, list.Type) is not ClrInstanceField f) continue;
+                ClrObject inner = SafeObject(f, list);
+                if (inner.IsNull) continue;
+                (int c, bool ex) = CountOf(lay, inner, depth + 1);
+                if (c >= 0) return (c, ex);
+            }
+        List<ClrObject> elements = lay.CollectionOf(list, EngineLimits.MaxListElements);
+        if (elements.Count == 0) return (-1, false);   // 连元素都取不到＝读不出，不给 0
+        return (elements.Count, elements.Count < EngineLimits.MaxListElements);
     }
 }

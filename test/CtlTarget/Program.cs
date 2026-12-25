@@ -2,7 +2,7 @@
 // 期望输出写死在这段注释里——打出来对不上就是工具错，不是这个进程的问题。
 //
 //   test/FieldProbe：FieldProbe <本进程 pid> FakeEdit   → 链上只该看到 fEditValue，没有别的存值/字段名档
-//   值层 `--values` 打本进程的期望（2026-12-24 已实测全中，对不上就是工具错）：
+//   值层 `--values` 打本进程的期望（2026-12-24 起实测全中；2026-12-25 接上列表控件后整份重新对过一遍）：
 //     editors 4 条（按 Hwnd→站点名→类型→值 排；**没有 fieldName 这一列**，见文件末尾 FakeEdit 的说明）：
 //         2026-12-23 07:47:30  value  System.DateTime                 ← 装箱 DateTime（editA）
 //         "示例客户甲"           value  System.String                  ← 装箱 string（editB）
@@ -11,12 +11,14 @@
 //       前三条没设 Site，托管侧读不到 Name（modern .NET 的 Control.Name 收在属性袋、不是明面字段）→
 //       siteName 字段缺席是**正确结果**；它们的真名（editA/editB/editNull）在 UIA 节点的 AutomationId 里，
 //       按 editors[].hwnd 一跳配对，实测 4/4 全上。
-//     tables 2 条（按表名 Ordinal 排序，三方表在前）：
+//     tables 12 条（数据控件共 27 个 → 12 张出表、14 条进 gridNotes；按表名 Ordinal 排序，
+//       两张没起名的结果表在最前，其余见下面"通用数据源形状"与"四条缺口"两段）：
 //       "三方表" 2 行 × 2 列，归属 ["DevExpress.XtraGrid.GridControl"]（那个假类的全名就是要跟真 DevExpress 一样，
 //         值层认网格靠类型名；**不能用 file 修饰**，file 类型会被编译器改名，就永远匹配不上）
 //       "样例表" 3 行 × 6 列，归属 ["System.Windows.Forms.DataGridView"]，列序与值都固定：
-//     fields.gridsource 必须出**两个**名字 ["<DataSource>k__BackingField","dataSource"]：同一槽位在两种网格上
-//       各命中一档，只留一个就等于把另一条档说假。fields.ctlhandledirect 必须是 ["(未命中)"]（net10 走包装对象那条）
+//     fields.gridsource 必须出**三个**名字 ["<DataSource>k__BackingField","_dataSource","dataSource"]：同一槽位在
+//       DX 假网格、DataGridView 与 ListControl（ComboBox/ListBox 的基类，2026-12-25 接进来）上各命中一档，
+//       只留一个就等于把另两条档说假。fields.ctlhandledirect 必须是 ["(未命中)"]（net10 走包装对象那条）
 //       CODE(String) | PRICE(Decimal) | QTY(Int32) | FLAG(Boolean) | TS(DateTime) | UID(Guid)
 //       AAA-0001       | 1.25         | 12         | true        | 2026-12-23 07:47:30 | 3f2504e0-…-01
 //       BBB-0002 乙型   | 3000.50      | 0          | false       | 2026-12-23 00:00:00 | 3f2504e0-…-02
@@ -29,7 +31,7 @@
 //     `CtlTarget.exe --many 2050`（默认 0）再多加 2050 个只存在于堆上的假编辑器（不进 Controls，别把两棵树撑爆），
 //       用来验"收齐→排序→再截"：期望 editors 恰 2000 条、editorValuesSeen 仍是 2054、truncated 带总数，
 //       且同一进程两发的编辑器序列完全相同（截断若跟着堆枚举顺序走，这条就会翻）。
-//     通用数据源形状（网格共 8 个、表 7 张）的期望：
+//     通用数据源形状（网格那一侧 17 个：DX 假网格 15 ＋ DataGridView 2；列表类 8 个见下面"四条缺口"那段）的期望：
 //       "过滤表"  ← gridDV：数据源是 DataView，rowcount 必须是 **4（DataTable 全量）**而不是界面上的 2，
 //                   且 notes 里要出现「设了 RowFilter…界面只是过滤后的子集」与 Sort="CODE ASC"
 //       "明细B"    ← dxMember：via 含 `tables[明细B]`（DataSet 按 DataMember 命中）
@@ -37,6 +39,29 @@
 //       dxWrong（dataMember="没这张表"）→ 不出表，进 gridNotes，且必须把现有表名摊出来
 //       dxPoco / dxBind → 不出表，进 gridNotes 且 kind=objectList，条数分别为 2 与 1（不许报 0 行）
 //       dxEmptyList → 同样 kind=objectList，但条数必须是 **0**（确实是空），不能报成"条数读不出"
+//     2026-12-25 靶形：①–④ 是四条缺口（**一正一反**），⑤ 是控制器回退与自有条目的先后；
+//     答案写死在这里，打出来对不上就是工具错：
+//       ① 控制器回退缺 mainView 一跳：gridMainView → 表"控制器表" 2 行 × 1 列，
+//          via 含 `mainView→dataController→listSource`（dataSource 是空的，不经主视图就走不通）；
+//          反例 gridNoRows → 进 gridNotes，kind=nullListSource，**不许报成 0 行**
+//       ② BindingSource 没解包：gridBs → 表"源表" 2 行，via 含 `dataSource→BindingSource.dataSource`；
+//          gridBsMember → via 含 `tables[子表二]`（DataMember 从 BindingSource 那一侧带出来）；
+//          gridBsNested → 还是"源表"（BS 套 BS 连跳两层）；
+//          反例 gridBsDead → 进 gridNotes，kind=objectList「读到 0 条」：没绑东西的 BindingSource
+//          自己就带一个空 _innerList，"没绑"与"绑了个空列表"在堆上长得一样，工具不分辨这两种成因，
+//          只保证不把它报成"表是空的"
+//       ③ 列表控件没接线：comboBound → 表"组合表" 2×2；treeBound → 表"树表" 2×2，
+//          via 含 `tables[树表]`（TreeList 绑表与网格同一档，DataSet＋DataMember 也一样走得通）；
+//          comboOwn → objectList「读到 3 条」；listOwn「读到 4 条」；
+//          listViewOwn → 「读到 **12** 条」（12 项在 20px 高的框里：报 12 才是总条数，报个位数就是读到了可见项数）；
+//          treeOwn → 「读到 2 条」（nodes→nodesCore，与 ComboBox 走同一条计数路，没有新特例分支）；
+//          反例 comboEmpty → objectList 且**读到 0 条**（确实是空，不是"条数读不出"）
+//       ④ 条数被列上限截：comboLong 有 305 条手工项 → 期望 **读到 305 条**
+//          （旧写法在"没有计数字段就逐个元素数"那条路上借了列上限 300，会报成 300 条）
+//       ⑤ 控制器回退与自有条目的先后（软/硬失败分档，不是第四条缺口）：
+//          dxListOwn：dataAdapter 为空（软失败）＋ items 有 3 个手工项 → objectList「读到 3 条」
+//          dxListNull：dataAdapter 在、listSource 空（硬失败）、items 为空 → nullListSource，
+//          **不许被空的 items 报成「确实 0 条」**（dump 里的 DX 列表框正是这个形状）
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -150,6 +175,126 @@ DevExpress.XtraGrid.GridControl dxBind = new() { dataSource = blist };
 List<PocoRow> pocoEmpty = [];
 DevExpress.XtraGrid.GridControl dxEmptyList = new() { dataSource = pocoEmpty };
 
+// ==== 缺口①：网格的控制器回退缺 mainView 那一跳 ====
+// 真 DevExpress 的 dataController 声明在 BaseView 上，GridControl 要经 mainView 才到得了；
+// dataSource 直连的网格暴露不出这个洞，所以这里刻意让 dataSource 为空、行只躺在控制器链上。
+DataTable srvTbl = new("控制器表");
+srvTbl.Columns.Add("K", typeof(string));
+srvTbl.Rows.Add("M-1");
+srvTbl.Rows.Add("M-2");
+DevExpress.XtraGrid.GridControl gridMainView = new()
+{
+    mainView = new DevExpress.XtraGrid.Views.Grid.GridView
+    {
+        dataController = new DevExpress.Data.GridDataController { listSource = srvTbl },
+    },
+};
+components.Add(gridMainView, "gridMainView");
+// 反例：同一条链上 listSource 为空（DX 在 BindingContext 缺失时就这么放着）——必须报 nullListSource，不许报 0 行
+DevExpress.XtraGrid.GridControl gridNoRows = new()
+{
+    mainView = new DevExpress.XtraGrid.Views.Grid.GridView
+    {
+        dataController = new DevExpress.Data.GridDataController(),
+    },
+};
+components.Add(gridNoRows, "gridNoRows");
+
+// ==== 缺口②：BindingSource 没解包 ====
+DataTable bsTbl = new("源表");
+bsTbl.Columns.Add("K", typeof(string));
+bsTbl.Rows.Add("BS-1");
+bsTbl.Rows.Add("BS-2");
+BindingSource bsDirect = new() { DataSource = bsTbl };
+DevExpress.XtraGrid.GridControl gridBs = new() { dataSource = bsDirect };
+components.Add(gridBs, "gridBs");
+// BindingSource 自己带 DataMember（控件那一侧留空）——期望 via 里出现 tables[子表二]
+DataSet dsBs = new("级联集");
+DataTable c1 = dsBs.Tables.Add("子表一"); c1.Columns.Add("K", typeof(string)); c1.Rows.Add("C-1");
+DataTable c2 = dsBs.Tables.Add("子表二"); c2.Columns.Add("K", typeof(string)); c2.Rows.Add("D-1"); c2.Rows.Add("D-2");
+DevExpress.XtraGrid.GridControl gridBsMember = new() { dataSource = new BindingSource { DataSource = dsBs, DataMember = "子表二" } };
+components.Add(gridBsMember, "gridBsMember");
+// BindingSource 套 BindingSource（级联绑定的常见形状），解包要能连跳两层
+DevExpress.XtraGrid.GridControl gridBsNested = new() { dataSource = new BindingSource { DataSource = bsDirect } };
+components.Add(gridBsNested, "gridBsNested");
+// 反例：BindingSource 什么都没绑——实测它自己就带一个空 _innerList，期望 objectList「读到 0 条」，
+// 而不是"表是空的"（这两种成因在堆上分不开，工具不去分）
+DevExpress.XtraGrid.GridControl gridBsDead = new() { dataSource = new BindingSource() };
+components.Add(gridBsDead, "gridBsDead");
+
+// ==== 缺口③：ComboBox／ListBox／ListView／TreeList 没接线 ====
+DataTable comboTbl = new("组合表");
+comboTbl.Columns.Add("K", typeof(string));
+comboTbl.Columns.Add("V", typeof(string));
+comboTbl.Rows.Add("E1", "甲");
+comboTbl.Rows.Add("E2", "乙");
+ComboBox comboBound = new() { Name = "comboBound", DataSource = comboTbl, DisplayMember = "V" };
+components.Add(comboBound, "comboBound");
+form.Controls.Add(comboBound);
+// 手工 Add 的下拉框与列表框：行是控件自有的条目集合，不是数据源——报形状与条数，条数走 CollectionOf 同一条下降路
+ComboBox comboOwn = new() { Name = "comboOwn" };
+comboOwn.Items.AddRange(["甲", "乙", "丙"]);
+components.Add(comboOwn, "comboOwn");
+form.Controls.Add(comboOwn);
+// 反例：一个条目都没有的下拉框——期望"读到 0 条"（确实是空），不是"条数读不出"，更不是"表是空的"
+ComboBox comboEmpty = new() { Name = "comboEmpty" };
+components.Add(comboEmpty, "comboEmpty");
+form.Controls.Add(comboEmpty);
+ListBox listOwn = new() { Name = "listOwn" };
+listOwn.Items.AddRange(["P", "Q", "R", "S"]);
+components.Add(listOwn, "listOwn");
+form.Controls.Add(listOwn);
+// ListView 的条数这一档要能证伪：12 项塞进 20px 高的框里，界面上放得下的只有一两行。
+// 工具报 12 才说明它读的是**总条数**（net10 的 _itemCount）；报个位数就是读到了"可见项数"那一类东西。
+ListView listViewOwn = new() { Name = "listViewOwn", Height = 20, Width = 60 };
+for (int i = 0; i < 12; i++) listViewOwn.Items.Add(new ListViewItem("V" + i.ToString("D2")));
+components.Add(listViewOwn, "listViewOwn");
+form.Controls.Add(listViewOwn);
+// TreeList：绑数据源时走 dataSource（跟网格同一档），不绑时行在自己自有的节点集合里（nodes→nodesCore）
+DataSet treeDs = new("树集");
+DataTable treeTbl = treeDs.Tables.Add("树表");
+treeTbl.Columns.Add("K", typeof(string));
+treeTbl.Columns.Add("P", typeof(string));
+treeTbl.Rows.Add("T1", "(根)");
+treeTbl.Rows.Add("T2", "T1");
+DevExpress.XtraTreeList.TreeList treeBound = new() { dataSource = treeDs, dataMember = "树表" };
+components.Add(treeBound, "treeBound");
+DevExpress.XtraTreeList.TreeList treeOwn = new()
+{
+    nodes = new DevExpress.XtraTreeList.Nodes.TreeListNodes
+    {
+        nodesCore = [new DevExpress.XtraTreeList.Nodes.TreeListNode { Text = "N-1" },
+                     new DevExpress.XtraTreeList.Nodes.TreeListNode { Text = "N-2" }],
+    },
+};
+components.Add(treeOwn, "treeOwn");
+// DX 列表框的一对形状：控制器回退的软/硬失败如何与自有条目分先后。
+// 软：dataAdapter 为空（未绑定）＋ items 里有 3 个手工项 → 必须走自有条目，读到 3 条；
+// 硬：dataAdapter 在、listSource 空、items 空 → 必须报 nullListSource（"可能有看不见的行"），
+//     不许被自己的 items 报成"确实 0 条"——dump 里的 DX 列表框正是这个形状。
+DevExpress.XtraEditors.BaseListBoxControl dxListOwn = new()
+{
+    dataSource = null,   // 显式赋值：未绑定；不赋会留 CS0649（字段一直 null）
+    items = new DevExpress.XtraEditors.ListBoxItemCollection { list = ["X", "Y", "Z"] },
+};
+components.Add(dxListOwn, "dxListOwn");
+DevExpress.XtraEditors.BaseListBoxControl dxListNull = new()
+{
+    dataAdapter = new DevExpress.Data.GridDataController(),
+    items = new DevExpress.XtraEditors.ListBoxItemCollection { list = [] },
+};
+components.Add(dxListNull, "dxListNull");
+
+// ==== 缺口④：条数被列上限（300）截 ====
+// 305 条手工项的下拉框：旧写法在"没有计数字段就逐个元素数"那条路上借了列上限，报成 300 条。
+// 期望 **读到 305 条**（经 _itemsCollection→_innerList 的 _size 数出来，不是数到 300 就报 300）。
+ComboBox comboLong = new() { Name = "comboLong" };
+object[] many305 = new object[305];
+for (int i = 0; i < many305.Length; i++) many305[i] = "L" + i.ToString("D4");
+comboLong.Items.AddRange(many305);
+components.Add(comboLong, "comboLong");
+form.Controls.Add(comboLong);
+
 // 两张没有网格指向的表：值层只报"有网格指向"的，它们进计数、不进 Tables（现实里这类表成把存在，全打出来淹掉结果）
 DataTable lookup = new("速查表");
 lookup.Columns.Add("K", typeof(string));
@@ -160,7 +305,9 @@ DataTable empty = new("缓存表");
 empty.Columns.Add("ID", typeof(int));
 // 不挂到任何控件上，但要有个活的引用根（挂 form.Tag）——不然 Release 下 JIT 认为它们已死，
 // 快照时这两张表可能早回收了，"没扫到"就变成假通过。
-List<object> roots = [lookup, empty, dxGrid, dxTable, filterTbl, dv, ds, aTbl, bTbl, dxMember, dxFirst, dxWrong, dxPoco, dxBind, dxEmptyList, poco, blist, pocoEmpty];
+List<object> roots = [lookup, empty, dxGrid, dxTable, filterTbl, dv, ds, aTbl, bTbl, dxMember, dxFirst, dxWrong, dxPoco, dxBind, dxEmptyList, poco, blist, pocoEmpty,
+    gridMainView, srvTbl, gridNoRows, gridBs, bsDirect, bsTbl, gridBsMember, dsBs, gridBsNested, gridBsDead, treeBound, treeTbl, treeOwn,
+    dxListOwn, dxListNull];
 form.Tag = roots;
 
 // ---- 关掉但还有人引用的弹窗：验"顶层窗体清单 + 标题 + 有没有句柄"这三件事 ----
@@ -270,6 +417,75 @@ namespace DevExpress.XtraGrid
         // 值层沿基类链按候选名找的就是这两个。
         public object? dataSource;
         public string? dataMember;
+        // 2026-12-25 补：真 GridControl 上没有 dataController，控制器挂在 mainView 指向的视图上
+        //（DevExpress 25.2 程序集元数据钉名：GridControl.mainView:BaseView、defaultView:BaseView）。
+        public object? mainView;
+    }
+}
+
+/// <summary>假视图与假控制器：字段名照真 DevExpress 抄（视图上挂 dataController，控制器的基类上有 listSource），
+/// 用来验"GridControl 经 mainView 才到得了控制器"这一跳。它们不是 Control，堆上出现就够了。</summary>
+namespace DevExpress.XtraGrid.Views.Grid
+{
+    class GridView
+    {
+        public object? dataController;
+    }
+}
+
+/// <summary>假数据控制器：分层照真的来——listSource 在基类 <c>DataControllerBase</c> 上，不在派生类上，
+/// 所以值层必须沿基类链找（这正是它现在的做法）。</summary>
+namespace DevExpress.Data
+{
+    class DataControllerBase
+    {
+        public object? listSource;
+    }
+
+    class GridDataController : DataControllerBase { }
+}
+
+/// <summary>假 TreeList：真 TreeList 既有 dataSource（绑表时与网格同一档），又有自有的 nodes 集合
+/// （不绑数据源时行就在 nodes→nodesCore 这一串上）。 DevExpress 25.2 程序集元数据钉名。</summary>
+namespace DevExpress.XtraTreeList
+{
+    class TreeList : Control
+    {
+        public object? dataSource;
+        public string? dataMember;
+        public object? nodes;
+    }
+}
+
+namespace DevExpress.XtraTreeList.Nodes
+{
+    class TreeListNodes
+    {
+        public List<TreeListNode>? nodesCore;
+    }
+
+    class TreeListNode
+    {
+        public string? Text;
+    }
+}
+
+/// <summary>假 DX 列表框：字段名照真实（dataSource／dataAdapter／items）。它验的是控制器回退与自有条目的先后：
+/// dataAdapter 为空（软失败）→ 让自有条目说话；dataAdapter 在而 listSource 空（硬失败）→ 必须报 nullListSource，
+/// 不许被空的 items 报成"确实 0 条"。</summary>
+namespace DevExpress.XtraEditors
+{
+    class BaseListBoxControl : Control
+    {
+        public object? dataSource;
+        public object? dataAdapter;
+        public ListBoxItemCollection? items;
+    }
+
+    /// <summary>手工项集合的形状：本体在 <c>list</c>（CollectionBase 的字段名），CountOf 经 ColList 的 "list" 候选降下去数。</summary>
+    class ListBoxItemCollection
+    {
+        public List<object>? list;
     }
 }
 

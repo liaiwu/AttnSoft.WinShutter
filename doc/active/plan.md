@@ -5,15 +5,15 @@
 ## 当前进度怎么读
 - 当前任务：`wire-list-controls`；结论与现值不在本文件
 - 当前值：`doc/active/progress.md` 顶部〈仍然成立〉块 → `grep -n '^## ' doc/active/progress.md | head -2` 拿块首，读到 `## 历史节` 为止
-- 最近过程：`grep -n '^# [0-9]' doc/active/progress.md | tail -1` → 从该行读起；**本任务还没有日期节**（块就是全部现值）
+- 最近过程：`grep -n '^# [0-9]' doc/active/progress.md | tail -1` → 从该行读起（2026-12-25 那节＝本任务的实现与验证表，含两处"字段名像、语义不是"的实测坑）
 - 已完成任务：`doc/archive/2026-12-24-*/归档.md`（蒸馏）与同目录 `流水.md`（原文）——冷启动不读，别从归档恢复上下文
 - 跨任务追溯：`grep -rn -e "<关键词>" doc/active/ doc/archive/`
 - ⚠ 不要整篇 Read `progress.md`，分段读
 
 ## 当前任务
 - **Slug:** wire-list-controls
-- **状态:** 排队（未开工）
-- **上一任务:** `split-core-cli-mcp`（#1）complete，已归档
+- **状态:** **实现完成、靶实测通过（2026-12-25），复核方另两轮就地改动都已复测**：①自有条目档加 `src` 为空门槛；②控制器失败分软/硬两类，硬失败（`nullListSource`／链上没有 `listSource`）优先于自有条目——这条是我复核第一轮提出来、复核方第二轮改的，靶补了假 `DevExpress.XtraEditors.BaseListBoxControl` 一正一反（`dxListOwn`→3 条、`dxListNull`→`nullListSource`）。**复测 26/26 全中、两发值层子树逐字节全等、六工程 0 警告 0 错误**，跑的含全部改动。仍缺：**用户认可与提交许可**（复核方认可不等于验收），以及 4.8 那档新字段名的活进程回显
+- **上一任务:** `read-form-caption` ＋ 结果 JSON 去转义（已提交）
 
 ## 目标
 把"通用数据源解析"从两类网格扩到**现场真正在用的那些控件**，并且不再有一种解不出来被报成"表是空的"。
@@ -30,7 +30,9 @@
 - [x] forms-ownership（#2 的延伸） —— complete｜ 见 `archive/2026-12-24-forms-ownership/归档.md`
 - [x] find-referrers —— complete｜ 见 `archive/2026-12-24-find-referrers/归档.md`（含取目标的嵌套类型口径与另一条复核线的 5 处修复）
 - [x] read-form-caption ＋ 结果 JSON 去转义 —— complete（已提交）｜ 窗体标题按两档读（4.8 兑现、modern .NET 的 `_text` 是空壳）；中文不再转义成 `\uXXXX`
-- [ ] **wire-list-controls: 上述四条缺口** ｜ 状态: 排队 ← 当前
+- [x] **wire-list-controls: 上述四条缺口** —— 实现完成，net10 靶一正一反全中（2026-12-25）｜ 状态: **待用户认可验收**；收尾差 4.8 现网回显 ← 当前
+- [ ] wire-list-controls 的收尾：**4.8 活进程命中回显**（新档 `itemsCollection`／`listItemsArray`／`itemCount`／`entries` 只钉到程序集元数据），并据现网那一发判 gridNotes 要不要按种类合并或限流 ｜ 状态: 排队（要用户同意挂目标）
+- [x] **`nullListSource` 被自有条目档盖掉**（复核改动带出来的假 0 路）—— 已修（2026-12-25，复核方就地改 `DataSourceResolver.cs`）：控制器失败分软/硬两类，只有「载体字段本身为空」的软失败才让 OwnItems 说话；`nullListSource` 与「基类链上没有 listSource」这两类硬失败优先返回。靶补 `DevExpress.XtraEditors.BaseListBoxControl` 假类一正一反（`dxListOwn`→3 条；`dxListNull`→`nullListSource`），net10 实测通过
 - [ ] meta-closed-but-alive-forms: `_meta.values.closedButAliveTopForms`——顶层且无句柄的窗体计数，现在靠人工数 ｜ 状态: 排队
 - [ ] table-column-fingerprint: 表的**列名指纹**——现场结果表 `TableName` 常为空串，跨快照只能按行列数认；与"多网格共一张表时 owner 只取第一个"一并做（见 `findings.md`〈窗体归属与标题〉） ｜ 状态: 排队
 - [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`；契约键已定 `editors[].bindingMember`，**要连原始路径一起报** ｜ 状态: 排队
@@ -47,30 +49,36 @@
 ## 验收标准
 > 以下由 agent 自拟，**逐条待用户确认**；未确认前不得当作完工依据。
 
-- [ ] MUST（待确认）：四条缺口各有靶形，且靶的答案写死在 `test/CtlTarget` 注释里（新增类型不许用 `file` 修饰，会被编译器改名）
-- [ ] MUST（待确认）：解不出来的仍然进 `gridNotes` 分种，**没有任何一种被报成 0 行**（含空列表报"读到 0 条"）
-- [ ] MUST（待确认）：`_meta.values.fields` 能证伪——新槽位在两档运行时各命中一次，未命中的显式给 `["(未命中)"]`
-- [ ] MUST（待确认）：值层子树同一进程两发逐字节全等（去句柄与计时）；六工程 0 警告 0 错误
-- [ ] SHOULD（待确认）：TreeList 自有行集合与 ComboBox 的取值走的是同一条 `CollectionOf`，没有新增特例分支
-- [ ] MAY（待确认）：长列表条数超上限时输出 `≥N` 而不是 `N`
+> 勾＝**我实测到的状态**，不是完工判定；判定要用户逐条认可。实测详情见 `progress.md` 2026-12-25 那节的验证表。
+
+- [x] MUST（待确认）：四条缺口各有靶形，且靶的答案写死在 `test/CtlTarget` 注释里（新增类型不许用 `file` 修饰，会被编译器改名）—— **实测过**：①②③④各一正一反，假 DX 类按真全名分层
+- [x] MUST（待确认）：解不出来的仍然进 `gridNotes` 分种，**没有任何一种被报成 0 行**（含空列表报"读到 0 条"）—— **实测过**：数据控件 27 → 出表 12 ＋ 注记 14，`GridsUnresolved==len(GridNotes)`，14 条里无一条被报成"表是空的"
+- [ ] MUST（待确认）：`_meta.values.fields` 能证伪——新槽位在两档运行时各命中一次，未命中的显式给 `["(未命中)"]` —— **只做了一半**：net10 靶命中 `mainview`/`ownitems`/`owncount`/`collist`/`listitems`，**4.8 那档一次没跑**（要挂现网）
+- [x] MUST（待确认）：值层子树同一进程两发逐字节全等（去句柄与计时）；六工程 0 警告 0 错误 —— **实测过**：两发值层子树逐字节全等（去句柄/计时/对象地址；字符数随剔除口径浮动，不当判据），6 个工程逐个核过
+- [x] SHOULD（待确认）：TreeList 自有行集合与 ComboBox 的取值走的是同一条 `CollectionOf`，没有新增特例分支 —— **实测过**：`nodesCore` 进 `ColList` 候选，`CollectionOf`/`CountOf` 都没按控件类型分叉
+- [ ] MAY（待确认）：长列表条数超上限时输出 `≥N` 而不是 `N` —— **代码有、靶没有**：真实形状都能降到计数字段，造假形状才能命中这条分支（见 D5），**该分支未验**
 
 ## 阶段
 
-**当前阶段:** 未开工；开工前先做 Phase 0
+**当前阶段:** 三个 Phase 都做完（net10 靶实测）；剩 Phase 3 现网回显
 
 ### Phase 0: 先查现成答案（本任务硬门槛）
-- [ ] 查本仓 `DataSourceResolver`／`CollectionOf` 现路径，确认接四种控件要新增哪几个槽位
-- [ ] 查权威实现（DevExpress 侧控件的 listSource／controller 层次与 TreeList 自有集合），记录"哪条链在哪个版本成立"
-- [ ] 靶形设计先定：每种控件的正例＋"解不出"的反例各一个
+- [x] 查本仓 `DataSourceResolver`／`CollectionOf` 现路径 → 要新增 `MainView`／`OwnItems`／`OwnCount` 三个槽位，并给 `ColList` 补 `_innerList`,`nodesCore`、给 `ListItems` 补 `_entries`,`entries`
+- [x] 查权威实现 → **离线读程序集元数据**（DevExpress 25.2 的 Framework＋NetCore 两份、BCL 两档）钉出 `GridControl.mainView/defaultView`、`BaseView.dataController`、`DataControllerBase.listSource`、`TreeList.dataSource/nodes`、`TreeListNodes.nodesCore`、`BaseListBoxControl.dataSource/dataAdapter/items`；再用 `FieldProbe` 在 net10 靶活进程复核
+- [x] 靶形设计：每种控件一正一反（反例分别是 `gridNoRows`/`gridBsDead`/`comboEmpty`/`listViewOwn` 的"12 项塞 20px 框"）
 
 ### Phase 1: 接线
-- [ ] ComboBox／ListBox／ListView
-- [ ] TreeList（含自有行集合）
-- [ ] GridControl 的 `mainView→dataController` 回退
-- [ ] `BindingSource` 解包
+- [x] ComboBox／ListBox／ListView（走 `ListControl`＋`ListView` 两个基类，自有条目经 `OwnItems`）
+- [x] TreeList（含自有行集合 `nodes→nodesCore`；绑表时与网格同一档）
+- [x] GridControl 的 `mainView→dataController→listSource` 回退（载体改成 自己→主视图 两档）
+- [x] `BindingSource` 解包（`dataSource`→空则 `_innerList`；DataMember 从中间人采用；hops≤3）
 
 ### Phase 2: 长列表计数
-- [ ] 无 `_size` 时的条数不再共用列上限（300），单独上限或输出 `≥N`
+- [x] `CountOf` 返回 `(Count, Exact)`，四步取数、独立上限 `MaxListElements=1000`，到顶报「≥N」；`CollectionOf` 加带 cap 的重载，列上限不再兼任条数上限
+
+### Phase 3: 现网回显（待用户同意挂目标）
+- [ ] 4.8 活进程一发：`fields` 里 `ownitems`/`owncount`/`mainview`/`collist`/`listitems` 各命中哪一档，未命中的必须是 `["(未命中)"]`
+- [ ] 数一发 gridNotes 的实际长度，再决定要不要按种类合并/限流（**别提前加机制**）
 
 ## 已做决策
 > 一行一个，只留"否了什么"；理由、代价、翻案条件在 `archive/*/归档.md` 与 `findings.md`。
@@ -89,6 +97,9 @@
 - D12：不用 `IsDisposed` 判窗体死活性（改报 parent／句柄／是否在界面树）
 - D13：不把 `fieldName` 当绑定来源（整列撤，列名等新契约键 `bindingMember`）
 - D14：不为"文件小"切分 progress（读取量与体积解耦才是判据）
+- D15：不把 ListBox 的 `_itemsCount` 收进条数档（实测 4 条项读回 0，它是"排版后可见项数"那一类）
+- D16：`_meta.values` 的 grids 键名不改（语义变宽由 gridNotes／`tables[].Grids` 带的类型名自证；改名要连带两前端与文档，收益只有好听）
+- D17：不为「≥N」那条计数分支造专用靶形（真实形状都能降到计数字段；分支保留并标未验）
 
 ## 遇到的错误与阻塞
 - SDK 11 下 `dotnet sln add` 报成功却写空文件 → 手写 `.slnx`；**构建绿了要核对真编了几个工程**
@@ -96,18 +107,19 @@
 - 无阻塞
 
 ## 下次会话交接
-> 覆盖重写，上限 15 行。写于 2026-12-24：当时为真，动手前先核对分支与未提交改动（`git status --porcelain`、`git log --oneline -3` 现取，别信本文档）。
+> 覆盖重写，上限 15 行。写于 2026-12-25：当时为真，动手前先核对分支与未提交改动（`git status --porcelain`、`git log --oneline -3` 现取，别信本文档）。
 
-1. **当前任务 `wire-list-controls`（排队，未开工）**；开工先做 Phase 0（查现成答案：本仓 `DataSourceResolver`/`CollectionOf` 现路径 ＋ 权威实现里各控件的 listSource/controller 层次），别直接写解析分支。上一批任务全部归档在 `doc/archive/2026-12-24-*/`。
-2. 现值只有一处：`progress.md`〈仍然成立〉块（本轮已补进"窗体标题两档""结果 JSON 不转义中文"）。块与任何节冲突时以块为准，并**当场改掉节里那句**。
-3. `wire-list-controls` 的验收标准 6 条是 agent 自拟的、**全标"待确认"**——用户逐条认可之前不得据此判 complete，也不得说"验收已过"。
-4. **两份 UIA 讨论稿按用户明确要求不入库**：`doc/uia-walk-cost.md`、`doc/external-tools.md` 留在工作区未跟踪——别提交、别在三件套里建指向（本轮待办已去掉那处指向）；要把结论留下来就写进 `findings.md`。
-5. **提交前的固定动作**：跑红线扫描（命令在记忆 `winshutter-pii-redline`，要含未跟踪文件与归档件）。**清洗之后新写的每一段都得重扫**——两处历史漏网都是清洗后自己写进去的。扫不过就不提交。
+1. **`wire-list-controls` 代码与靶都做完了，未提交**：改了 6 个文件（`ClrLayout`／`DataSourceResolver`／`ValueReader`／`EngineLimits`／`CaptureReport` ＋ `test/CtlTarget`）；net10 靶四条缺口一正一反全中、两发值层子树逐字节全等、六工程 0 警告 0 错误、两前端键路径同构 72/72。**复核方（另一工具）在 `DataSourceResolver` 里就地修了三处**（OwnItems 只在 `src` 为空时走；控制器失败记录后继续试下一载体；硬失败 `nullListSource`／无 listSource 优先于 OwnItems），并补了 DX 列表框假类一正一反（`dxListOwn`→3 条、`dxListNull`→`nullListSource`），数据控件 27 → 出表 12 ＋ gridNotes 14。
+2. **判 complete 的门槛在用户手里**：6 条验收里 5 条已实测打勾，第 3 条（`fields` 在两档运行时各命中一次）**只做了 net10**；用户认可之前别说"验收已过"。
+3. **下一步二选一**：用户点头 → 先跑红线扫描再提交；或者用户同意打 4.8 现网一发（挂目标要单独点头），验收第 3 条与 Phase 3 才补齐。
+4. 现值只有一处：`progress.md`〈仍然成立〉块（本轮把"通用解析只在两类网格"那条换成了"列表控件已接完＋4.8 未验"）。块与任何节冲突时以块为准，并**当场改掉节里那句**。
+5. **提交前的固定动作**：跑红线扫描（命令在记忆 `winshutter-pii-redline`，要含未跟踪文件与归档件）。**清洗之后新写的每一段都得重扫**——历史上两处漏网都是清洗后自己写进去的。扫不过就不提交。
 6. **本机绝对路径（临时目录、家目录、部署盘符）一律不写进本仓**：要指"存在某个本机基线件"就用中性说法。已推送历史里那 3 个提交含本机路径，用户裁定不重写，别再提重写历史。
-7. 工作树里另一个工具留下的记忆目录：用户裁定放着不删，且已被忽略规则挡住不会入库，别再提议删。
-8. **链语义变过一次**：`hops` 只列对象之间的边（跳数比旧采集件少 1）、`rootsSwept` 三种情形为 false、数组目标不报 `size`。比对旧件一律按 −1 读，别拿"链变短"当修好的证据。
-9. **要用 x86 产物打现网必须先重新 publish**：CLI 的 `win-x86/publish/` 那份产物是今天 12:31 编的，**没有此后的任何改动（含本轮的标题与去转义）**。
-10. 别的项目的诊断结论（含上一轮那个"关窗不释放"的三处根）**不进本仓**，需要时读本地记忆；仓库里不建任何"内部备忘"文件。
-11. 当前不应继续做的：不动 `--redact`（已删，别复活）；不为体积切分文档；不往 `plan.md` 追加流水（它是每次全读的队列文件）；不主动改现网代码——那属另一个仓，要用户单独点头。
-12. **值层已在 .NET Framework 4.8 活进程上跑通**（本轮第一次）：`--list` 认目标 → `--values --ui --uia` → `--referrers` 一条龙，Framework 那档私有字段名全部命中并回显到 `_meta.values.fields`；`progress.md`〈仍然成立〉里 Framework／`LockCount` 那句"未验"已相应改写，别再当完全未知。
-13. **本轮的方法论教训（已写进 findings）**：拿一档实测给两档下口径，后果是那个字段连 `ClrLayout` 槽位表都没进，因此既不命中也不报 `(未命中)`，静默。新加读取档前先问"另一档我钉过吗"；没钉过就留候选名让 `fields` 回显，**不要改道走系统 API 绕开回显**。
+7. **两份 UIA 讨论稿按用户明确要求不入库**：`doc/uia-walk-cost.md`、`doc/external-tools.md` 留在工作区未跟踪——别提交、别在三件套里建指向；工作树里另一个工具留下的记忆目录同样放着不删，别再提议删。
+8. **本批新字段名的证据只到"离线程序集元数据＋net10 活进程"**：4.8 那档（`itemsCollection`／`listItemsArray`／`itemCount`／`entries`）一次没命中过；net10 的 `_listViewItems` 实测是**字段在而值为空**——照抄 4.8 旧口径或反过来都可能翻车。
+9. 离线读程序集元数据那件一次性工具**留在临时目录没进仓库**（PEReader 直读，不加载程序集、不挂进程，Framework＋NetCore 两份并排读能看出两档差异）；按 D6（元工具进解决方案）该不该收进 `test/` 由用户定，**别自己搬**。
+10. **要用 x86 产物打现网必须先重新 publish**：CLI 的 `win-x86/publish/` 那份是 2026-12-24 12:31 编的，**没有此后的任何改动（含标题两档、去转义与本批列表接线）**。
+11. **链语义变过一次**：`hops` 只列对象之间的边（跳数比旧采集件少 1）、`rootsSwept` 三种情形为 false、数组目标不报 `size`。比对旧件一律按 −1 读，别拿"链变短"当修好的证据。
+12. 别的项目的诊断结论（含"关窗不释放"的三处根）**不进本仓**，需要时读本地记忆；仓库里不建任何"内部备忘"文件。
+13. 当前不应继续做的：不动 `--redact`（已删，别复活）；不为体积切分文档；不往 `plan.md` 追加流水（它是每次全读的队列文件）；不主动改现网代码——那属另一个仓，要用户单独点头。
+14. **方法论两条教训都在 findings**：①拿一档实测给两档下口径 ⇒ 那个字段连槽位表都没进，既不命中也不报 `(未命中)`，静默；②**字段名像≠语义对**——`_itemsCount` 名字像条数、4 条项读回 0，收进来就是造一个可信的假 0（D15），新档一律看 `fields` 回显＋靶的语义判据。

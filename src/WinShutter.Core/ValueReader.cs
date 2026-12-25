@@ -19,12 +19,20 @@ internal static class ValueReader
 {
     private const string WinFormsControl = "System.Windows.Forms.Control";
 
-    /// <summary>认这两类网格：DevExpress 的（现网目标的形状，4.8/net8 实测从 dataSource 字段直达数据源）
-    /// 与 WinForms 自带的 DataGridView（本仓库靶子的形状，net10 实测中间多一层 DataConnection 包装）。</summary>
-    private static readonly string[] GridBases =
+    /// <summary>认这几类**数据承载控件**（键名与计数仍叫 grids，见 CaptureReport 的 _meta.values）：
+    /// DevExpress 的网格与列表框、TreeList（现网目标的形状，4.8/net8 实测从 dataSource 字段直达数据源），
+    /// 与 WinForms 自带的 DataGridView（本仓库靶子的形状，net10 实测中间多一层 DataConnection 包装）、
+    /// ListControl（ComboBox／ListBox／CheckedListBox 的共同基类，条目与数据源各在一档）、ListView（只有自有条目，没有 DataSource）。
+    /// 认的是基类全名而不是实例类型名——靶里的假类就是照真 DevExpress 的全名做的。
+    /// 走的是同一条 DataSourceResolver，控件类型只决定"从哪一栏进"，不决定解析规则。</summary>
+    private static readonly string[] DataBases =
     [
         "DevExpress.XtraGrid.GridControl",
+        "DevExpress.XtraEditors.BaseListBoxControl",
+        "DevExpress.XtraTreeList.TreeList",
         "System.Windows.Forms.DataGridView",
+        "System.Windows.Forms.ListControl",
+        "System.Windows.Forms.ListView",
     ];
 
     public static void Collect(ClrRuntime rt, CaptureOptions o, CaptureReport r)
@@ -74,7 +82,7 @@ internal static class ValueReader
                     });
                 }
 
-                if (GridBases.Any(g => lay.DerivesFrom(t, g)))
+                if (DataBases.Any(g => lay.DerivesFrom(t, g)))
                 {
                     vm.GridsFound++;
                     // 通用解析，不再假设"DataSource 本身就是 DataTable"：4.8 活进程实测行集合是 DataView 包着表，
@@ -275,7 +283,7 @@ internal static class ValueReader
         vm.Tables = outTables.Count;
         r.Meta.Values = vm;
 
-        Log.Information("值层 控件={Ctl} 编辑器={Ed}（值 {V} 条、不会解 {U} 条、无句柄 {NoHwnd} 个） 网格={Grid} 表={Tbl}/{TblSeen} 行={Rows}",
+        Log.Information("值层 控件={Ctl} 编辑器={Ed}（值 {V} 条、不会解 {U} 条、无句柄 {NoHwnd} 个） 数据控件={Grid} 表={Tbl}/{TblSeen} 行={Rows}",
             vm.ControlsScanned, vm.Editors, vm.EditorValuesRead, vm.EditorValuesUnsupported,
             vm.EditorsNoHandle, vm.GridsFound, vm.Tables, vm.TablesSeen, vm.RowsSeen);
 

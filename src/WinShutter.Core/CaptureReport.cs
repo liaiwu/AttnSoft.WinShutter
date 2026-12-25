@@ -87,7 +87,7 @@ public sealed class EditorInfo
 public sealed class TableInfo
 {
     public string Name { get; set; } = "";
-    /// <summary>哪些网格指向这张表（设计期真名，没有就用类型名）。归属就是这么认的，不是按行数猜的。</summary>
+    /// <summary>哪些数据控件指向这张表（设计期真名，没有就用类型名；网格与列表控件同列）。归属就是这么认的，不是按行数猜的。</summary>
     public List<string> Grids { get; set; } = [];
     /// <summary>数据源行数（从堆上的 DataRow 实例归组数出来的）。界面上实现了几个行节点是另一回事。</summary>
     public int RowCount { get; set; }
@@ -150,10 +150,13 @@ public sealed class ValuesMeta
     public int EditorValuesUnsupported { get; set; }
     /// <summary>没有原生句柄的编辑器数——这些在 UIA／Win32 树里本来就不出现，配对配不上不是 bug。</summary>
     public int EditorsNoHandle { get; set; }
+    /// <summary>这次扫到的**数据控件**数：网格（DX GridControl、DataGridView）＋列表类
+    /// （DX BaseListBoxControl、TreeList、WinForms 的 ListControl 家族与 ListView）。键名沿用 Grids 不改——
+    /// 语义在 2026-12-25 变宽过一次，逐条是谁在 <see cref="GridNotes"/> 与 tables[].Grids 里都带着类型名。</summary>
     public int GridsFound { get; set; }
-    /// <summary>没解析出 DataTable 的网格数（等于 <see cref="GridNotes"/> 的条数）。</summary>
+    /// <summary>没解析出 DataTable 的数据控件数（等于 <see cref="GridNotes"/> 的条数）。</summary>
     public int GridsUnresolved { get; set; }
-    /// <summary>每个没解析出的网格一条，写明控件类型、站点名、结局与路径与原因。
+    /// <summary>每个没解析出的数据控件一条，写明控件类型、站点名、结局与路径与原因。
     /// 结局分种：<c>nullListSource</c>（BindingContext 缺失，不代表没行）、<c>lazyList</c>（DX 的懒物化包装还没物化）、
     /// <c>typeSource</c>（数据源是个 Type，源侧会现造空表，是假空）、<c>objectList</c>（自定义对象列表，本档不读它的字段值）、
     /// <c>unresolved</c>（连形状都没认出来）。<b>这些都不是"表是空的"。</b></summary>

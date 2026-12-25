@@ -77,18 +77,24 @@
 - **别假设「控件的 DataSource 就是 DataTable」**。同一条链上实测到的形状：DataTable 直达、DataView（包着 DataTable）、DataSet＋DataMember、`BindingList<T>`、`List<T>`、以及 DX 的懒物化包装。解析按序尝试、命中即停，并把**走过的路径**交出去（`tables[].via`，如 `dataSource→tables[明细B]`、`…→table`、`dataConnection→dataSource`）。
 - **DataGridView 在 modern .NET 要两跳**（`dataConnection` 包装对象里才是 `dataSource`），DevExpress 的网格一跳直达。靶里两种同时在场，所以 `gridsource` 实测出两个命中名。
 - **DataView 的 RowFilter 让「行数」变成两件事**：DataTable 里是全量，界面上只是过滤后的子集。读到 DataView 必须写进 `tables[].notes` 并带上 `sort` 文本，否则行数会被当成"界面上有几行"。
-- **四种「看着空、其实不是空」各有名字**（进 `_meta.values.gridNotes`，绝不报成 0 行）：`nullListSource`（listSource 与 currencyManager 同时为空＝BindingContext 缺失，dump 与句柄未创建的控件必然如此）、`lazyList`（DX 的包装列表没被随机访问过，本体是 null）、`typeSource`（数据源是个 Type，源侧会现造一个空 `List<T>`，是货真价实的假空表）、`objectList`（自定义对象列表：有行、报得出条数，但「列」不是堆上现成的表）。
+- **四种「看着空、其实不是空」各有名字**（进 `_meta.values.gridNotes`，绝不报成 0 行）：`nullListSource`（listSource 与 currencyManager 同时为空＝BindingContext 缺失，dump 与句柄未创建的控件必然如此）、`lazyList`（DX 的包装列表没被随机访问过，本体是 null）、`typeSource`（数据源是个 Type，源侧会现造一个空 `List<T>`，是货真价实的假空表）、`objectList`（自定义对象列表：有行、报得出条数，但「列」不是堆上现成的表；2026-12-25 起也涵盖**控件自有的条目集合**——手工 Add 的下拉框项、ListView 的项、TreeList 的节点）。
 - **`ds.Tables["写错的名字"]` 返回 null 且不抛异常**——「DataMember 打错」与「表本来就空」在源侧完全一样，只能由工具把现有表名摊出来让人判。
 - **Framework 与 modern .NET 的 ADO/BCL 私有字段名，两档都实测过了**（此前 Framework 只有旧记录）：4.8＝`dbNullBits` / `m_array`(int[]) / `newRecord` / `values` / `tableName` / `tables`；net10＝`_dbNullBits` / `_array`(Byte[]) / `_newRecord` / `_values` / `_tableName` / `_tableCollection`。位图字宽按数组元素类型定（32 位一字 vs 8 位一字），这条两边都成立。
 - **DevExpress 侧实测**：4.8 活进程里 `DataControllerBase.listSource:IList`、`BaseGridController.dataSource`/`dataMember`、`CurrencyDataController.bindingContext`/`currencyManager`、视图上的 `dataController` 都在，类链与 2026.x 源码一致；源码里列表框（ListBox 家族）与网格共用同一个控制器基类，所以 ComboBox/ListBox 走同一条路。但这些名字**只在这两个版本上证过**（一个源码树 + 一台活进程），换版本仍以 `fields` 的命中回显为准，别把它当唯一档写死。
+- **钉第三方控件的私有字段名不一定要挂活进程**：程序集元数据里就有——PEReader 直读 TypeDef＋FieldDef（含 private），不加载程序集、不解析依赖、目标进程零打扰，Framework 与 NetCore 两份并排读还能直接看出两档差异。本批 `mainView`/`nodes`/`nodesCore`/`_entries`/`_innerList` 全这么钉的（`FieldProbe` 只在活进程复核到 net10 这一档）。⚠ **元数据只证明"字段在、叫什么"，不证明"这一刻它装着什么"**：`_listViewItems` 字段在而值为空（12 项照样空）就是元数据看不出来的那一半——所以 `fields` 命中回显与靶实测两样都不能省。
 - **`fields` 现在能证伪了**：找过而没命中的槽位显式给 `["(未命中)"]`（4.8 那一发只有 `ctlhandledirect` 与 `listsize` 未命中，都符合预期），没用上的槽位不出现。上一轮「19 个槽位全命中」这句话本身为真，却被当成了 miss 路径也在工作——自述机制必须正反两条都验。
 - **现网那一发的实测口径**：控件 400、编辑器 69（读到值 45）、网格 5 → 3 张表解析成功（含 4×65 的表身与一张 737 行的查表源）、2 个报 `objectList`（其一是 `BindingList<T>`）。这些数字只属于那一次那一版，不当基线。
 
-### 通用解析层现在还不能说「接完」——四条明确缺口
-- **GridControl 的控制器回退链缺中间一跳**：`dataController` 声明在 `BaseView` 上，而解析器目前只在控件自身的类型链上找 `dataController`/`dataAdapter`——GridControl 要经 `mainView` 才到视图。现网那一发因为 `dataSource` 直连所以没暴露这个洞，但 `dataSource` 为空或异形时，网格的控制器回退根本走不通。
-- **`BindingSource` 没解包**：它既不是 DataTable/DataView 也不是 DataSet，会掉进 `objectList` 只报条数；现场若用 `BindingSource` 绑表，就看不到表数据。应顺它的 `dataSource`/`dataMember` 再跳一层。
-- **「通用」目前只在网格上兑现**：扫描入口仍只认 GridControl 与 DataGridView 两类基类，ComboBox／ListView／TreeList 都没接线，TreeList 的自有行集合（不走 DX 控制器、落自己的 `list`）也没建模。源码已经证明这些控件共用同一个控制器基类，所以缺的是接线与靶形，不是设计。
-- **条数会被列上限截到 300**：`CountOf` 在没有 `_size` 时退化为遍历集合元素，而那条路共用列上限（300），所以超过 300 条且没有计数字段的 `BindingList` 会报成「300 条」。要么给它单独上限，要么这种情况输出「≥300」而不是「300」。
+### 通用解析层：四条缺口已接（2026-12-25，net10 靶实测；4.8 一次没跑）
+- **控件入口从 2 类网格扩到 6 类数据承载控件**：DX GridControl／BaseListBoxControl／TreeList ＋ DataGridView／ListControl（ComboBox、ListBox、CheckedListBox 的共同基类）／ListView。全部同一条 `DataSourceResolver`——**控件类型只决定从哪一栏进，不决定解析规则**，所以没有为任何一种控件加特例分支（这条是判"接线算不算做完"的依据，不是风格偏好）。
+- **`mainView` 那一跳是真的**（缺口①）：程序集元数据钉出 `GridControl.mainView:BaseView`、`defaultView:BaseView`，而 `dataController` 声明在 `BaseView` 上——所以控制器回退的载体必须是 **自己 → 主视图** 两档。靶 `gridMainView` 的 `dataSource` 留空、行只在 `mainView→dataController→listSource` 上，实测出表；反例 `gridNoRows` 报 `nullListSource`。
+- **`BindingSource` 解包按 `dataSource`→`_innerList` 两档跳**（缺口②）：DataMember 在控件那一侧为空时从中间人身上采用；能连跳两层（BS 套 BS）。**没绑东西的 BindingSource 自己就带一个空 `_innerList`**——"没绑"与"绑了个空列表"在堆上长得一样，工具不分辨这两种成因，只保证不报成"表是空的"。
+- **自有条目集合是列表控件的主路**（缺口③）：不绑数据源的行躺在 `_itemsCollection`(现代)/`itemsCollection`(4.8)、`_listViewItems`(现代)/`listItemsArray`(4.8)、DX `nodes`→`nodesCore`；TreeList 与 ComboBox 共用 `CollectionOf` 那条下降路。**条数优先看控件自带的 `_itemCount`/`itemCount`**（见下条坑）。
+- **计数不再借列上限**（缺口④）：`CountOf` 返回 `(Count, Exact)`，四步是 数组长度 → 计数字段 → 往集合本体降一层再走前两步 → 才逐个元素数；只有第四步会到顶，到顶报 **「≥1000」而不是 1000**。305 条的下拉框实测报 305（旧写法报 300）。⚠ 「≥N」这一档**只有代码没有靶**——真实形状都能降到计数字段，造一个只能逐个数到 1000 的形状等于为分支可测而造假形状。
+- **两个"字段名像、语义不是"的实测坑（都已在代码注释里点名）**：
+  - ListBox 的 `_itemsCount` 名字像条数，**4 条项读回 0**（是"排版后可见项数"那一类，具体是哪一档没查证）→ 已从 `OwnCount` 候选里撤掉。这是"取错字段名是静默失败"的反向版本：**取到一个像的字段名，会造出一个可信的假 0**。
+  - ListView 的条数只在 `_itemCount` 上，集合字段 `_listViewItems` 实测为空（12 项照样空）→ `OwnCount` 排在集合本体之前。靶做成"12 项塞 20px 高的框"，报 12 才证明读的是总条数而不是可见项数。
+- **还剩的缺口**：①4.8 那档新候选名（`itemsCollection`/`listItemsArray`/`itemCount`/`entries`）**全都没在活进程命中过**，只有程序集元数据这一层证据；②DX 列表框的自有条目（`items`→`ListBoxItemCollection.list`）net10 已有假类靶，但 4.8 真形状（`ListBoxItemCollection`/`CollectionBase.list` 的真实字段名）仍未经活进程验证；TreeList 真形状的 4.8 字段名同样未验；③接进 ListControl 后 **gridNotes 会变长**（现网那种几十个未绑数据源的下拉框每个一条），要不要按种类合并或限流——先跑现网一发再说，别提前加机制；④LookUpEdit 家族的数据源挂在 repository item 上（不是 Control），仍不在本档。
 
 ### 窗体归属与标题（2026-12-24 实测，回答"这几张表到底是谁的"）
 - **`_parent` 只到"还挂着"的那一层**：`Form.Close()` 会 Dispose，Dispose 时把子控件的 `parent` 清空 ⇒ **关掉的窗体接不回父链**。这时工具的 `owner` 如实退化成"只剩网格自己"，不是解析失败。所以归属只对活着的窗体成立。
@@ -125,7 +131,7 @@
 - **不掩码是契约的一部分**：报告里出现的文本就是读到的文本。曾经的 `--redact`（抹窗口文本/UIA 名/编辑器值/单元格，并对日志一起抹）已于 2026-12-24 移除；替代它的是"写文件前人工摘要"这条流程约束（红线词表在记忆，扫描命令也在）。
 - **中文不转义（2026-12-24 起）**：`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，窗口标题、界面文字、表格单元格原样出 UTF-8，两前端共用这一处出口。代价三条：文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）、`< > &` 不再转义（把结果 JSON 嵌进 HTML 要自己防）、中文从 6 字符变 3 字节。此前"输出全 ASCII"那条口径作废。
 - ⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`／`_meta.Values.Fields`）。三件套与 README 里写 `gridNotes`、`_meta.values.fields` 那种 camelCase **只是行文简称**——按它去取真 JSON 会取到空。本轮就有人（我）按 camelCase 读自己的采集件，把取到的空当成现场结论。
-- **`SchemaVersion` 守契约，发布后不做破坏性改名；未发布期间的形状变更只在这里记一笔，不跳号**。当前没有 tag、没有任何按旧形状写死的消费方，跳号等于凭空造一条不存在的版本分界。已发生的四处变更（均在 v1 未发布期间）：`_meta.redacted` 随 `--redact` 一起删除；`editors[].siteName` 与 `forms[].siteName` 从"读不到给空串"改成"读不到字段缺席"；`editors[].fieldName` **整列撤掉**、`ValueState` 的 `nofield` 一档随之取消（理由见〈控件的值〉）。`forms[].Text` 与 `tables[].ownerTitle` **语义变宽**——4.8 上已关、无句柄的窗体也能报出标题，所以"标题缺席"不再等于"窗体已关"（判活死改认 `Hwnd==0`／`OwnerHasHandle==false`）。**如果哪天发现有旧采集件在外面流通，这四处就是要跳 2 的理由。**
+- **`SchemaVersion` 守契约，发布后不做破坏性改名；未发布期间的形状变更只在这里记一笔，不跳号**。当前没有 tag、没有任何按旧形状写死的消费方，跳号等于凭空造一条不存在的版本分界。已发生的四处变更（均在 v1 未发布期间）：`_meta.redacted` 随 `--redact` 一起删除；`editors[].siteName` 与 `forms[].siteName` 从"读不到给空串"改成"读不到字段缺席"；`editors[].fieldName` **整列撤掉**、`ValueState` 的 `nofield` 一档随之取消（理由见〈控件的值〉）。`forms[].Text` 与 `tables[].ownerTitle` **语义变宽**——4.8 上已关、无句柄的窗体也能报出标题，所以"标题缺席"不再等于"窗体已关"（判活死改认 `Hwnd==0`／`OwnerHasHandle==false`）。**如果哪天发现有旧采集件在外面流通，这四处就是要跳 2 的理由。** 2026-12-25 又变宽两处（同样**没加键、没跳号**）：`_meta.values.GridsFound`/`GridsUnresolved`/`GridNotes` 数的是**数据控件**（网格＋列表控件），`tables[].Grids` 的标签里也会出现 ComboBox/TreeList 这些；`gridNotes` 里 `objectList` 的说法新增「控件自有的条目集合（非数据源）」与「≥N」两种。
 - 坐标要成对：句柄链与名字链**等长**、空段用 `?` 占位、以 JSON 数组给出，回溯时逐层并列下钻、两路互校，任一层对不上就停并报第几层，不往下猜。
 - 线程数不能当回归判据（实测同一进程两发之间 5→9）；要看**栈形态**。
 
