@@ -11,11 +11,17 @@
 //       前三条没设 Site，托管侧读不到 Name（modern .NET 的 Control.Name 收在属性袋、不是明面字段）→
 //       siteName 字段缺席是**正确结果**；它们的真名（editA/editB/editNull）在 UIA 节点的 AutomationId 里，
 //       按 editors[].hwnd 一跳配对，实测 4/4 全上。
-//     tables 12 条（数据控件共 28 个 → 12 张出表、15 条进 unresolved（gridNotes 是它的文本视图）；按表名 Ordinal 排序，
-//       两张没起名的结果表在最前，其余见下面"通用数据源形状"与"四条缺口"两段）：
-//       "三方表" 2 行 × 2 列，归属 ["DevExpress.XtraGrid.GridControl"]（那个假类的全名就是要跟真 DevExpress 一样，
-//         值层认网格靠类型名；**不能用 file 修饰**，file 类型会被编译器改名，就永远匹配不上）
-//       "样例表" 3 行 × 6 列，归属 ["System.Windows.Forms.DataGridView"]，列序与值都固定：
+//     tables 14 条（数据控件共 **33** 个 → 14 张出表、16 条进 unresolved（gridNotes 是它的文本视图）；
+//       2026-12-25 值层改成认派生类之后，这组数从 28/12/15 变成 32/14/16，多出来的是 ⑧ 那四个形状；
+//       同日把归属改成"一个控件一条"时又加了「gridShared」那个共用控件 ⇒ 33/14/16，出表数不变；
+//       按表名 Ordinal 排序，两张没起名的结果表在最前，其余见下面"通用数据源形状"与"四条缺口"两段）：
+//       "三方表" 2 行 × 2 列，**owners 出两条**（2026-12-25 改：旧契约这里是一条标签串加一组 Owner* 标量，
+//         只取排序后第一个指向者，第二个就在结果里消失了）：
+//         ① "DevExpress.XtraGrid.GridControl"（那个假类的全名就是要跟真 DevExpress 一样，值层认网格靠类型名；
+//            **不能用 file 修饰**，file 类型会被编译器改名，就永远匹配不上），链只有它自己（假类没有 parent）
+//         ② "System.Windows.Forms.DataGridView"（gridShared），链走到主窗
+//         表本身仍只报**一张**——两张就是错的（同一张 DataTable 被两个控件指向，不是两张表）
+//       "样例表" 3 行 × 6 列，owners 一条 ["System.Windows.Forms.DataGridView"]，列序与值都固定：
 //     fields.gridsource 必须出**三个**名字 ["<DataSource>k__BackingField","_dataSource","dataSource"]：同一槽位在
 //       DX 假网格、DataGridView 与 ListControl（ComboBox/ListBox 的基类，2026-12-25 接进来）上各命中一档，
 //       只留一个就等于把另两条档说假。fields.ctlhandledirect 必须是 ["(未命中)"]（net10 走包装对象那条）
@@ -86,9 +92,11 @@
 //           comboPath（故意没命名）→ ctlTargetForm/pnlSited/#ComboBox[0]
 //         ⚠ 顶端段是 AutomationId（ctlTargetForm），人读那条是窗体标题（对照窗体）——同一条链的两个视图，别当成两条链
 //         `_meta.values.pathCheck` 期望：**WithKey 12**（接入两棵原生树后从 10 变 12；Anchored 11 或 12、
-//           ViaHandle 1 或 0，两个数按下面的等式互相兜）、HandleFailed 0、HandleTimeout false、NoHandle 9、
-//           Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**；valueItems = editors 4 + unresolved 15 + treeViews 2 = **21**
-//           后两个数为 0 才是"只靠 AutomationId 就能唯一指到控件"的证据；NoHandle 那 9 条（假网格与堆上控件）
+//           ViaHandle 1 或 0，两个数按下面的等式互相兜）、HandleFailed 0、HandleTimeout false、NoHandle 10、
+//           Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**；valueItems = editors 4 + unresolved 16 + treeViews 2 = **22**
+//           （旧：unresolved 15 / valueItems 21 / NoHandle 9，2026-12-25 加进 ⑧ 那四个形状后各 +1；那个 +1 就是 gFakeTbl——
+//           它没有句柄，也不该有）
+//           后两个数为 0 才是"只靠 AutomationId 就能唯一指到控件"的证据；NoHandle 那 10 条（假网格与堆上控件）
 //           UIA 里根本没有节点 ⇒ uiaPath/automationId 字段缺席，**回溯不了，不是没读到**
 //           ⚠ ViaHandle/NotInUia **不是恒 0**（旧口径"靶的窗口全可见，第二条路用不上"已被 2026-12-25 推翻）：
 //           靶里 comboPath 那个"运行时创建、无站点"的 ComboBox 真会掉出 ControlView 树——某个靶实例连采 6 发
@@ -119,6 +127,46 @@
 //         "一个节点都没归到"那条分支在 modern 档不会触发（虚拟根总会归到），要验它得等 4.8 那档
 //       ⚠ treeNative 的 uiaPath 末段实测就是控件本体 `treeNative`（树节点元素没有原生句柄，抢不走这个 HWND）
 //       ⚠ VirtualMode 与未 Databind 的绑定层压根没有 TreeNode 实例 ⇒ 那种树上的 nodesOnHeap 只是**下限**
+//     ⑧ typed DataSet（2026-12-25：ADO 那六处判点从"全名相等"改成"认派生类"，判型口径集中在 `ClrLayout.AdoOf` 一处）：
+//       gDerTbl → 表「派生明细」**3 行 × 2 列**，值 (甲-01,3)(乙-02,0)(丙-03,-5)。行是 `DerivedRow`——
+//          **不认派生行就报 0 行**，而这正是"只改表侧没改行侧"会造出来的假空表，所以两件事压在同一形状里一起验。
+//       gDerView → 还是「派生明细」（`DerivedDataView` 包着同一张表）：via 多出 `dataSource→table` 一条、
+//          notes 带「行集合是 DataView，未见 RowFilter」，行数仍是**表全量 3**。
+//       gDerSet → 表「派生集表」3 行 × 2 列，via 含 `tables[派生集表]`（撞的是 `Classify` 认 DataSet 那一处）。
+//       gFakeTbl → **反面**：数据源那个类名叫 `NotDataTable` 但不派生自 DataTable，必须仍然
+//          `kind=unresolved`、note「不是 DataTable/DataView/DataSet/Type，也没读出条数」。
+//          谁把判型改成"名字里含 DataTable 就算"，这里就会凭空多出一张假表——比读不到更坏。
+//       连带计数（旧值 → 新值）：数据控件 28→**32**、出表 12→**14**、unresolved/gridNotes 15→**16**、
+//          TablesSeen 15→**17**、RowsSeen 28→**34**（派生行 6 条归上来了）、valueItems 21→**22**、NoHandle 9→**10**。
+//     ⑨ `CtlTarget.exe --hidden`（第二个实例，跟默认那个同时起着）——回溯键第二条路的**确定触发器**：
+//       另起一个窗体 `Show()` 之后置 `Visible=false`，句柄已创建且保留，但窗口不可见 ⇒
+//       它上面那个编辑器**必然**不在 ControlView 树里，只能由 `FromHandle` 补。期望（2026-12-25 实测）：
+//         editors **5**（默认 4 ＋ 它）、pathCheck：ValueItems **23**、Anchored 12、**ViaHandle 1**、
+//         HandleFailed 0、NoHandle 10、NotInUia 1、WithKey **13**、`Notes` **出现**（"树里配不到 1 条 → 按句柄补上 1"）
+//         它的 `uiaPath` = `藏起来的窗体#Window/editHidden`、`automationId` = `editHidden`、`hwnd` 非 0
+//       ⚠ 顶端段是 `Name#ControlType` 而不是默认那条路的 `AutomationId`——同一个控件在"在树里/不在树里"两种状态下
+//         拿到的整串不同，跨发比 `uiaPath` 会把这算成漂移（口径见 findings〈输出契约〉倒数那条 ⚠）。
+//       三条等式在这种状态下照样闭合：Anchored+ViaHandle+HandleFailed+NoHandle==ValueItems。
+//     ⑩ `CtlTarget.exe --gates`——四道在默认靶形上够不着的上限闸。期望（2026-12-25 实测）：
+//       数据控件 **80** → 出表 **40**（`TablesSeen 64`）、unresolved 仍 **16**；
+//       `Truncated` 五条：「表 "A_宽表" 列只报前 300」「表 "A_长表" 行只报前 200（共 250 行）」
+//       「表只报前 40 张（堆上共 64 张）」「某棵树节点 text 共 250 条，排序后只报前 200 条」「TreeView 扫到 41 棵，只报前 40 棵」
+//       `A_宽表` ColumnCount **300**（行也是 300 格）；`A_长表` RowCount **250** 而 `Rows` 只 200 条——
+//       **RowCount 不被截断骗小**是对的，别为了"跟 Rows 一致"把它改成 200。
+//       树：found 41／报出 40／Seen 335／Internal 41／Unowned 1，而报出的 `sum(NodesOnHeap)` 只有 **288**
+//       ⇒ 等式在这种发上**不闭合（两边不同域，288+1+41≠335）**，这不是回归：判"节点账没静默丢"要拿
+//          「被截的棵数」那棵树算全，或者干脆只在没截的发上验（findings〈界面上的树〉那条）。
+//     ⑪ 表身份键（2026-12-25：现场结果表 9 张里 8 张 TableName 是空串，跨快照只剩"几行几列"可比 ⇒ 加
+//       `tables[].Fingerprint`，值是**表名＋列名**（列按声明顺序）的 FNV-1a 64 位，16 位十六进制）。
+//       期望的都是**关系**，不写死十六进制串（写死了改个列名就得跟着改，那是抄不是判）：
+//       同一靶连采两发，每张表的键**逐字符相同**——这条才是它存在的理由，只看一次等于没验；
+//       「明细A」「明细B」「控制器表」这种**列名同为 K、只有表名不同**的表必须各一个键
+//          （2026-12-25 第一发只喂列名，这七张撞成一个键——键就此从"表身份"退化成"schema"，所以表名也算进去）；
+//       同键**只允许**发生在"表名与列名都一样"的两张表上：靶上那两张没起名的结果表（列都叫 K）就是同一个键，
+//          这是 schema 键不是实例键，落到"哪一个界面的哪一张"要配 owners[].Hwnd／父链——别拿它当唯一 ID 用；
+//       「三方表」被两个控件指向 ⇒ 两条 owners 但**同一个键**（键跟谁指向它无关）；
+//       `--gates` 那一发上 `A_宽表` 的键末尾带 `+`（列被 MaxColumns 截过，那种键不能当完整列名的键用）。
+//       刻意不用 `string.GetHashCode()`：后者按进程随机化，两发之间、CLI 与 MCP 之间就飘。
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -193,6 +241,12 @@ dxTable.Columns.Add("NUM", typeof(int));
 dxTable.Rows.Add("A-1001", 1);
 dxTable.Rows.Add("B-2002", 2);
 DevExpress.XtraGrid.GridControl dxGrid = new() { dataSource = dxTable };
+
+// 多控件共用一张表（期望见头注释 ⑪ 与 tables 那段）：同一个 dxTable 再挂一个**真实**控件。
+// 为什么用真实控件：它和那个假网格的类型名与父链都不一样，owners[] 出两条才看得出"归属不再只取第一个"；
+// 刻意只挂这一个——再加就只是把同一条性质数三遍了。
+DataGridView gridShared = new() { Name = "gridShared", DataSource = dxTable, Width = 8, Height = 8 };
+form.Controls.Add(gridShared);
 
 // ---- 通用数据源的其余形状：每一种都对着值层解析器的一条分支与一个"假空"陷阱 ----
 // DataView：界面上只有过滤后的 2 行，DataTable 里是 4 行——值层必须把这件事说出来，
@@ -384,6 +438,25 @@ form.Controls.Add(treeEmpty);
 TreeNode orphan = new("没挂上的节点");   // 故意不 Add → owner 为空，按"没归上"计一笔，界面上本来也看不见它
                                         // 活引用挂在下面的 roots 上（在它声明之前用 roots 会 CS0841）
 
+// ==== typed DataSet 形状（2026-12-25：值层改成"认派生类"之后才看得见）====
+// 从前 ADO 那几类按**类型全名相等**认，typed DataSet 的派生表/派生行/派生集/派生视图一律不认。
+// 四个形状正反都摆，期望写进头注释 ⑧：
+//   gDerTbl → dtDer「派生明细」：DerivedTable（行是 DerivedRow）直绑，认出派生表与派生行才出得了 **3 行**
+//   gDerSet → dsDer：DerivedDataSet **本体**＋DataMember="派生集表"，撞的是 Classify 认 DataSet 那一处
+//   gDerView → dvDer：DerivedDataView 包着 dtDer，撞的是认 DataView 那一处，行数仍是表全量 **3**（不是界面子集）
+//   gFakeTbl → fake：数据源是个**名字里带 DataTable、但根本不派生自它**的类 → 必须仍然报 unresolved。
+//          这一条专抓"图省事改成 tn.Contains(\"DataTable\")"的假正例：名字像就当表，比读不到更坏。
+DataTable dtDer = new DerivedTable("派生明细");
+DerivedDataSet dsDer = new();
+DerivedDataView dvDer = new() { Table = dtDer };
+NotDataTable fake = new() { Label = "我不是表", Tag2 = "名字里带 DataTable 只是诱饵" };
+DevExpress.XtraGrid.GridControl gDerTbl = new() { dataSource = dtDer };
+DevExpress.XtraGrid.GridControl gDerSet = new() { dataSource = dsDer, dataMember = "派生集表" };
+DevExpress.XtraGrid.GridControl gDerView = new() { dataSource = dvDer };
+DevExpress.XtraGrid.GridControl gFakeTbl = new() { dataSource = fake };
+components.Add(gDerTbl, "gDerTbl"); components.Add(gDerSet, "gDerSet");
+components.Add(gDerView, "gDerView"); components.Add(gFakeTbl, "gFakeTbl");
+
 // 两张没有网格指向的表：值层只报"有网格指向"的，它们进计数、不进 Tables（现实里这类表成把存在，全打出来淹掉结果）
 DataTable lookup = new("速查表");
 lookup.Columns.Add("K", typeof(string));
@@ -396,7 +469,8 @@ empty.Columns.Add("ID", typeof(int));
 // 快照时这两张表可能早回收了，"没扫到"就变成假通过。
 List<object> roots = [lookup, empty, dxGrid, dxTable, filterTbl, dv, ds, aTbl, bTbl, dxMember, dxFirst, dxWrong, dxPoco, dxBind, dxEmptyList, poco, blist, pocoEmpty,
     gridMainView, srvTbl, gridNoRows, gridBs, bsDirect, bsTbl, gridBsMember, dsBs, gridBsNested, gridBsDead, treeBound, treeTbl, treeOwn,
-    dxListOwn, dxListNull, orphan];
+    dxListOwn, dxListNull, orphan,
+    dtDer, dsDer, dvDer, fake, gDerTbl, gDerSet, gDerView, gFakeTbl];
 form.Tag = roots;
 
 // ---- 关掉但还有人引用的弹窗：验"顶层窗体清单 + 标题 + 有没有句柄"这三件事 ----
@@ -466,6 +540,55 @@ HeldForms.Forms.Add(heldG);
 roots.Add(heldG);
 // 没根这条：出作用域后没有任何东西引用它，于是留在堆上等回收——工具必须报"到不了"，而不是"没有引用"
 GhostDropper.Free();
+
+// ---- 可选：`--hidden` 造一个"Show 过又藏起来"的窗体（2026-12-25 从仓库外的临时靶收进来）----
+// 收它的理由只有一个：这条形状让回溯键的**第二条路**（树里配不到就按句柄 FromHandle 补）与
+// `_meta.values.pathCheck.Notes` 变成每次都能复现的状态——从前只能靠 comboPath 那种成因没定住的偶发掉落，
+// 两前端同构那条验收就长期挂着"等现网撞"。默认关着，是为了不动 32/14/16 那套基线数字。
+if (args.Length > 0 && args[0] == "--hidden")
+{
+    Form hidden = new() { Text = "藏起来的窗体" };
+    hidden.Controls.Add(new FakeEdit { Name = "editHidden" });
+    hidden.Show();
+    hidden.Visible = false;      // 句柄已创建并保留，但窗口此刻不可见 ⇒ UIA ControlView 不枚举它，只能按句柄补
+    roots.Add(hidden);
+}
+
+// ---- 可选：`--gates` 造越上限的形状：表 40／列 300／行 200／树 40 棵／每树 text 200 条 ----
+// 与 --many、--many-forms 同一态度：**只为越闸存在，不代表界面上真有这些东西**，默认关着。
+// 收进来是因为这四道闸在默认靶形上永远够不着，"代码有、形状没有"的分支谁复跑不了。
+if (args.Length > 0 && args[0] == "--gates")
+{
+    List<object> gateHold = [];
+    for (int i = 0; i < 45; i++)                 // 45 张各有网格指向的表 → 越 MaxTables=40
+    {
+        DataTable gt = new("g" + i.ToString("D3"));
+        gt.Columns.Add("K", typeof(string));
+        gt.Rows.Add("v" + i);
+        gateHold.Add(gt);
+        gateHold.Add(new DevExpress.XtraGrid.GridControl { dataSource = gt });
+    }
+    DataTable wide = new("A_宽表");               // 320 列 → 越 MaxColumns=300；名字带 A_ 是要排进被报出的那 40 张
+    for (int c = 0; c < 320; c++) wide.Columns.Add("c" + c.ToString("D3"), typeof(string));
+    object[] wideRow = new object[320];
+    for (int c = 0; c < 320; c++) wideRow[c] = "w" + c;
+    wide.Rows.Add(wideRow);
+    gateHold.Add(wide); gateHold.Add(new DevExpress.XtraGrid.GridControl { dataSource = wide });
+    DataTable tall = new("A_长表");               // 250 行 → 越 MaxRowsPerTable=200；RowCount 仍须报 250
+    tall.Columns.Add("K", typeof(string));
+    for (int i = 0; i < 250; i++) tall.Rows.Add("r" + i);
+    gateHold.Add(tall); gateHold.Add(new DevExpress.XtraGrid.GridControl { dataSource = tall });
+    TreeView big = new() { Name = "treeBig" };    // 250 个节点 → 越 MaxTreeTexts=200
+    for (int i = 0; i < 250; i++) big.Nodes.Add(new TreeNode("节点" + i.ToString("D4")));
+    form.Controls.Add(big);
+    for (int i = 0; i < 38; i++)                  // 38 棵只躺在堆上的树 → 跟默认那 3 棵合起来越 MaxTreeViews=40
+    {
+        TreeView tv = new();
+        tv.Nodes.Add(new TreeNode("T" + i + "根"));
+        gateHold.Add(tv);
+    }
+    roots.Add(gateHold);
+}
 
 // 收尾：exe 同目录出现 stop.flag 就关窗退出——与 ThreadTarget 同一个约定，回归脚本不必 kill 进程。
 // 判据是"写入时间晚于本进程启动"且不删哨兵：删了就只能放倒第一个轮询到的实例（实测）。
@@ -635,4 +758,48 @@ file class FakeEdit : TextBox
 {
     protected object? fEditValue;
     public void SetEditValue(object v) => fEditValue = v;
+}
+
+/// <summary>typed DataSet 生成的表长这样：**表类派生自 DataTable，行类派生自 DataRow**（由 NewRowFromBuilder 决定）。
+/// ⚠ 认表与认行必须同批改：只认表的话，表进结果而行归不了组，报出来的就是一张"确实 0 行"的假空表——
+/// 那比从前整张看不见更坏（见 findings〈值层〉那条顺序硬约束）。</summary>
+class DerivedTable : DataTable
+{
+    public DerivedTable(string name) : base(name)
+    {
+        Columns.Add("CODE", typeof(string));
+        Columns.Add("N", typeof(int));
+        Rows.Add("甲-01", 3);
+        Rows.Add("乙-02", 0);
+        Rows.Add("丙-03", -5);
+    }
+    protected override DataRow NewRowFromBuilder(DataRowBuilder builder) => new DerivedRow(builder);
+    protected override Type GetRowType() => typeof(DerivedRow);
+}
+
+/// <summary>派生行：从前按全名相等认 <c>System.Data.DataRow</c>，这些行一条都归不进表，
+/// <c>rowCount</c> 于是报 0，看着就像"这表真是空的"。</summary>
+class DerivedRow : DataRow
+{
+    public DerivedRow(DataRowBuilder builder) : base(builder) { }
+}
+
+/// <summary>派生 DataSet 本体：控件直接绑 typed DataSet ＋ DataMember 是现场最常见写法，
+/// 从前撞的是 <c>Classify</c> 里认 DataSet 那一处（连"现有表名摊出来"那条路都走不到）。</summary>
+class DerivedDataSet : DataSet
+{
+    public DerivedDataSet() => Tables.Add(new DerivedTable("派生集表"));
+}
+
+/// <summary>派生 DataView：验认 DataView 那一处也吃派生。它包着 <c>dtDer</c>，所以行数报的是**表全量 3**，
+/// 界面上实现了几个行节点是另一回事（同一处口径还管 RowFilter，见"过滤表"）。</summary>
+class DerivedDataView : DataView { }
+
+/// <summary>**反面靶**：名字里带 "DataTable"、但根本不派生自 <c>DataTable</c> 的类。它必须仍然报
+/// <c>unresolved</c>——谁把判型改成"名字含 DataTable 就算表"，这里就会凭空多出一张假表。
+/// ⚠ 不要用 <c>file</c> 修饰本类：编译器会改名，"名字像"这件事就测不出来了。</summary>
+class NotDataTable
+{
+    public string? Label;
+    public string? Tag2;
 }

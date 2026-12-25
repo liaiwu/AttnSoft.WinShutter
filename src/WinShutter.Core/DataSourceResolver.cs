@@ -36,8 +36,12 @@ internal static class DataSourceResolver
         public Resolution(ClrObject table, string kind, string via, string? note = null)
         { Table = table; Kind = kind; Via = via; Note = note; }
 
-        public bool HasTable => !Table.IsNull && Table.Type?.Name == "System.Data.DataTable";
-        public bool Ok => HasTable || Kind is "listSource" or "objectList";
+        /// <summary>解出来的是不是**一张表——含 typed DataSet 的派生表**。判型口径只有 <see cref="ClrLayout.AdoOf"/> 一处；
+        /// 要传 ClrLayout 是因为派生判断得沿基类链走，而那条链的缓存挂在本次采集上。</summary>
+        public bool HasTable(ClrLayout lay) => !Table.IsNull && lay.AdoOf(Table.Type).Table;
+        /// <summary>todo(claude): 这一档**目前没有调用方**（"要不要出表"用的是 <see cref="HasTable"/>，其余结局走注记）。
+        /// 2026-12-25 改派生判断时为了不改语义，只把签名带上 ClrLayout，没有顺手删——要删请单独立项。</summary>
+        public bool Ok(ClrLayout lay) => HasTable(lay) || Kind is "listSource" or "objectList";
     }
 
     public static Resolution Resolve(ClrLayout lay, ClrObject control)
@@ -234,11 +238,14 @@ internal static class DataSourceResolver
     {
         if (src.IsNull) return new(default, "unresolved", via, null);
         string tn = src.Type?.Name ?? "";
+        // ADO 那四类一律**认派生**：typed DataSet 的 `XxxDataTable`／`XxxDataRow`／`Xxx` 本体都从这里过。
+        // 判型口径集中在 ClrLayout.AdoOf 一处，别在这里再写一遍全名相等（那正是当初认不出的原因）
+        ClrLayout.AdoKinds ado = lay.AdoOf(src.Type);
 
-        if (tn == "System.Data.DataTable")
+        if (ado.Table)
             return new(src, "dataTable", via, null);
 
-        if (tn == "System.Data.DataView")
+        if (ado.View)
         {
             ClrObject table = SafeFirst(src, lay, ClrLayout.Slot.DataViewTable);
             string sort = lay.ReadString(lay.Find(ClrLayout.Slot.DataViewSort, src.Type), src) ?? "";
@@ -251,7 +258,7 @@ internal static class DataSourceResolver
             return new(table, table.IsNull ? "unresolved" : "dataView", via + "→" + "table", note);
         }
 
-        if (tn == "System.Data.DataSet")
+        if (ado.Set)
         {
             List<ClrObject> tables = lay.CollectionOf(SafeFirst(src, lay, ClrLayout.Slot.DataSetTables));
             if (tables.Count == 0)

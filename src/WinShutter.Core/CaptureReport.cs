@@ -104,8 +104,19 @@ public sealed class EditorInfo
 public sealed class TableInfo
 {
     public string Name { get; set; } = "";
-    /// <summary>哪些数据控件指向这张表（设计期真名，没有就用类型名；网格与列表控件同列）。归属就是这么认的，不是按行数猜的。</summary>
-    public List<string> Grids { get; set; } = [];
+    /// <summary>哪些数据控件指向这张表，<b>一个控件一条</b>（网格与列表控件同列），每条带自己那条到顶的归属链。
+    /// 归属就是这么认的，不是按行数猜的。
+    /// （旧：这里是一条标签串加一组 <c>Owner*</c>/<c>GridHwnd</c> 标量，多网格共用一张表时只取排序后第一个，
+    /// 另外几个网格指不回界面，2026-12-25 改成按控件各带一份）</summary>
+    public List<TableOwner> Owners { get; set; } = [];
+    /// <summary>这张表的 schema 键：<c>ValueReader.FingerprintOf</c> 从<b>表名＋报出的列名</b>（列按声明顺序）算出的
+    /// 16 位十六进制。现场结果表的 <see cref="Name"/> 常是空串（2026-12-25 现网实测 9 张里 8 张），跨快照本来只剩
+    /// 「几行几列」可比，两条同名同形状的结果表就分不开了。列被 <c>MaxColumns</c> 截过时末尾多一个 <c>+</c>，
+    /// 那种键不能跟完整列名的键当同一张表。
+    /// ⚠ 它是 <b>schema 键，不是实例键</b>：两张表名与列名都一样的表就是同一个键（靶上实测七张单列且列名都叫
+    /// <c>K</c> 的表撞在一起）。要落到"哪一个界面的哪一张"，拿它配 <see cref="Owners"/> 里的 <c>Hwnd</c>／父链。
+    /// 现网那些没名字的表本来就退化回列名集合，这层退化是设计，不是失效。</summary>
+    public string? Fingerprint { get; set; }
     /// <summary>数据源行数（从堆上的 DataRow 实例归组数出来的）。界面上实现了几个行节点是另一回事。</summary>
     public int RowCount { get; set; }
     public int ColumnCount { get; set; }
@@ -121,17 +132,25 @@ public sealed class TableInfo
     public string? Via { get; set; }
     /// <summary>解析时发现的注意事项，例如"行集合是 DataView 且设了 RowFilter：DataTable 是全量、界面只是子集"。</summary>
     public List<string>? Notes { get; set; }
-    /// <summary>这张表挂在哪个控件链上：<c>顶层 › … › 网格</c>，段里是类型名（有站点名就带上）。
-    /// 现网速查开几次就留几份结果表，光靠行列数分不清谁是谁，这条就是用来分的。</summary>
-    public string? Owner { get; set; }
+}
+
+/// <summary>一个指向某张表的数据控件，加上它自己往上到顶的那条链。
+/// 多网格共用一张表时每个控件各带一条——只留第一条的话，另外几个网格就指不回界面了。</summary>
+public sealed class TableOwner
+{
+    /// <summary>控件标识：设计期站点名，没有就类型全名。</summary>
+    public string Label { get; set; } = "";
+    /// <summary>这个控件自己的原生句柄（0＝还没创建）。带 <c>--ui</c> 时能拿它去界面树里找这个控件。</summary>
+    public int Hwnd { get; set; }
+    /// <summary>这个控件的父链：<c>顶层 › … › 本控件</c>，段里是类型名（有站点名就带上）。</summary>
+    public string Owner { get; set; } = "";
     /// <summary>父链顶端那个窗体的标题（自由文本，常带客户名/单据号）。读不到就字段缺席。</summary>
     public string? OwnerTitle { get; set; }
-    public int? OwnerHwnd { get; set; }
+    /// <summary>父链顶端窗体的句柄（0＝没有）。判"这个窗体还活着"用它，别拿标题缺席当证据。</summary>
+    public int OwnerHwnd { get; set; }
     /// <summary>顶端窗体当前有没有原生句柄：false＝没有（关掉后仍被引用、或从没显示过，两种都长这样）。
     /// WinForms 没有可读的 IsDisposed 字段（埋在 state/BitVector32 里，位值随版本变），所以不写"已释放"。</summary>
-    public bool? OwnerHasHandle { get; set; }
-    /// <summary>指向这张表的网格自己的句柄（0＝还没创建）。带 <c>--ui</c> 时能拿它去界面树里找这个网格。</summary>
-    public int? GridHwnd { get; set; }
+    public bool OwnerHasHandle { get; set; }
 }
 
 public sealed class ColumnInfo
@@ -269,7 +288,7 @@ public sealed class ValuesMeta
     public int EditorsNoHandle { get; set; }
     /// <summary>这次扫到的**数据控件**数：网格（DX GridControl、DataGridView）＋列表类
     /// （DX BaseListBoxControl、TreeList、WinForms 的 ListControl 家族与 ListView）。键名沿用 Grids 不改——
-    /// 语义在 2026-12-25 变宽过一次，逐条是谁在 <see cref="GridNotes"/> 与 tables[].Grids 里都带着类型名。</summary>
+    /// 语义在 2026-12-25 变宽过一次，逐条是谁在 <see cref="GridNotes"/> 与 <see cref="TableInfo.Owners"/> 里都带着类型名。</summary>
     public int GridsFound { get; set; }
     /// <summary>没解析出 DataTable 的数据控件数。判据：<c>== len(Unresolved) == len(GridNotes)</c>。</summary>
     public int GridsUnresolved { get; set; }

@@ -248,6 +248,32 @@ internal sealed class ClrLayout
         return string.Join(", ", all);
     }
 
+    /// <summary>ADO 这四类的**全名**。判"是不是它（含派生）"只在这里写一次：<c>ValueReader</c> 扫表与扫行、
+    /// <see cref="DataSourceResolver"/> 的 <c>HasTable</c> 与 <c>Classify</c> 共六处判点都用它们。
+    /// 从前这六处各按**全名相等**比，typed DataSet 的派生表/派生行/派生集/派生视图一律不认。</summary>
+    public const string AdoDataTable = "System.Data.DataTable";
+    public const string AdoDataRow = "System.Data.DataRow";
+    public const string AdoDataSet = "System.Data.DataSet";
+    public const string AdoDataView = "System.Data.DataView";
+
+    private readonly Dictionary<string, AdoKinds> _ado = [];
+
+    /// <summary>这个类型（沿基类链）是不是 ADO 那四类之一，四个标记一次算好、按类型名缓存。
+    /// 值层整堆扫描对**每个对象**都要问一遍，所以不走四次 <see cref="DerivesFrom"/>——那等于给每个对象拼一次
+    /// 缓存 key 的字符串，几十万对象上看得出来。名字对不上就是全 false，**不做"名字含 DataTable 就算"的猜测**
+    /// （那是拿一个像的名字造出一张假表，同 <c>_itemsCount</c> 那次的形状）。</summary>
+    public AdoKinds AdoOf(ClrType? t)
+    {
+        if (t?.Name is not string name) return default;
+        if (_ado.TryGetValue(name, out AdoKinds k)) return k;
+        k = new AdoKinds(DerivesFrom(t, AdoDataTable), DerivesFrom(t, AdoDataRow),
+                         DerivesFrom(t, AdoDataSet), DerivesFrom(t, AdoDataView));
+        return _ado[name] = k;
+    }
+
+    /// <summary>一次问四个，省得调用方各拼各的（表／行／集／视图）。</summary>
+    public readonly record struct AdoKinds(bool Table, bool Row, bool Set, bool View);
+
     /// <summary>是不是从某个基类派生（按基类全名比）。按类型名缓存：堆枚举里同一类型会命中成千上万次。</summary>
     public bool DerivesFrom(ClrType? t, string baseFullName)
     {

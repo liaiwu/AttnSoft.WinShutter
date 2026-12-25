@@ -47,7 +47,7 @@ internal static class ValueReader
         ValuesMeta vm = new();
         Dictionary<ulong, string> tables = [];                 // DataTable 地址 → 表名
         Dictionary<ulong, HashSet<int>> records = [];          // DataTable 地址 → 堆上 DataRow 的 record 号
-        Dictionary<ulong, List<string>> owners = [];           // DataTable 地址 → 指向它的网格
+        Dictionary<ulong, List<TableOwner>> owners = [];       // DataTable 地址 → 指向它的控件（一个控件一条，各自带归属链）
         Dictionary<ulong, string> vias = [];                   // DataTable 地址 → 解析路径
         Dictionary<ulong, List<string>> srcNotes = [];          // DataTable 地址 → 解析时发现的注意事项
         // 元组里带上网格自己的句柄与所属顶层窗体：现网速查开几次就留几份结果表，光看表分不出谁是谁
@@ -55,7 +55,6 @@ internal static class ValueReader
         // 它也得进 unresolved 那根，不然判据 len(GridNotes)==len(Unresolved) 就不成立。
         List<(string Label, ulong Source, string Path, string? Note, int GridHwnd, string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle, string Type, string? UiPath)> grids = [];
         Dictionary<string, int> formTypes = new(StringComparer.Ordinal);   // 顶层窗体类型 → 活实例数（泄漏线索，不是结论）
-        Dictionary<ulong, (string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle, int GridHwnd)> ownersMeta = [];
         List<EditorInfo> editors = [];
         // 原生 TreeView：这一本收"哪棵树"（地址＋身份），另一本按节点自己的 owner 地址归组，末尾才配对——
         // 与 tables/records 同一套做法：归组不要求树先被扫到，所以仍然只需一趟堆枚举。
@@ -124,7 +123,7 @@ internal static class ValueReader
                     string label = SiteLabel(lay, obj, t);
                     ulong gh = lay.HandleOf(obj) ?? 0;
                     (string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle) = OwnerChain(lay, obj);
-                    if (res.HasTable)
+                    if (res.HasTable(lay))
                         grids.Add((label, res.Table.Address, res.Via, res.Note, (int)gh, owner, ownerTitle, ownerHwnd, ownerHasHandle, tn, PathOf(lay, obj)));
                     else
                     {
@@ -181,14 +180,19 @@ internal static class ValueReader
                 continue;
             }
 
-            if (tn == "System.Data.DataTable")
+            // ADO 那四类一次问齐（按类型名缓存，见 ClrLayout.AdoOf）。**这两支跟 DataSourceResolver 的判点是同一件事，
+            // 必须同批认派生**：只认表而行侧还按全名相等，表会进结果、行归不了组 ⇒ 报出来是一张"确实 0 行"的假空表，
+            // 比从前整张看不见更坏（findings〈值层〉那条顺序硬约束）。
+            ClrLayout.AdoKinds ado = lay.AdoOf(t);
+
+            if (ado.Table)
             {
                 vm.TablesSeen++;
                 tables[obj.Address] = lay.ReadString(lay.Find(ClrLayout.Slot.TableName, t), obj) ?? "";
                 continue;
             }
 
-            if (tn == "System.Data.DataRow")
+            if (ado.Row)
             {
                 vm.RowsSeen++;
                 if (lay.Find(ClrLayout.Slot.RowTable, t) is not ClrInstanceField tf ||
@@ -313,13 +317,18 @@ internal static class ValueReader
                 });
                 continue;
             }
-            if (!owners.TryGetValue(src, out List<string>? list)) owners[src] = list = [];
-            if (!list.Contains(label)) list.Add(label);
-            if (!vias.ContainsKey(src))
+            // 指向这张表的控件**一个记一条**，各带自己那条归属链。旧口径是整张表只留排序后第一个网格的链，
+            // 现网那种"多个网格共用一张表"的情形下，其余网格就再也指不回界面了。
+            // 这里刻意不按 Label 去重：一趟堆枚举每个控件只进来一次，两条同名条目就是**货真价实的两个控件**
+            // （现网运行时创建的控件既没站点也没句柄，标签与链都可能一样，条数本身就是信息，去重等于把它抹掉）。
+            if (!owners.TryGetValue(src, out List<TableOwner>? list)) owners[src] = list = [];
+            list.Add(new TableOwner
             {
-                vias[src] = path;
-                ownersMeta[src] = (owner, ownerTitle, ownerHwnd, ownerHasHandle, gridHwnd);
-            }
+                Label = label, Hwnd = gridHwnd, Owner = owner,
+                OwnerTitle = string.IsNullOrEmpty(ownerTitle) ? null : ownerTitle,
+                OwnerHwnd = ownerHwnd, OwnerHasHandle = ownerHasHandle,
+            });
+            if (!vias.ContainsKey(src)) vias[src] = path;
             else if (!vias[src].Contains(path, StringComparison.Ordinal)) vias[src] += " | " + path;
             if (note is not null)
             {
@@ -328,20 +337,16 @@ internal static class ValueReader
             }
         }
         List<TableInfo> outTables = [];
-        foreach ((ulong addr, List<string> gridLabels) in owners
+        foreach ((ulong addr, List<TableOwner> refs) in owners
                      .OrderBy(kv => tables[kv.Key], StringComparer.Ordinal)
                      .ThenBy(kv => kv.Key))
         {
             if (outTables.Count >= EngineLimits.MaxTables) { Cut(vm, $"表只报前 {EngineLimits.MaxTables} 张（堆上共 {tables.Count} 张）"); break; }
-            gridLabels.Sort(StringComparer.Ordinal);
-            TableInfo built = BuildTable(lay, rt, addr, tables[addr], gridLabels,
+            refs.Sort((x, y) => { int c = string.CompareOrdinal(x.Label, y.Label); return c != 0 ? c : x.Hwnd.CompareTo(y.Hwnd); });
+            outTables.Add(BuildTable(lay, rt, addr, tables[addr], refs,
                                      records.GetValueOrDefault(addr, []), vm,
                                      vias.GetValueOrDefault(addr, "(未知路径)"),
-                                     srcNotes.GetValueOrDefault(addr));
-            if (ownersMeta.TryGetValue(addr, out var om))
-                (built.Owner, built.OwnerTitle, built.OwnerHwnd, built.OwnerHasHandle, built.GridHwnd) =
-                    (om.Owner, string.IsNullOrEmpty(om.OwnerTitle) ? null : om.OwnerTitle, om.OwnerHwnd, om.OwnerHasHandle, om.GridHwnd);
-            outTables.Add(built);
+                                     srcNotes.GetValueOrDefault(addr)));
         }
         r.Tables = outTables;
 
@@ -405,7 +410,8 @@ internal static class ValueReader
             List<string> tn = [];
             if (root == 0 && g.Nodes.Count > 0)
                 tn.Add("没认出这棵树的内部虚拟根（TreeViewRoot 那档 (未命中)），topLevelNodes 按 parent==0 数——" +
-                       "现代 WinForms 上这样会把顶层数压成 1，读到小的别当结论");
+                       "现代 WinForms 上这样会把顶层数压成 1，读到小的别当结论；Texts 同样剔不掉那一条，" +
+                       "虚拟根自己的文本可能混在里面");
             if (badParent > 0) tn.Add($"{badParent} 个节点的 parent 读不出：没算进 topLevelNodes，也没当成子节点");
             if (ti.NodesOnHeap > 0 && ti.TopLevelNodes == 0)
                 tn.Add("一个顶层都没判出来（多半是内部虚拟根那一档换了名）——topLevelNodes 这次不可信");
@@ -588,21 +594,22 @@ internal static class ValueReader
         return lay.ReadString(lay.Find(ClrLayout.Slot.SiteName, site.Type), site);   // null＝读不到，不是"没名字"
     }
 
-    /// <summary>一张表：列（名与存储数组的元素类型）+ 行（按 record 升序）+ 这表归属哪个网格。</summary>
+    /// <summary>一张表：列（名与存储数组的元素类型）+ 行（按 record 升序）+ 哪几个控件指向它、各自归属哪个窗体。</summary>
     private static TableInfo BuildTable(ClrLayout lay, ClrRuntime rt, ulong addr, string name,
-                                        List<string> gridLabels, HashSet<int> recs, ValuesMeta vm,
+                                        List<TableOwner> refs, HashSet<int> recs, ValuesMeta vm,
                                         string path, List<string>? notes)
     {
         TableInfo ti = new()
         {
-            Name = name, Grids = gridLabels, RowCount = recs.Count, Via = path,
+            Name = name, Owners = refs, RowCount = recs.Count, Via = path,
             Notes = [.. notes ?? []],
         };
         List<ClrObject> storages = [];
         ClrObject tobj = rt.Heap.GetObject(addr);
+        bool colsCut = false;
         foreach (ClrObject col in Columns(lay, tobj))
         {
-            if (ti.Columns.Count >= EngineLimits.MaxColumns) { Cut(vm, $"表 \"{name}\" 列只报前 {EngineLimits.MaxColumns}"); break; }
+            if (ti.Columns.Count >= EngineLimits.MaxColumns) { colsCut = true; Cut(vm, $"表 \"{name}\" 列只报前 {EngineLimits.MaxColumns}"); break; }
             string colName = lay.ReadString(lay.Find(ClrLayout.Slot.ColName, col.Type), col) ?? "";
             ClrObject sto = default;
             if (lay.Find(ClrLayout.Slot.ColStorage, col.Type) is ClrInstanceField sf)
@@ -619,6 +626,9 @@ internal static class ValueReader
             storages.Add(sto);
             if (sto.IsNull) ti.Unread.Add($"列 {Show(colName)} 没有 storage");
         }
+
+        // 身份键在列名读完之后算（行、值都会变，表名与列名不会）：现场结果表八成都市没有表名，跨快照全靠这一串认人
+        ti.Fingerprint = FingerprintOf(name, [.. ti.Columns.Select(c => c.Name)], colsCut);
 
         // 行序按 record 升序固定下来，两发之间才可比对（堆枚举顺序不保证）
         List<int> ordered = [.. recs.OrderBy(x => x)];
@@ -642,6 +652,26 @@ internal static class ValueReader
         }
         ti.ColumnCount = ti.Columns.Count;
         return ti;
+    }
+
+    /// <summary>表的身份键：表名 ＋ 列名按**声明顺序**（列序来自列集合的下标，不是堆枚举顺序，所以本来就稳定）走 FNV-1a 64 位，
+    /// 出 16 位十六进制；<paramref name="columnsCut"/> 为真（列被 <c>MaxColumns</c> 截过）时末尾多一个 <c>+</c>，
+    /// 让"截出来的键"不会被误当成"完整列名的键"。
+    /// ⚠ 刻意不用 <c>string.GetHashCode()</c>：String 的哈希按进程随机化，两发之间、CLI 与 MCP 之间就对不上，
+    /// 而这条键唯一的作用就是跨快照、跨进程认同一张表。列名先算再算行，是因为值会变而列名不会。</summary>
+    internal static string FingerprintOf(string tableName, string[] columnNames, bool columnsCut)
+    {
+        const ulong offset = 0xcbf2_9ce4_8422_2325, prime = 0x100_0000_01b3;
+        ulong h = offset;
+        // 名字的长度先进哈希：不然 ("ab","c") 与 ("a","bc") 会喂出同一条字节流
+        void Mix(ulong v) { for (int i = 0; i < 8; i++) { h ^= (v >> (8 * i)) & 0xff; h *= prime; } }
+        void MixStr(string s) { Mix((ulong)s.Length); foreach (char c in s) { h ^= c; h *= prime; } }
+        // 表名先进哈希：靶上实测「明细A」「明细B」「控制器表」七张表都只有一列且都叫 K，只喂列名会撞成一个键。
+        // 现网结果表八成都市没名字（Name 为空串），那种时候它自然退化回列名集合——仍是 schema 键，不是实例键。
+        MixStr(tableName ?? "");
+        Mix((ulong)columnNames.Length);
+        foreach (string n in columnNames) MixStr(n);
+        return h.ToString("x16", System.Globalization.CultureInfo.InvariantCulture) + (columnsCut ? "+" : "");
     }
 
     private static string Show(string s) => s.Length == 0 ? "(无名)" : "\"" + s + "\"";
