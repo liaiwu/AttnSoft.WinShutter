@@ -68,6 +68,9 @@ internal static class PathPairing
             // Join 超时就不读它的结果（否则主线程序列化与 worker 回写 EditorInfo/UnresolvedInfo 并发，
             // 和 UiaWalker 早先那个数据竞争同一类毛病）。
             BatchResult? batch = null;
+            // 主线程一旦不等了（Join 超时）就把这个标志发出去，worker 在**下一次 FromHandle 之前**收手。
+            // 与 UiaWalker 那条同一个毛病：拦不住正在途的那一次调用，但能止住"主线程早放弃了、worker 还挨个问下去"。
+            int gaveUp = 0;
             Thread worker = new(() =>
             {
                 try
@@ -78,7 +81,7 @@ internal static class PathPairing
                     bool cut = false;
                     foreach ((int hwnd, Action<string?, string?> set, string _) in missed)
                     {
-                        if (sw.ElapsedMilliseconds > HandleBudgetMs) { cut = true; break; }
+                        if (cut || Volatile.Read(ref gaveUp) != 0 || sw.ElapsedMilliseconds > HandleBudgetMs) { cut = true; break; }
                         (string? path, string? id) = FromHandle(hwnd, r.ProcessId);
                         if (path is null) { failed++; continue; }
                         ok.Add((set, path, id));
@@ -97,7 +100,8 @@ internal static class PathPairing
             if (!worker.Join(HandleBudgetMs + 2_000))
             {
                 timeout = true;
-                Log.Warning("按句柄补回溯键的线程 {Ms} ms 还没收尾（目标 UI 大概没响应）：已补的照常可用，剩下的按没补算",
+                Volatile.Write(ref gaveUp, 1);      // 主线程不等了，叫 worker 别再往下问（在途那次仍要等它自己回）
+                Log.Warning("按句柄补回溯键的线程 {Ms} ms 还没收尾（目标 UI 大概没响应）：已补的照常可用，剩下的按没补算；已发停止标志，worker 到下一次调用前收手",
                     HandleBudgetMs + 2_000);
             }
             else if (batch is not null)

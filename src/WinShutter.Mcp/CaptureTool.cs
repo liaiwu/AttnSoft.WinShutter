@@ -25,6 +25,7 @@ internal static class CaptureTool
         + "读结果时先分辨\"真没有\"和\"没读到\"：_meta.unread 是这次没取的能力，_meta.notApplicable 是当前模式给不了"
         + "（dump 没有窗口树、没有句柄数），字段里的空串是\"取到了，确实是空\"。\n"
         + "快照会挂起目标几百毫秒，动生产进程前先取得现场同意。\n"
+        + "一个 host 一次只接一发 capture：上一发没回来就直接拒（不排队），慢的是 UIA，等它或先不带 uia。\n"
         + "本工具抓到什么就报什么，不做任何掩码：结果里就是界面上的真实业务数据，写进文件、工单或对话外传之前由使用者自己摘。";
 
     private static readonly Tool Definition = new()
@@ -89,8 +90,20 @@ internal static class CaptureTool
         return Run(request);
     }
 
+    /// <summary>host 内互斥：一次只接一发 capture。</summary>
+    private static int inFlight;
+
     private static CallToolResult Run(CallToolRequestParams? request)
     {
+        // host 是长活进程，而一发 UIA 能跑几十秒；更糟的是"放弃"不等于"停下"——worker 到下一个节点边界才收手。
+        // 两发叠在同一个目标上会把界面压得更死，也让"这份结果是哪个时刻的"说不清，所以直接拒，不排队。
+        // （targets 那条不挂起任何进程，走另一个分支，不受这道闸管。）
+        if (Interlocked.CompareExchange(ref inFlight, 1, 0) != 0)
+        {
+            Log.Warning("上一发 capture 还没结束，这一发直接拒绝（host 内互斥）");
+            return Fail("上一发 capture 还在跑：本 host 一次只接一发，不排队。等它返回再发，或者先别带 uia——" +
+                        "UIA 慢的时候两发叠在同一个目标上会把界面压死，结果也对不上是哪个时刻的。");
+        }
         // 每次采集一个 run：既进结果 _meta 也进这次调用的每一行日志，事后能把"这份结果"和"这段日志"对上。
         string runId = Guid.NewGuid().ToString("N")[..8];
         using IDisposable? scope = LogContext.PushProperty("run", runId);
@@ -132,6 +145,10 @@ internal static class CaptureTool
             if (m.Contains("Mismatched architecture", StringComparison.OrdinalIgnoreCase))
                 m += " → 本 host 的位数与目标不一致：换与目标同位数的产物再起一个 host（x86 目标起 win-x86 那份）。";
             return Fail(m);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref inFlight, 0);      // 放行下一发；这条不走就永远拒
         }
     }
 
