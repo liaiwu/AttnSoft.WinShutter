@@ -19,15 +19,20 @@
 //     fields.gridsource 必须出**三个**名字 ["<DataSource>k__BackingField","_dataSource","dataSource"]：同一槽位在
 //       DX 假网格、DataGridView 与 ListControl（ComboBox/ListBox 的基类，2026-12-25 接进来）上各命中一档，
 //       只留一个就等于把另两条档说假。fields.ctlhandledirect 必须是 ["(未命中)"]（net10 走包装对象那条）
+//       下面这几列写的是**表里躺的值**，其中 UID 那列按设计读不出来（Guid 没有专用 storage，落到 ObjectStorage）：
+//       期望是每格 «不会解» ＋ 该表 Unread 一条「列 "UID" 的 …ObjectStorage 这一档«不会解»」，**不是**那些 3f2504e0 串。
 //       CODE(String) | PRICE(Decimal) | QTY(Int32) | FLAG(Boolean) | TS(DateTime) | UID(Guid)
 //       AAA-0001       | 1.25         | 12         | true        | 2026-12-23 07:47:30 | 3f2504e0-…-01
 //       BBB-0002 乙型   | 3000.50      | 0          | false       | 2026-12-23 00:00:00 | 3f2504e0-…-02
 //       （空）          | 0            | -1         | true        | （空）              | 3f2504e0-…-03
+//       注意 PRICE 的尾零要保住（`3000.50` 不是 `3000.5`）——decimal 按 InvariantCulture 原样出，丢了尾零就是又造了个数。
 //     `CtlTarget.exe --many-forms 65`（默认 0）再造 65 个**不 Show** 的顶层窗体（各带唯一站点名 bulkForm0000…，
-//       没有句柄、不进两棵树），用来验窗体清单的截断是确定的：期望 Forms 恰 60 条 = PickForm×2 + bulkForm0000…
-//       bulkForm0057（按 Type→Hwnd→SiteName 排，主窗句柄非 0 排在最后、被截掉），`Truncated` 带「识别到 68 个」
-//       （65 + 主窗 + PickForm×2），且同一进程两发的 Forms 序列完全相同。站点名是**倒着发**的，所以
-//       bulkForm0000…0057 恰好是**最后创建**的那一批：代码若退化成"先到先留"，留下的就是 bulkForm0064…0005，一眼可辨。
+//       没有句柄、不进两棵树），用来验窗体清单的截断是确定的：期望 Forms 恰 60 条 = PickForm×2 ＋ 幽灵窗体 2
+//       （`GhostHeldForm`／`GhostFreeForm`，见文件末尾"关掉但还有人引用"那段）＋ bulkForm0000…0055
+//       （按 Type→Hwnd→SiteName 排，主窗句柄非 0 排在最后、先被截），`Truncated` 带「识别到 **70** 个」
+//       （65 ＋ 主窗 ＋ PickForm×2 ＋ 幽灵 2），且同一进程两发的 Forms 序列完全相同。站点名是**倒着发**的，所以
+//       bulkForm0000…0055 恰好是**最后创建**的那一批：代码若退化成"先到先留"，留下的就是 bulkForm0064…0009，一眼可辨。
+//       （旧：这两行写的是「68 个 / 到 0057」，漏数了两个幽灵窗体；2026-12-25 两次独立实测都是 70／0055）
 //     `CtlTarget.exe --many 2050`（默认 0）再多加 2050 个只存在于堆上的假编辑器（不进 Controls，别把两棵树撑爆），
 //       用来验"收齐→排序→再截"：期望 editors 恰 2000 条、editorValuesSeen 仍是 2054、truncated 带总数，
 //       且同一进程两发的编辑器序列完全相同（截断若跟着堆枚举顺序走，这条就会翻）。
