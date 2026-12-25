@@ -13,10 +13,10 @@
 - 值层四个清单（编辑器／表／顶层窗体／树）都是**收齐→排序→再截**；`forms` 的排序使有句柄的活窗体排在最后，超 60 个时先被截掉的是活窗体
 - 多网格共用一张表时 `Owner`/`GridHwnd` 只取排序后第一个——本任务若要"按网格各带一份归属"需改契约，与"列名指纹"一并做
 - `--referrers` 现语义：`hops` 只列对象之间的边（**0 跳合法**＝根直接持有）、`rootsSwept` 在超时／抛异常／每个目标取满链三种情形都为 false、取目标按 本体→嵌套→编译器生成 排完再截、数组目标不报 `size`；**改判前的采集件跳数一律 −1 读**
-- 两前端同构（CLI vs MCP 键路径）：**并集口径 217 / 216，差一条**——`_meta.Values.PathCheck.Notes[]` 只在第二条路触发时才出现，MCP 那 14 发一次都没触发 ⇒ **这条键的 MCP 同构还没钉死**（不是形状不同构）。值层子树 118 条。旧数 96/96 与 81/81 是**单发计数**，与并集不可直接比——同构检查要固定数法，否则每次都在跟自己的口径打架
+- 两前端同构（CLI vs MCP 键路径）：**已钉死**（2026-12-25）——固定 **8 发矩阵**（threads／ui／uia／values／values+ui+uia／attach+values／referrers ＋ 一发"隐藏窗体"专靶）→ CLI **279**／MCP **279**，差集 **0/0**，`PathCheck.Notes` 两侧都在；`--dump` 那一发单独比也是 139/139。**数法换了就不可比**：旧数 217/216（差 `Notes` 一条）、96/96、81/81 各是当时那套矩阵，只跟同矩阵的历史比，否则每次都在跟自己的口径打架（旧：217/216 差 `Notes[]` 一条没钉死，因 MCP 侧 14 发都没撞上触发条件，2026-12-25 用隐藏窗体把触发手段钉死后补上）
 - 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）
 - 位数：`src/WinShutter.Cli/bin/Release/net10.0-windows/win-x86/publish/` 那份 x86 产物是 12:31 编的，**没有此后的任何改动（含标题两档与去转义）**，要打现网先重新 publish
-- 未验范围：`--dump`、`--attach`、`net48`；装箱枚举只给底层整数；`listsize` 在 4.8 未命中。**原生树这一路只验过 net10 一档**——`TreeView._root`／`TreeNode._treeView`／`_parent`／`_text` 在 4.8 的裸名档全靠命中回显证伪，没命中就退"`parent==0` 数顶层 ＋ note 明说不可信"（⚠ 退这条时 `Texts` 也不再剔虚拟根那一条，`note` 目前没说这件事——2026-12-25 读代码发现、**未实测**，细节在 `findings.md`〈界面上的树〉倒数第二条）。`LockCount` 已在 4.8 现场给过**真值**（非 -1 哨兵、出现非 0），但**"0＝没持锁"仍未证伪**——缺一个已知持锁的样本
+- 未验范围（2026-12-25 收窄过一次）：`net48` 目标本身（还没加）、装箱枚举只给底层整数、`listsize` 在 4.8 未命中。`--dump` 与 `--attach` **已有首跑记录**（本机：`createdump` 造的带堆转储 ＋ net10 靶），但都只在 net10 一档跑过，4.8 侧仍未验。**原生树这一路只验过 net10 一档**——`TreeView._root`／`TreeNode._treeView`／`_parent`／`_text` 在 4.8 的裸名档全靠命中回显证伪，没命中就退"`parent==0` 数顶层 ＋ note 明说不可信"（⚠ 退这条时 `Texts` 也不再剔虚拟根那一条，`note` 目前没说这件事——2026-12-25 读代码发现、**未实测**，细节在 `findings.md`〈界面上的树〉倒数第二条）。`LockCount` **结案**（2026-12-25 本机 net48 探针，4.8.10008.0 与现网同版本号）：已知持 1 把报 **1**、嵌套持 2 把报 **2**、一把不持报 **0**，`unread` 空 ⇒ Framework 档的 0 可以读成"此刻没持有 monitor"，且报的是**持有数**不是布尔；CoreCLR 那档照旧给不出（-1 哨兵）
 - 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻
 - 操作顺序照做：**`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**；停靶只用哨兵，不用 kill
 - 已完成任务的现值与流水都在 `doc/archive/2026-12-24-*/`（`归档.md` 是蒸馏、`流水.md` 是原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
@@ -148,3 +148,35 @@
 | 三件套格式 | 过 ｜ `grep -n '^# [0-9]' doc/active/progress.md` 一发拿到目录；〈仍然成立〉块**仍 20 条**（第 19 条就地改，没加行） | 块加到 21 条 |
 | 靶行为未回归 | **没跑** ｜ 逻辑零改动，靶没起；下一刀 `typed-dataset-derive` 本来就要重跑 32/32 与基线，届时一并覆盖 | 若注释改动其实动了代码，只有重跑才看得见 |
 | 红线扫描 | **待提交前跑** ｜ 本轮新写的每一段（含上面两张表）都归入词表扫描集 | 提交前没扫就算不上验过 |
+
+# 2026-12-25 把本地能验的一次验完（靶回归 ＋ dump ＋ 两前端同构 ＋ 六道上限 ＋ LockCount）
+
+### 做了什么
+- 起靶（pid 现取）跑回归：新写一发断言器（临时件，**没进仓库**）按靶头 ①–⑦ 逐条核，**两发 full 各 71/71**。首跑未过的 6 条全是**我自己写错期望**（Guid 那列按设计就是 «不会解»、decimal 尾零是 `3000.50`、BindingSource 的字段实为 `_dataSource`、treeOwn 的 via 记类型名而不是 `nodesCore`），改期望后全中——工具零改动。
+- 顺带发现**靶头注释两处自相矛盾**（回归 oracle 自己错，下一个人会误判成工具回归）：① 22-25 行把表里躺的 GUID 值当期望输出写，实际那列按设计报 «不会解»；② `--many-forms 65` 那节期望「识别到 68 个」，实测 **70**（`GhostHeldForm`／`GhostFreeForm` 两个幽灵窗体没算进账），报出的 `bulkForm` 因此只到 **0055** 而非 0057。
+- **首跑 `--attach`**（net10 靶）：Mode=attach、两句该响的告警都响（锁计数不一致／值层前后不同刻），值层照常 4 编辑器 12 表 2 树，`pathCheck` 记进 unread。
+- **首跑 `--dump`**：`createdump` 造 27.8 MB 带堆转储（⚠ 共享运行时那份已不吃 pid 参数，WPT 那份吃），打它 → 值层在 dump 上**给得出**：editors 4／tables 12／TablesSeen 15／树 2 棵 8 节点／unresolved 15，与同进程活体那一发同数；`NotApplicable` 三条齐、`pathCheck` 缺席并记 unread；硬开 `--ui --uia` 不崩，各出一句"dump 拿不到"。⚠ 顺带纠正一条旧措辞：dump 里托管侧句柄**读得出非 0**，`uiaPath`/`automationId` 缺席是因为没有活 UIA 可配，不是因为控件没句柄。
+- **六道上限全部首次跑到顶**：`MaxEditors 2000`（仓库靶 `--many 2050`，两发序列全等）、`MaxForms 60`（`--many-forms 65`，两发序列全等）、`MaxTables 40`（49→40）、`MaxColumns 300`（320 列的表）、`MaxRowsPerTable 200`（250 行的表——`RowCount` 仍报真实 250，没被截断骗小）、`MaxTreeViews 40` 与 `MaxTreeTexts 200`（46 棵／250 条）。后四道在**仓库外的临时靶**上验（独立小工程，不进仓库、不进构建；落点按规矩只留在本机记忆里），仓库靶仍不覆盖，按 D5 不为此改仓库靶形。
+- **两前端同构钉死了**：固定矩阵 8 发（7 发同参数 ＋ 1 发专门靶）→ CLI **279**／MCP **279**，差集 **0/0**，`PathCheck.Notes` 两侧都在。上一轮的 217/216 是另一套矩阵，**两个数不可比**——以后就按这 8 发数。
+- **找到 `PathCheck.Notes` 的确定触发手段**：窗体 `Show()` 之后置 `Visible=false`（句柄已创建且保留）⇒ 该窗体上的控件必掉出 ControlView 树，第二条路 `FromHandle` 补回。这条也给 `uia-dropout-cause` 添了一个数据点：**祖先不可见 → 必掉**；但靶上 `comboPath` 是在可见主窗里掉的，所以仍不是同一个条件，成因还没定住。
+- **typed DataSet 的现状钉死**（Phase 2 的第一步）：派生表直绑、派生 DataSet 直绑两条都报 `unresolved`（note「不是 DataTable/DataView/DataSet/Type，也没读出条数」），`TablesSeen` 连计都不计，`RowsSeen` 只数裸表行 ⇒ **今天不是假 0**，是"看不见"。我从代码推的"可能把列数当条数报成 objectList"**没发生**——DataTable 的列集合字段是 `_columnCollection`，不在 `ColList` 候选名里，`CountOf` 落空。
+- **`LockCount` 结案**：本机造一个 net48 探针（`4.8.10008.0`，与现网同一版本号），三条线程身份事先写死 → 已知持 1 把的报 **1**、嵌套持 2 把的报 **2**、一把不持的报 **0**，`_meta.unread` 空。⇒ Framework 档的 0 可以读成"此刻没有持有 monitor"，而且报的是**持有数**不是布尔。（本机自造样本，不是现网；同版本号。）
+
+### 顺手逮到、按规矩只报不改
+- 截断叠加时等式两边不同域：46 棵树被 `MaxTreeViews` 截到 40 时，`sum(NodesOnHeap 报出的 40 棵) 80 + TreeNodesInternal 46 + Unowned 0 = 126 ≠ TreeNodesSeen 386`。文档已注明"报出的那些棵之和自然小于总数"，但**缺一个"全部树的 NodesOnHeap 合计"**，截短发上这条等式没法闭合自证。
+- 两条路补出来的路径字符串形状不同：跟树走顶端段是 `AutomationId`，按句柄补的隐藏窗体那一发是 `隐藏窗体#Window/editHidden`（顶端段 `Name#ControlType`，且不带 `[i]`）——同一控件在两种状态下拿到的整串不一样，跨发比对路径会误报漂移（上层段只作上下文这条口径管住了大部分后果，但值得记下来）。
+
+### 验证结果
+| 验证项 | 结果 | 失效于 |
+|---|---|---|
+| 靶 full 回归（断言器 71 条） | 过 ｜ 同一靶两发各 71/71：editors 4 四态、样例表 3×6 逐格、`GridsFound 28`→出表 12＋`unresolved`/`gridNotes` 15 三者相等、树 2/8/1/2 等式 `5+1+2==8`、回溯键三条等式与 `Duplicate*=0` | 换 DX/BCL 大版本；靶头注释那两处自相矛盾修掉后期望要跟着挪 |
+| 纯 `--values` 两发可复现 | 过 ｜ 去 `RunId` 与两处 `ElapsedMs` 后逐字节相同；原始差异 6 行＝3 对，与基线一致 | 任何按堆枚举顺序输出的改动 |
+| `--many 2050` 编辑器截断 | 过 ｜ editors 恰 2000、`EditorValuesSeen 2054`、两发编辑器序列完全相同 | 有人把截断挪回堆枚举里 |
+| `--many-forms 65` 窗体截断 | 过 ｜ Forms 恰 60、两发序列相同、活窗体（Hwnd 非 0）先被截；**总数 70 与靶头期望 68 不符**（幽灵窗体两个没入账） | 靶头注释改过之后；有人把排序键换掉 |
+| `--referrers Ghost` | 过 ｜ `GhostHeldForm` 出 3 链（最短 6 跳、edge 点名字段与数组元素）、`GhostFreeForm` 0 链且 `RootsSwept=true`、`List<…>` 那条 **0 跳合法**、数组目标 `Size` 缺席、`Truncated` 两条齐 | 上一轮已提的 ClrMD 版本行为变化 |
+| `--attach`（net10 靶） | 过 ｜ 首次实跑：模式、两句告警、值层 4/12/树 2、unread 记 `values.pathCheck` 都对 | attach 语义改动；**4.8 档仍未跑** |
+| `--dump`（本机造的转储） | 过 ｜ 首次实跑：值层在 dump 上与活体同数（4/12/15），`NotApplicable` 三条、`pathCheck` 缺席、硬开 `--ui --uia` 不崩只各说一句 | 造 dump 的手段（WPT `createdump`）；换大版本 CLR 的 dump 格式 |
+| 六道上限到顶 | 过 ｜ 见上「做了什么」；后四道是**临时靶**给的形状，仓库靶不覆盖 | 有人改了上限值又不改期望；临时靶没进仓库 ⇒ 这条不可复跑，只能照「做了什么」重造形状 |
+| 两前端键路径同构 | **过（本轮补上）** ｜ 固定 8 发矩阵：CLI 279／MCP 279，差集 0/0，`PathCheck.Notes` 两侧都在 | 矩阵换了数法就与旧 217/216、96/96、81/81 不可比——**只跟同矩阵的历史比** |
+| `LockCount` 的 0 怎么读 | **结案** ｜ net48 探针 1/2/0 三条全对（4.8.10008.0，`unread` 空） | CoreCLR 档给不了（-1 哨兵，已记）；换 Framework 小版本要重跑一发 |
+| typed DataSet 现状 | 过（钉的是**改之前**的账）｜ 派生表/派生 DataSet 直绑均 `unresolved`，`TablesSeen` 不计派生表，`RowsSeen` 只数裸表行 | `typed-dataset-derive` 落地后这条要改写成"新形状" |

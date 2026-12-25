@@ -62,7 +62,7 @@
 - **三棵树的句柄形态不统一**：Win32 的 `UiNode.Hwnd` 是 `"0x…" **字符串**，UIA 的 `NativeHwnd` 与值层的 `EditorInfo.Hwnd` 是**整数**。配对时要换算，别以为配不上。（沿用既有契约，没为值层去改 Win32 那侧。）
 - **没解的类型显式说，不静默给空**：Guid 一类没有专用 storage 的列落到 `ObjectStorage`，值标 `«不会解»` 并进该表的 `Unread`；`«不会解»`／`«没读到»` 是工具自述的记号，与任何业务值都长得不一样，所以永远不会被误读成一个真值。
 - **只报有网格指向的表**：真实进程堆上躺着几十张查表源/缓存表（实测 43 张候选表里只有几张是界面的），全打出来会淹掉结果；它们的总数进 `_meta.values.tablesSeen`，细节不出。
-- **值层的上限是四道闸**：编辑器 2000、表 40、列 300、每表行 200（实测真实网格 9 行 × 65 列、单个业务页 88 个编辑器）。超了写进 `Warnings` 与 `_meta.values.truncated`，不静默截。
+- **值层共六道闸，2026-12-25 全部首次跑到顶**：编辑器 2000（仓库靶 `--many 2050`）、表 40（临时靶 49→40）、列 300（320 列）、每表行 200（250 行）、窗体 60（仓库靶 `--many-forms 65`）、树 40 棵／每树 text 200 条（临时靶 46 棵／250 条）。超了写进 `Warnings` 与 `_meta.values.truncated`，不静默截；`RowCount` **不被截断骗小**（250 行的表照样报 250，只是 `Rows` 只给 200 条）——这两件事分开报是对的，别为了"看着一致"把 RowCount 也改成 200。后四道的形状在**仓库外的临时靶**上，仓库靶不覆盖，按 D5 也不为分支可测去改仓库靶形（⇒ 这四条不可复跑，只能照 `progress.md` 同日节重造形状）。
 - **值层在线程那一趟的同一份快照上跑**，不额外挂起目标；位数不匹配时跟线程一起跳，`_meta.unread` 记 `values.editors`／`values.tables`（实测 x86 产物打 x64 靶：exit 4、无裸栈、窗口树照常）。
 - **读取档命中必须回显**：`_meta.values.fields` 给出每个槽位实际用的字段名，找过而没命中的标 `(未命中)`；靶上实测 20 个被查槽位里 19 个命中、`ctlhandledirect` 记 `(未命中)`（net10 走 `_window` 包装形态，预期如此）。判错档会静默出歪数据，所以这块跟着结果走，不能只在日志里说。
 - **`fields` 是"槽位 → 字段名数组"**（去重、Ordinal 排序）：同一槽位在不同类型上可以各命中一档——靶上同时放 DevExpress 形状的网格（直读 `dataSource`）与 `DataGridView`（`<DataSource>k__BackingField`），`gridsource` 就该出两个名字；只留一个等于把另一条档说假。没用上的槽位不出现，找过而一个都没命中的是 `["(未命中)"]`。
@@ -72,7 +72,7 @@
 - **.NET Framework 4.8 这一档已在现网活进程上整体复核过**（2026-12-24，此前只有旧记录）：`text`／`dbNullBits`／`m_array`(int[])／`window`＋`handle`／`parent`／`site`／`dataSource`／`dataMember`／`fEditValue`／`newRecord`／`_table`／`columnCollection`／`_list`／`_items`／`tableName`／`values`／`_columnName`／`_storage` **全部命中并回显**，唯一未命中的是 `ctlhandledirect`（4.8 不走 `windowHandle` 那代，符合预期）。装箱枚举仍只给底层整数（成员名要读枚举元数据）。
 - **两处"提前 return 让槽位不进 `fields`"的静默（只报告，未修）**：① `SiteOf` 在 `site` 字段值为 null 时直接返回，`sitename` 这一档因此永远不出现在 `fields` 里——换一代 BCL 把站点字段改了名，这里不会响（现网 95 个编辑器的 `site` 全为 null，因为那些控件是运行时手工创建、没有站点，与工具无关）；② `MarkMisses` 只覆盖被 `Find` 过的槽位，所以任何"没走到 `Find`"的分支都是同类盲点。判据：**新加读取档时，若某条路径可能不经过 `Find`，要么显式记进 `_looked`，要么在注释里写死为什么不必**。
 - **ADO 那几类是按类型全名精确比的，typed DataSet 一律不认（未修，现网未出现）**。判点 **6 处**，用命令钉（行号会漂，别抄行号）：`grep -n 'System\.Data\.\(DataTable\|DataView\|DataSet\)\|System\.Data\.DataRow' src/WinShutter.Core/ValueReader.cs src/WinShutter.Core/DataSourceResolver.cs` —— 表侧 3（`ValueReader` 那趟堆枚举里认表、`DataSourceResolver.HasTable`、`Classify` 认 `dataTable`）＋ 行侧 1（`ValueReader` 认 `DataRow`，`records` 归组与 `rowCount` 的唯一来源）＋ `Classify` 的 `dataView`、`dataSetTable` 各 1。typed DataSet 的派生表／派生行／派生 `DataSet`（`Xxx+DetailsDataTable`、`Xxx` 本体）四处全绕不开；**控件直接绑 typed DataSet 本体**（`dataSource = typedDs` ＋ `dataMember`，经典写法）撞的就是 `dataSetTable` 那一处。（旧：本条原写"四处判点"并把后果一口断定为"`records` 归不了组 ⇒ `rowCount` 报 0"，2026-12-25 读源码复核改判：判点是 6 处，而假 0 是**半改之后**的形状，见下一条）
-- **⚠ 改这一刀的顺序是硬约束：表侧与行侧必须同批改**。认了派生表而行侧仍认不出派生行，`records` 就归不上组，`rowCount` 报 **0 而表确实进了结果**——那才是"长得像确实是空表"。今天的结局反而没那么坏，但**还没实测**，两种都可能：派生表在 `Classify` 认不出 → 一路掉 `unresolved`（诚实）；但 `Slot.ColList` 候选名里有 `columns`/`_columns`，若它顺到 DataTable 自己的列集合字段，`CountOf` 就会把**列数当条数**报成 `objectList`——那是个可信的假数（同 `_itemsCount` 那次的形状）。⇒ 补派生靶时**先在未改代码上跑一发**，把今天到底报哪个钉下来，再动 `DerivesFrom`。
+- **⚠ 改这一刀的顺序是硬约束：表侧与行侧必须同批改**。认了派生表而行侧仍认不出派生行，`records` 就归不上组，`rowCount` 报 **0 而表确实进了结果**——那才是"长得像确实是空表"。今天的结局**已实测钉死**（2026-12-25，仓库外临时靶：派生表直绑 ＋ 派生 DataSet 直绑＋DataMember，各配一个全名等于 `DevExpress.XtraGrid.GridControl` 的假网格）：两条都报 `unresolved`，note 是「不是 DataTable/DataView/DataSet/Type，也没读出条数」；`TablesSeen` 连计都不计派生表，`RowsSeen` 只数裸表的行 ⇒ **今天不是假 0，是"看不见"**。我从代码推的"可能顺到列集合、把列数当条数报成 `objectList`"**没发生**——DataTable 的列集合字段是 `_columnCollection`，不在 `ColList` 候选名里，`CountOf` 四步全落空返回 -1。（旧：本条原写"还没实测，两种都可能"，2026-12-25 实测后改成一种）
 
 ### 通用数据源解析（2026-12-24 落地；net10 靶 + 现网 .NET Framework 4.8 活进程两边都实测过）
 - **别假设「控件的 DataSource 就是 DataTable」**。同一条链上实测到的形状：DataTable 直达、DataView（包着 DataTable）、DataSet＋DataMember、`BindingList<T>`、`List<T>`、以及 DX 的懒物化包装。解析按序尝试、命中即停，并把**走过的路径**交出去（`tables[].via`，如 `dataSource→tables[明细B]`、`…→table`、`dataConnection→dataSource`）。
@@ -111,6 +111,7 @@
 - **顶层判据两档不同**：modern 是 `parent == _root`；4.8 应是 `parent == 0`（`TreeViewRoot` 那档对不上时自动退这条，并在 `note` 里明说"这样会把顶层数压成 1"）。
 - ⚠ **`root` 认不出来时（4.8 那一档），退的不止顶层判据**：扣内部根与剔虚拟根的文本都以 `root != 0` 为前提，所以那条路上 `NodesOnHeap` 不扣虚拟根、`Texts` 也可能混进虚拟根那一条。等式不破（两边都没扣，同一域），但 note 目前只说 `topLevelNodes` 不可信，没说 `Texts` 里可能多一条。**未实测**——这是读代码读出来的形状，net10 靶因 `_root` 命中不会走到，只有 4.8 那一发才会。
 - **判据等式**：`sum(treeViews[].NodesOnHeap) + TreeNodesUnowned + TreeNodesInternal == TreeNodesSeen`（靶实测 **5 + 1 + 2 == 8**；`+1` 是那个 `new` 出来没 `Add` 的游离节点）。
+- ⚠ **等式只在"树没被截"时同域**（2026-12-25 临时靶实测）：46 棵树被 `MaxTreeViews=40` 截过之后，报出的 40 棵 `NodesOnHeap` 之和 80 ＋ `TreeNodesInternal` 46 ＋ `TreeNodesUnowned` 0 ＝ **126 ≠ `TreeNodesSeen` 386**。原因是两边不同域：内部根按**全部**树累计（这是对的），`NodesOnHeap` 却只覆盖报出的那些棵。要闭合就得再加一个"全部树的 `NodesOnHeap` 合计"，现在只有 `truncated` 里那句"扫到 46 棵、只报前 40 棵"。⇒ **判据等式在截短发上不能当回归用**，先确认那发没被截。
 - **`NodesOnHeap` 是下限不是全量**：未 Databind 的绑定层与 `VirtualMode` 下的子节点压根没有 `TreeNode` 实例（虚拟模式只有 `VirtualTreeNode`）。"比界面上的少"是设计，不是漏读。
 - **节点文本也是四态**（`TreeNodeText`，net10 实测 `_text`）：字段档没有＝读不出（计入差额、写进 `note`）；字段在而值为 null＝这个节点确实没有文本 → **空串**；**空集合＝这棵树确实没有节点**（靶 `treeEmpty` 正是这个形状）；**字段缺席只表示 text 这一档一个都没认出来**。本轮第一发把空树写成了字段缺席，等于又把"读了没有"和"没去读"折一起。
 - **节点 `text` 报不报：报**（用户 2026-12-25 定）。不掩码是已定死的口径，现网那棵树里就是服务器名与库名，摘要属于"写进文件／工单"那一步、由人做。体积闸只卡条数（`MaxTreeTexts=200`），单条 text 不截——与单元格里同一口径。
@@ -146,7 +147,7 @@
 
 ## 输出契约
 - **四态必须长得不一样：真值 / 空串 / 未读 / 不适用。** 没去取＝`unread` 或字段缺席＋`_meta` 记一笔；取了确认是空＝`""`；该模式给不了＝`notApplicable`。**绝不让"没读"伪装成"空"。**
-- `LockCount`：ClrMD 在 CoreCLR 上给不出锁计数，返回 `unchecked((uint)-1)`，实测连正持有 monitor 的线程也一样。按未读处理——字段缺席 ＋ `_meta.unread: clr.lockCount` ＋ 一条 warning；原样输出会显示成 `4294967295`，读起来像"这线程有 42 亿把锁"。`--attach` 模式另加一句"即使取到也不可信"（ClrMD 文档明写不停住就高度不一致）。
+- `LockCount`：ClrMD 在 CoreCLR 上给不出锁计数，返回 `unchecked((uint)-1)`，实测连正持有 monitor 的线程也一样。按未读处理——字段缺席 ＋ `_meta.unread: clr.lockCount` ＋ 一条 warning；原样输出会显示成 `4294967295`，读起来像"这线程有 42 亿把锁"。`--attach` 模式另加一句"即使取到也不可信"（ClrMD 文档明写不停住就高度不一致）。**Framework 档的 0 可以读成"此刻没持有 monitor"**（2026-12-25 结案）：本机 net48 探针把三条线程的身份事先写死——已知持 1 把的报 **1**、嵌套持 2 把的报 **2**、一把不持的报 **0**，`_meta.unread` 空。报的是**持有数**不是布尔，嵌套 lock 会累加。（此前只有现网那发"某线程报 1、其余 0"，缺已知持锁的样本，故当时不敢下这句；探针是本机自造的，CLR 版本号 4.8.10008.0 与现网同一档。）
 - 每个子系统在 `_meta` 自述覆盖率：位数、Flavor＋版本＋选中的读取档、walker、用时、扫过/命中/丢弃的计数与原因、dac 来源、runId。工具自己没读全必须在输出里响。
 - **不掩码是契约的一部分**：报告里出现的文本就是读到的文本。曾经的 `--redact`（抹窗口文本/UIA 名/编辑器值/单元格，并对日志一起抹）已于 2026-12-24 移除；替代它的是"写文件前人工摘要"这条流程约束（红线词表在记忆，扫描命令也在）。
 - **中文不转义（2026-12-24 起）**：`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，窗口标题、界面文字、表格单元格原样出 UTF-8，两前端共用这一处出口。代价三条：文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）、`< > &` 不再转义（把结果 JSON 嵌进 HTML 要自己防）、中文从 6 字符变 3 字节。此前"输出全 ASCII"那条口径作废。
@@ -155,12 +156,14 @@
 - **两条位置串不互校（2026-12-25 改判；旧：用户定的口径是句柄链与名字链等长、空段 `?` 占位、逐层并列下钻、两路互校，任一层对不上就停在第几层）**：`editors[].path` 走托管 `_parent` 链给人读，`uiaPath` 走 UIA 树给机走，段名不同源；**代码里没有互校这一步**，`pathCheck` 只量 `uiaPath` 这一条串的覆盖率与唯一性。等长那层为何不做的实测依据见下面第二条，翻案触发器见 `plan.md`。
   - **人读那一条**：值层有 `editors[].path` 与 `_meta.values.unresolved[].path`，形状 `顶层窗体标题/容器/本控件/`，走的就是 `OwnerChain` 那条 `_parent` 链，分段约定与两棵树的 `Path` 同一条（`NodePath`），所以**三条路径能并列给人比对，但工具自己不比**。段名依次 顶端窗体标题 → 站点名 → `Slot.CtlName` → 类型全名；⚠ 第三档**两档运行时都 `(未命中)`**，Name 在 Framework 与 modern .NET 都收在 `PropertyStore` 属性袋里（旧：4.8 存在明面 `nameValue`、只有 modern .NET 没有，2026-12-25 现网 4.8 实测改判，同一条事实另见〈现网 4.8 第二发〉那条 ⚠）。
   - **等长双链这一层按用户决定不做了（2026-12-25）**：改成一串 `uiaPath` ＋ 一个 `automationId`（UIA 树算；段=AutomationId，同父撞车才 `[i]`，没 id 用 `Name#ControlType[i]`）。依据是实测：靶内 `DuplicatePaths=0`、`DuplicateIds=0` ⇒ 一条串已经指得准。**"等长"不是目的，"指得准"才是**——两条串互参只在一条指不准时才有价值，真撞了再加。
-  - **两个前提**：① 键只存在于**有原生句柄**的控件上——dump 与句柄未创建的控件在 UIA 里没有节点，`uiaPath`/`automationId` 一律字段缺席（靶 19 条里 9 条如此），别读成"没读到"。② 唯一性是**每个进程每个界面**的性质，不是契约性质：同一窗体类开两份、详情网格的 DataItem 都可能撞 id，所以 `_meta.values.pathCheck` 得跟着每发走；`DuplicateIds>0` 时回溯要再比一层句柄。
+  - **两个前提**：① 键只存在于**有原生句柄**的控件上——dump 与句柄未创建的控件在 UIA 里没有节点，`uiaPath`/`automationId` 一律字段缺席（靶 19 条里 9 条如此），别读成"没读到"。⚠ 但**别把这句读反**：2026-12-25 首跑 dump 实测，dump 里托管侧的句柄**读得出、且非 0**（`editors[].Hwnd` 全是真句柄），缺席的只是 `uiaPath`/`automationId`——因为 dump 里没有活 UIA 可配，不是因为控件没句柄。② 唯一性是**每个进程每个界面**的性质，不是契约性质：同一窗体类开两份、详情网格的 DataItem 都可能撞 id，所以 `_meta.values.pathCheck` 得跟着每发走；`DuplicateIds>0` 时回溯要再比一层句柄。
   - 纯 `--values`（没 `--uia`）时 `pathCheck` 字段缺席并记进 `_meta.unread`——"没跑 UIA"不等于"回溯键都是好的"。
   - ⚠ **UIA 树只枚举"此刻可见"的界面**：现网实测 25 条控件的窗体被未激活的停靠页/tab 挡住（Win32 侧 `真可见=false`、`自身 WS_VISIBLE=true`），`Anchored` 从 26 掉到 **0**。判"关了还是被挡住"的可靠办法是**拿同发的 Win32 树比句柄**——关了句柄归 0，被挡住句柄照旧在树里。所以现在两条路都得走：跟树 ＋ `FromHandle` 逐个补（实测 25/25 补回、`HandleFailed=0`）。
   - ⚠ **纯数字的 `AutomationId` 不是真名**（WinForms 拿 HWND 顶上去的，现网 63 个，`UiaWalker.IsRealName` 早就判过）。回溯键必须用同一条判据，否则补出来的路径带一堆 HWND 数字段——**当场能用、跨一次启动全废**，而跨启动正是回溯唯一的用途。
   - **兄弟序号只算末段**：每层都问 `FindAll` 实测把 8s 预算打满（25 条只补到 19，剩下 6 条 `HandleTimeout` 明说没补）。上层段只作上下文，唯一性由末段真名 ＋ `DuplicatePaths`/`DuplicateIds` 兜——**要花预算的地方先测一遍，别拍**。
   - ⚠ **第二条路在靶上出现过，但触发条件没定住**（2026-12-25 实测三轮）：pid A 连采 6 发**全**掉出（`Anchored 11 + ViaHandle 1`，掉的是无站点运行时创建的 `comboPath`，由 `FromHandle` 补回）；pid B 连采 14 发**全**不掉（`12 + 0`）；再拿第二个靶实例挡在 pid B 前面采 8 发，**反而一条都不掉**。⇒ 旧口径"靶上窗口全可见、第二条路用不上"**作废**，但我先前写的"因前台/可见性起伏"**是没被证实的假设，已收回**——成因待查（要什么条件下控件会从 ControlView 树里消失）。⇒ 靶上钉的只能是**等式**：`Anchored + ViaHandle + HandleFailed + NoHandle == ValueItems`、`WithKey == Anchored + ViaHandle`、`NotInUia == ViaHandle + HandleFailed`（这几条 28 发里全成立）。
+  - ⚠ **`Notes[]` 的触发手段有了第一条可复现的**（2026-12-25，仓库外临时靶）：窗体 `Show()` 之后置 `Visible=false`——句柄已创建且保留，但窗体此刻不可见 ⇒ 它上面的控件**必**掉出 ControlView 树，由第二条路 `FromHandle` 补回（那一发 `Anchored 3 + ViaHandle 1`，`Notes` 随之出现，MCP 侧同现）。⇒ 「祖先不可见 → 必掉」这条是硬的；而靶上 `comboPath` 是在**可见**主窗里掉的，不是同一个条件，**成因仍未定**。顺带把两前端同构那条挂账的键补上了（见 `progress.md` 同日节的固定 8 发矩阵）。
+  - ⚠ **两条路补出来的整串形状不同**：跟树走顶端段是 `AutomationId`（`ctlTargetForm/…`），按句柄补的是 `窗体名#Window/真名`（`隐藏窗体#Window/editHidden`，且不带 `[i]`）。同一个控件在"在树里"与"不在树里"两种状态下拿到的字符串**不一样** ⇒ 跨发、跨可见性比对 `uiaPath` 会误报漂移。"上层段只作上下文、唯一性靠末段"那条口径管住了大部分后果，但这条得记着。
   - 这条口径是 2026-12-24 前就定下的，**从未排进 Todo**，跨一次会话就当"已落地"读过去了。教训：**口径不等于实现**，用户定的形状没写代码就必须占一个待办位。
   - 它与〈还剩的缺口〉最后那条（未解析控件没身份）本是**同一件事的两半**，2026-12-25 两半都已落地（`unresolved[]` 带 Hwnd／`path`／`uiaPath`，`gridNotes` 降为它的文本视图）。**剩的不是"把两条串并起来"**：`pathCheck` 里那两个 `Duplicate*` 一旦不为 0，才轮到加第二层参照（触发器记在 `plan.md`）。
 - 线程数不能当回归判据（实测同一进程两发之间 5→9）；要看**栈形态**。
@@ -180,5 +183,4 @@
 
 ## 待决问题
 - **什么条件下控件会从 UIA ControlView 树里消失**（2026-12-25 未定住）：靶上 `comboPath` 在某个实例的 6 发里全掉、在另一个实例的 14 发里全不掉，"被别的窗口挡住"这条解释被实验否掉（挡住时反而不掉）。现网那 25 条是"未激活停靠页"，靶上这个没有任何遮挡 ⇒ 同一现象可能有两条成因。定不住就只能靠 `pathCheck` 那三条等式自证，别拿 `Anchored` 的绝对值下结论。
-- `LockCount` 的"0"到底能不能读成"没持锁"：**Framework 上能给真值这一半已有现场证据**（2026-12-24 现网 4.8 活进程：某线程报 **1**、其余 0，且 `_meta.unread` 里没有 `clr.lockCount`——不是 -1 哨兵）。仍缺的是一个**已知正持锁**的样本来证伪"0＝没持锁"，本地只有 net10 靶（那上面全是哨兵）。**这条没结论前，别把 Framework 上的 0 当"没持锁"下判断。**
 - `--diff` 与 MCP 的 `diff` 是否共用一个比较器实现。
