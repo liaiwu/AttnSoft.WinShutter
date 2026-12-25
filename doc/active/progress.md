@@ -3,10 +3,10 @@
 ## 仍然成立（当前值 · 上次核对 2026-12-25）
 - 六工程 `dotnet build -c Release` 必须 0 警告 0 错误；解决方案是手写 `.slnx`——SDK 11 的 `dotnet sln add` 会写出空文件而构建仍报成功，**构建绿了要核对真编了几个工程**
 - 值层已落地并实测：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 4 个编辑器（装箱 DateTime/String/Int32 ＋ 确认空 null）与假网格逐格对写死数据
-- **通用数据源解析已接完列表控件**（ComboBox/ListBox 走 ListControl 基类、ListView、DX TreeList、DX BaseListBoxControl），四条缺口都补了：`BindingSource` 解包（可嵌套，hops≤3）、GridControl 经 `mainView→dataController→listSource` 的回跳、自有条目集合（`_itemsCollection`/`nodes`→`nodesCore`）、计数不再借列上限（独立上限 1000，到顶报「≥」）。**⚠ 新档全部只在 net10 靶命中过，4.8 那档（`itemsCollection`/`listItemsArray`/`itemCount`/`entries`）尚未在活进程上验**；坑：ListBox 的 `_itemsCount` 名字像条数、实测 4 条读回 0（是"排版后可见项数"那一类），**故意没收**——字段名对≠语义对。缺口清单见 `findings.md`〈通用解析层：四条已接〉
+- **通用数据源解析已接完列表控件**（ComboBox/ListBox 走 ListControl 基类、ListView、DX TreeList、DX BaseListBoxControl），四条缺口都补了：`BindingSource` 解包（可嵌套，hops≤3）、GridControl 经 `mainView→dataController→listSource` 的回跳、自有条目集合（`_itemsCollection`/`nodes`→`nodesCore`）、计数不再借列上限（独立上限 1000，到顶报「≥」）。**4.8 活进程已命中 `ownitems=["itemsCollection"]`（裸名档对）**，而 `owncount`/`mainview`/`datacontroller` 在现网显式 `["(未命中)"]`——现网那批网格类**没有** DX 的 `mainView`/`dataController` 这一串，靠 `dataSource` 直连，所以缺口①的"经主视图回退"对它们不适用；`listItemsArray`/`itemCount`/`entries` 这三档现网画面上没有对应控件，仍未验；坑：ListBox 的 `_itemsCount` 名字像条数、实测 4 条读回 0（是"排版后可见项数"那一类），**故意没收**——字段名对≠语义对。缺口清单见 `findings.md`〈通用解析层：四条已接〉
 - 私有字段名按 **(Flavor, 版本) 两维**选档，且两档都在活进程上实测过（4.8 与 net10）；命中情况回显在 `_meta.values.fields`（槽位→字段名数组，`["(未命中)"]` 才是证伪过的）
 - 空单元格两副面孔：引用类型看元素本身，值类型列的真空在 `DataStorage._dbNullBits` 位图；**位图字宽按数组元素类型定**（4.8 是 `Int32[]` 32 位一字，net10 是 `Byte[]` 8 位一字），漏读就把 NULL 报成 0
-- 值 ↔ 界面树的连接键是 HWND；Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算
+- 值 ↔ 界面树的连接键是 HWND（Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算）；值层每个控件带两条：**人读定位** `path`（`顶层窗体标题/容器/本控件/`，走 `_parent` 链，段名 站点名→`Slot.CtlName`→类型全名；net10 无明面 Name 字段故常退类型名，`fields.ctlname=["(未命中)"]`）＋**机走回溯键** `uiaPath`／`automationId`（UIA 树算，段=AutomationId，同父撞车加 `[i]`，无 id 用 `Name#ControlType[i]`）。唯一性看 `_meta.values.pathCheck` 的 `DuplicatePaths`/`DuplicateIds`（靶实测均 0）；**没原生句柄两个键都字段缺席——回溯不了，不是没读到**（dump 全如此）。两条只管逻辑归属不管几何；`path` 顶段是窗体标题、`uiaPath` 顶段是 AutomationId，是同一条链的两个视图
 - `editors[]` 已无 `fieldName`（那不是绑定来源）；"这编辑器绑哪一列"要等新 Todo `read-binding-member`，契约键已定名 `editors[].bindingMember`，且**要连原始路径一起报**（数据源给 DataSet 时绑定常写 `Table.SP_NO`）
 - 表归属能追到窗体（`owner`/`ownerTitle`/`forms`/`repeatedForms`）；**关掉的窗体接不回父链是设计**（`Form.Close()`→Dispose 清 `parent`），工具如实退化而不是硬凑
 - **窗体标题按两档读**：活句柄走系统侧 `GetWindowText`，拿不到再退托管存文字段 `Slot.CtlText = ["text","_text"]`。4.8 **兑现**（已关、无句柄的窗体也能报出它最后一次设的标题，现网实测）；modern .NET 的 `_text` 字段在但**是空壳**（Find 命中、ReadString 回 null），标题实存在 `PropertyStore` 属性袋——那侧关掉的窗体仍报不出，要等 `read-binding-member` 那台机器。**判"窗体已关"从此只认 `Hwnd==0`／`OwnerHasHandle==false`，别再拿"标题缺席"当证据**
@@ -71,7 +71,7 @@
 - 两份 UIA 讨论稿（成本归因、外部工具对照）按用户要求**留在本地未入库**，其中可复用的结论已摘进 `findings.md` 与 `plan.md` 的待办 `uia-perf-attribution`
 - 待办新增 `uia-perf-attribution`（含一条真缺陷：UIA 超时后 worker 线程**没有取消**，会一直按 `MaxNodes` 走下去继续压目标；按实测均值推算超时后还要拖约 310 s）
 
-# 2026-12-25 通用解析接列表控件：四条缺口一次做完（net10 靶实测，4.8 未跑）
+# 2026-12-25 通用解析接列表控件：四条缺口一次做完（net10 靶实测 ＋ 现网 4.8 两发）
 
 ### 做了什么
 - **接线扩到列表控件**：`ValueReader` 的白名单由 2 类网格扩到 6 类数据承载控件（＋ DX `BaseListBoxControl`、DX `TreeList`、`ListControl`、`ListView`），全部走同一条 `DataSourceResolver`，没为任何一种控件开解析特例
@@ -95,8 +95,8 @@
 | 缺口③ 列表控件 | 过 ｜ comboBound→「组合表」、treeBound→「树表」（`tables[树表]`）、comboOwn 3／listOwn 4／listViewOwn 12／treeOwn 2 条；反例 comboEmpty → **读到 0 条**；DX 列表框一正一反：dxListOwn（dataAdapter 空＋items 3）→ 读到 3 条、dxListNull（dataAdapter 在、listSource 空、items 空）→ `nullListSource` | 同上 |
 | 缺口④ 长列表计数 | 过 ｜ comboLong 305 条报 **305**（旧写法在这里被列上限截成 300） | 有人把 cap 参数又并回 MaxColumns |
 | 没有一种结局被报成"表是空的" | 过 ｜ 数据控件 27 → 出表 12 ＋ gridNotes 14，`GridsUnresolved==len(GridNotes)`；14 条里无一条被报成"表是空的" | 新增结局种类时忘了分种 |
-| 值层子树两发全等 | 过 ｜ 同进程连采两发（终版二进制），去句柄/计时/对象地址后逐字节相同（字符数随剔除口径浮动，只当结构可比对的证据） | 任何按堆枚举顺序输出的改动 |
-| 两前端键路径同构 | 过 ｜ 值层子树 CLI 72 vs MCP 72，差集为空（**本次没新增契约键**，基线口径从"整份报告"改成"值层子树"） | 有人另写序列化 options |
+| 值层子树两发全等 | 过 ｜ 纯 `--values` 下逐字节全等；带 `--uia` 时 UIA 节点数因瞬时元素 117↔118 变，比对需剔除 `PathCheck.UiaNodes` 与 UIA 树 | 任何按堆枚举顺序输出的改动；把 --uia 的瞬时量算进全等判据 |
+| 两前端键路径同构 | 过 ｜ 值层子树 CLI vs MCP 差集为空（72→81；再加 uiaPath/automationId/pathCheck 后纯 `--values` 下仍 81/81，因为 pathCheck 只在开了 `--uia` 时出现） | 有人另写序列化 options |
 | 旧期望未回归 | 过 ｜ 样例表 3×6、过滤表 4 行＋RowFilter 提示、明细A `tables[0]`、dxWrong 摊出现有表名、editors 4 条全中 | — |
 | `fields` 能证伪 | 部分 ｜ net10 命中 `mainview`/`ownitems`/`owncount`/`collist`(含 `_innerList`,`nodesCore`)/`listitems`(含 `_entries`)；**4.8 那一档一次都没跑** | 见遗留 |
 
@@ -106,9 +106,29 @@
 - **硬失败优先于自有条目（假 0 路已堵）**：控制器失败分两类——软失败＝载体字段本身为空（`dataAdapter` 没建），可让 OwnItems 说话；硬失败＝`listSource` 空或控制器类型链上没有 `listSource` 这一档，它说的是"**可能有你看不到的行**"，必须在 OwnItems 之前直接返回。补了 `DevExpress.XtraEditors.BaseListBoxControl` 假类一对靶：`dxListOwn`（dataAdapter 空＋items 3 项）→ `objectList` 读到 3 条；`dxListNull`（dataAdapter 在、listSource 空、items 空）→ `nullListSource`，不给报成 0 条
 - **复测**：数据控件 27 → 出表 12 ＋ gridNotes 14（`GridsUnresolved==len(GridNotes)`）、DX 列表框两条都中、同进程两发值层子树逐字节全等、六工程 0 警告 0 错误——**跑的就是含这些改动的二进制**
 
+### 界面 Path 落地（2026-12-25，用户点名要的"看一眼就知道位置"）
+- `ValueReader.PathOf()`：沿 `_parent` 链拼 `顶层窗体标题/容器/本控件/`，段名依次 站点名 → `Slot.CtlName`（4.8 明面 `nameValue`；modern .NET 没有就退类型全名）→ 类型全名，顶端优先窗口标题，分段走与两棵树同一个 `NodePath` 约定
+- 挂到 `editors[].path` 与新的 `_meta.values.unresolved[]` 上；未解析控件同时结构化（Type／SiteName／Hwnd／Path／Kind／Via／Note），**`gridNotes` 改为由它生成文本视图**（两根同源，判据 `GridsUnresolved==len(Unresolved)==len(GridNotes)`）
+- 实测形状：`对照窗体/editSited/`（站点名段对上）、`对照窗体/pnlSited/System.Windows.Forms.ComboBox/`（容器有站点、控件没有）、`对照窗体/comboEmpty/`；假网格不挂窗体 ⇒ `dxListNull/` 一段（＝不在界面上）
+- 靶加 `pnlSited`＋`comboPath`（无站点、运行时创建）；数据控件 25→**28**、注记 12→**15**、`fields.ctlname` 在 net10 显式 `(未命中)`
+- 复测：24/24 期望全中、两发值层子树逐字节全等、六工程 0 警告 0 错误、两前端同构 72→**81/81**
+- **回溯键（同批，答"只靠 AutomationId 够不够"）**：`editors[].uiaPath`／`unresolved[].uiaPath` ＋ `.automationId` 由 UIA 树算（段=AutomationId，同父撞车才 `[i]`，无 id 用 `Name#ControlType[i]`）；`_meta.values.pathCheck` 给实测唯一性。靶（`--values --ui --uia`）实测：**Anchored 10、NoHandle 9/19、Ambiguous 0、DuplicatePaths 0、DuplicateIds 0** ⇒ 靶内"只靠 AutomationId 一条串就能唯一指到控件"成立。
+- ⚠ 修掉自己刚写的一个 bug：同父撞车判定原本"匹配到就算"，忘了把自己算进去 ⇒ 每段都被贴 `[0]`（`editSited[0]`）。改成数到 >1 才对——**这类 bug 只有把真实形状打出来才露**，所以路径这种东西先打样再定契约。
+- **等长双链按用户决定不做了**：一条串已唯一（dup=0）就不必维护两条串的段号对齐；层级互参留着等真出现重复再说。
+- **判据分两种（新事实）**：带 `--uia` 时 UIA 节点数会随瞬时元素变（实测 117↔118），所以"值层子树两发全等"只在**纯 `--values`** 下成立；带 `--uia` 的比对要剔除 `PathCheck.UiaNodes` 与 UIA 树本身
+
+### 现网 .NET Framework 4.8 两发（验收第 3 条的这一半补上了）
+- 第一发：330 控件 / 51 编辑器 / **数据控件 6 → 出表 6、注记 0**；第二发（现场打开一个带原生下拉框的画面后）：**数据控件 9 → 出表 6、注记 3**，两次 elapsed 801/822 ms
+- **`fields.ownitems = ["itemsCollection"]` 命中**——4.8 那一档的裸名候选对上了（net10 是 `_itemsCollection`）。这是本批唯一在 4.8 上被查询到的新档
+- `owncount`／`mainview`／`datacontroller` 全是显式 `["(未命中)"]`，读法站得住：现网那批网格类**没有** `mainView`/`dataController` 这一串，`dataSource` 直连就解出来 ⇒ 缺口①的"经主视图回退"对它们是**不适用**，不是字段名错
+- 实测到一条精确计数：ComboBox 绑一个枚举数组 → `objectList` 读到 **5 条**（数组长度那条路在 4.8 也对，没借列上限）
+- 之前担心的 gridNotes 淹屏**没发生**（0 条 / 3 条）→ **限流不加**
+- ⚠ **那两个未绑定 ComboBox 我指不出来**：两条「读到 0 条」的注记逐字节相同，且注记里没有 Hwnd／父链——现网这些控件是运行时创建的、没有站点，前缀只能是类型名。所以"请人看一眼"那句话根本没法答，要修的是**契约**（结构化 `unresolved[]`，见 `plan.md` 待办），不是再采一发
+- ⚠ **靶把这件事盖住了**：靶里这些列表控件我都挂了站点名，所以"没身份"在靶上永远不暴露——靶形要留一个"运行时创建、无站点"的形状
+- 详情与中性表述见 `findings.md`〈现网 .NET Framework 4.8 实测〉
+
 ### 遗留
-- **4.8 现网一次都没验**：新槽位的 4.8 候选名（`itemsCollection`/`listItemsArray`/`itemCount`/`entries`）只钉到程序集元数据这一层，按硬纪律必须看 `_meta.values.fields` 的命中回显才算数；`_listViewItems` 那类"字段在、值为空"的形状在 4.8 可能反过来
+- **4.8 只验到一部分**：`itemsCollection` 命中了；`listItemsArray`／`itemCount`／`entries` 三档现网画面上没有对应控件，**仍未命中过**（要等一个用 ListView／ListBox 的界面，或 `TreeListLookUpEdit` 展开后下拉宿主里那棵真 TreeList）；`_listViewItems` 那类"字段在、值为空"的形状在 4.8 可能反过来
 - 快照模式下没跑过 `--dump`／`--attach`（这条老账仍在）
-- **gridNotes 会变长**：接进 ListControl 后，现网那种"几十个没绑数据源的下拉框"每个都会进一条注记。现在没有种类级合并或上限，先观察现网一发再决定要不要限流（别提前加机制）
 - "≥N" 这一档**只有代码没有靶**：真实形状里能降到的都降到了（305 条走 `_size`），要构造一个"只能逐个元素数到 1000"的东西就得自造类型，那是为了让分支可测而造形状——按 D5（不写自造单测）不做，**这一分支目前未验**
 - 离线读程序集元数据那件一次性工具留在临时目录，**没进仓库**；按 D6（元工具进解决方案）该不该收进 `test/` 待用户定

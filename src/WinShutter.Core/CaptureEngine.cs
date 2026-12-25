@@ -242,6 +242,13 @@ public static class CaptureEngine
         swAll.Stop();
         r.Meta.ElapsedMs = swAll.ElapsedMilliseconds;
 
+        // 双 Path：UIA 与值层都跑完了才互校（顺序无关，两条结果都齐了就在此合并）
+        if (r.Meta.Values is not null)
+        {
+            if (r.UiA is not null) PathPairing.Annotate(r);
+            else r.Meta.Unread.Add("values.pathCheck");   // 没跑 --uia：回溯路径给不出来，明标
+        }
+
         if (o.Ui && r.Ui is not null) r.Meta.UiNodes = r.Ui.Sum(n => 1 + CountUi(n));
         if (o.Uia && r.UiA is not null)
         {

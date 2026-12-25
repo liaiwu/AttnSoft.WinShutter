@@ -45,7 +45,9 @@ internal static class ValueReader
         Dictionary<ulong, string> vias = [];                   // DataTable 地址 → 解析路径
         Dictionary<ulong, List<string>> srcNotes = [];          // DataTable 地址 → 解析时发现的注意事项
         // 元组里带上网格自己的句柄与所属顶层窗体：现网速查开几次就留几份结果表，光看表分不出谁是谁
-        List<(string Label, ulong Source, string Path, string? Note, int GridHwnd, string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle)> grids = [];
+        // 元组里 UiPath/Type 是给"解出了表、但那张表不在本趟扫到的 DataTable 里"那种自相矛盾的形状准备的——
+        // 它也得进 unresolved 那根，不然判据 len(GridNotes)==len(Unresolved) 就不成立。
+        List<(string Label, ulong Source, string Path, string? Note, int GridHwnd, string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle, string Type, string? UiPath)> grids = [];
         Dictionary<string, int> formTypes = new(StringComparer.Ordinal);   // 顶层窗体类型 → 活实例数（泄漏线索，不是结论）
         Dictionary<ulong, (string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle, int GridHwnd)> ownersMeta = [];
         List<EditorInfo> editors = [];
@@ -93,13 +95,16 @@ internal static class ValueReader
                     ulong gh = lay.HandleOf(obj) ?? 0;
                     (string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle) = OwnerChain(lay, obj);
                     if (res.HasTable)
-                        grids.Add((label, res.Table.Address, res.Via, res.Note, (int)gh, owner, ownerTitle, ownerHwnd, ownerHasHandle));
+                        grids.Add((label, res.Table.Address, res.Via, res.Note, (int)gh, owner, ownerTitle, ownerHwnd, ownerHasHandle, tn, PathOf(lay, obj)));
                     else
                     {
-                        vm.GridsUnresolved++;   // 计数与 GridNotes 条数一致，让人一眼扫过也能看出有几个没解出来
-                        string g = $"{tn} 站点名={label} → {res.Kind}（路径 {res.Via}）" + (res.Note is null ? "" : "：" + res.Note);
-                        vm.GridNotes.Add(g);
-                        Log.Debug(g);
+                        // 身份给全：类型、站点名、自己的句柄、界面路径。文本视图最后由这根统一生成——
+                        // 以前只有文本行，现网三条注记里有两条逐字节相同，谁也对不上屏幕上哪一个。
+                        vm.Unresolved.Add(new UnresolvedInfo
+                        {
+                            Type = tn, SiteName = SiteOf(lay, obj, t), Hwnd = (int)gh,
+                            Path = PathOf(lay, obj), Kind = res.Kind, Via = res.Via, Note = res.Note,
+                        });
                     }
                 }
 
@@ -112,6 +117,7 @@ internal static class ValueReader
                 {
                     Type = tn,
                     SiteName = SiteOf(lay, obj, t),
+                    Path = PathOf(lay, obj),   // 界面路径：编辑器也多的是"运行时创建、没站点"的，光靠站点名认不出
                 };
                 ulong? h = lay.HandleOf(obj);
                 if (h is null)
@@ -216,14 +222,16 @@ internal static class ValueReader
             c = a.OwnerHwnd.CompareTo(b.OwnerHwnd);
             return c != 0 ? c : a.OwnerHasHandle.CompareTo(b.OwnerHasHandle);
         });
-        foreach ((string label, ulong src, string path, string? note, int gridHwnd, string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle) in grids)
+        foreach ((string label, ulong src, string path, string? note, int gridHwnd, string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle, string type, string? uiPath) in grids)
         {
             if (!tables.TryGetValue(src, out string? name))
             {
-                vm.GridsUnresolved++;
-                string g = $"{label} → 解析到的表对象 0x{src:x} 不在本趟扫到的 DataTable 里（堆上表 {tables.Count} 张）";
-                vm.GridNotes.Add(g);
-                Log.Debug(g);
+                vm.Unresolved.Add(new UnresolvedInfo
+                {
+                    Type = type, SiteName = label == type ? null : label, Hwnd = gridHwnd, Path = uiPath,
+                    Kind = "tableNotScanned", Via = path,
+                    Note = $"解析到的表对象 0x{src:x} 不在本趟扫到的 DataTable 里（堆上表 {tables.Count} 张）",
+                });
                 continue;
             }
             if (!owners.TryGetValue(src, out List<string>? list)) owners[src] = list = [];
@@ -273,12 +281,31 @@ internal static class ValueReader
                 if (!vm.RepeatedForms.Contains(g)) vm.RepeatedForms.Add(g);
                 Log.Debug(g + "（关掉后仍被引用，或本来就有多个：只报计数，不下结论）");
             }
+        // 未解析这一整块按 界面路径→类型→站点名→句柄→种类→字段链 排死（文本视图从它生成，两根永不漂移）
+        vm.Unresolved.Sort((x, y) =>
+        {
+            int c = string.CompareOrdinal(x.Path, y.Path);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.Type, y.Type);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.SiteName, y.SiteName);
+            if (c != 0) return c;
+            c = x.Hwnd.CompareTo(y.Hwnd);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.Kind, y.Kind);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.Via, y.Via);
+            return c != 0 ? c : string.CompareOrdinal(x.Note, y.Note);
+        });
+        vm.GridNotes = [.. vm.Unresolved.Select(NoteText)];
+        vm.GridsUnresolved = vm.Unresolved.Count;
+        foreach (string g in vm.GridNotes) Log.Debug(g);
         lay.MarkMisses();
         // 字典/list 顺序按堆枚举走会漂：fields 按槽位名、gridNotes 按文本排死，两发 diff 才稳定。
         vm.Fields = lay.Hit
             .OrderBy(kv => kv.Key, StringComparer.Ordinal)
             .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.Ordinal);
-        vm.GridNotes.Sort(StringComparer.Ordinal);
+        // GridNotes 已由 Unresolved 生成并排过序，这里不再单独排（两根同源，见上）
         vm.Editors = editors.Count;
         vm.Tables = outTables.Count;
         r.Meta.Values = vm;
@@ -337,6 +364,45 @@ internal static class ValueReader
     /// 那台机器做完为止，别把"字段命中"当"读到了"。</summary>
     private static string? TitleOf(ClrLayout lay, ClrObject o, ulong hwnd)
         => Win32Ui.WindowTitle(hwnd) ?? lay.ReadString(lay.Find(ClrLayout.Slot.CtlText, o.Type), o);
+
+    /// <summary>控件的界面路径：<c>顶层窗体标题/容器/本控件/</c>（尾带 <c>/</c>，分段约定同 <see cref="NodePath"/>，
+    /// 段内的 <c>/</c> 换成 <c>∕</c>，这样一条路径不会被拆成两段）。走的是与 <see cref="OwnerChain"/> 同一条
+    /// <c>_parent</c> 链，只是把形状换成**能跟 UiNode.Path／UiANode.Path 并列比对**的那种——两条路都说同一个位置，
+    /// 才谈得上互校；对不上就该报"停在第几层"，而不是各信一边。
+    /// 段名依次取：顶端窗体的窗口标题 → 站点名 → 框架自己的 Name 字段（.NET Framework 有明面 <c>nameValue</c>，
+    /// modern .NET 挪进 PropertyStore 就没有，只能退到类型全名）→ 类型全名。上限 20 层；
+    /// 链上某层连类型都读不出就整条放弃（字段缺席），不给半条路径让人当完整的读。</summary>
+    private static string? PathOf(ClrLayout lay, ClrObject control)
+    {
+        List<string> seg = [];
+        ClrObject cur = control;
+        for (int i = 0; i < 20; i++)
+        {
+            string? tn = cur.Type?.Name;
+            if (tn is null) return null;
+            string? title = lay.DerivesFrom(cur.Type, "System.Windows.Forms.Form")
+                ? Win32Ui.WindowTitle(lay.HandleOf(cur) ?? 0) : null;
+            string? site = SiteOf(lay, cur, cur.Type);
+            string? name = lay.ReadString(lay.Find(ClrLayout.Slot.CtlName, cur.Type), cur);
+            string pick = NonEmpty(title) ?? NonEmpty(site) ?? NonEmpty(name) ?? tn;
+            seg.Add(NodePath.Seg(pick));
+            if (lay.Find(ClrLayout.Slot.CtlParent, cur.Type) is not ClrInstanceField pf) break;
+            ClrObject p;
+            try { p = pf.ReadObject(cur.Address, false); } catch { break; }
+            if (p.IsNull) break;
+            cur = p;
+        }
+        seg.Reverse();
+        return string.Join(NodePath.Sep.ToString(), seg) + NodePath.Sep;
+    }
+
+    private static string? NonEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
+
+    /// <summary>未解析控件的文本视图：界面路径打头（一眼定位），后面才是类型、站点名、结局与走过的字段链。
+    /// 字段链那个词从"路径"改成"字段链"是因为界面路径也进来了，两个"路径"混在一行里读会读错。</summary>
+    private static string NoteText(UnresolvedInfo u) =>
+        $"{u.Path ?? "(无界面路径)"} ｜ {u.Type} 站点名={u.SiteName ?? "(无站点)"} → {u.Kind}（字段链 {u.Via}）" +
+        (u.Note is null ? "" : "：" + u.Note);
 
     private static bool IsTopLevel(ClrLayout lay, ClrObject o)
     {

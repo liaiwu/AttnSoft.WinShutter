@@ -11,7 +11,7 @@
 //       前三条没设 Site，托管侧读不到 Name（modern .NET 的 Control.Name 收在属性袋、不是明面字段）→
 //       siteName 字段缺席是**正确结果**；它们的真名（editA/editB/editNull）在 UIA 节点的 AutomationId 里，
 //       按 editors[].hwnd 一跳配对，实测 4/4 全上。
-//     tables 12 条（数据控件共 27 个 → 12 张出表、14 条进 gridNotes；按表名 Ordinal 排序，
+//     tables 12 条（数据控件共 28 个 → 12 张出表、15 条进 unresolved（gridNotes 是它的文本视图）；按表名 Ordinal 排序，
 //       两张没起名的结果表在最前，其余见下面"通用数据源形状"与"四条缺口"两段）：
 //       "三方表" 2 行 × 2 列，归属 ["DevExpress.XtraGrid.GridControl"]（那个假类的全名就是要跟真 DevExpress 一样，
 //         值层认网格靠类型名；**不能用 file 修饰**，file 类型会被编译器改名，就永远匹配不上）
@@ -62,6 +62,26 @@
 //          dxListOwn：dataAdapter 为空（软失败）＋ items 有 3 个手工项 → objectList「读到 3 条」
 //          dxListNull：dataAdapter 在、listSource 空（硬失败）、items 为空 → nullListSource，
 //          **不许被空的 items 报成「确实 0 条」**（dump 里的 DX 列表框正是这个形状）
+//     ⑥ 界面路径（2026-12-25 新加：`editors[].path` 与 `_meta.values.unresolved[].path`）：
+//       形状 `顶层窗体标题/容器/本控件/`，段名依次取 站点名 → 框架自己的 Name 字段 → 类型全名，顶端优先窗口标题
+//       net10 靶实测（modern .NET 的 Control.Name 埋在 PropertyStore，没站点那段只能出类型全名）：
+//         editSited → 对照窗体/editSited/                                      ← 站点名那一段对上了
+//         editA     → 对照窗体/System.Windows.Forms.Panel/<FakeEdit 的编译改名>/ ← 没站点就退类型全名
+//         comboPath → 对照窗体/pnlSited/System.Windows.Forms.ComboBox/          ← 容器有站点、控件没有
+//         comboEmpty→ 对照窗体/comboEmpty/，且 kind=objectList「读到 0 条」
+//       ⚠ 那几个假网格不挂任何窗体 ⇒ 整条路径只有它自己一段（`dxListNull/`）。**这等于说它不在界面上**，
+//          别把它读成"有个窗体叫 dxListNull"；链顶不是 Form 时就是这个形状。
+//       ⚠ `fields.ctlname` 在 net10 必须是 ["(未命中)"]（没有明面 Name 字段）；4.8 的 nameValue 是明面字段，
+//          那档段名该出 "panel1"/"comboPath" 这种设计期名字——**待现网回显，别当已验**
+//       回溯键（同批，`--values`＋`--uia` 同开时）：`editors[].uiaPath`／`unresolved[].uiaPath` ＋ `.automationId`，
+//         由 UIA 树算：段=AutomationId，同父撞车才加 [i]，没 id 的段用 `Name#ControlType[i]`
+//           editA   → ctlTargetForm/panel1/editA        comboOwn → ctlTargetForm/comboOwn
+//           comboPath（故意没命名）→ ctlTargetForm/pnlSited/#ComboBox[0]
+//         ⚠ 顶端段是 AutomationId（ctlTargetForm），人读那条是窗体标题（对照窗体）——同一条链的两个视图，别当成两条链
+//         `_meta.values.pathCheck` 期望：Anchored 10、NoHandle 9、Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**
+//           后两个数为 0 才是"只靠 AutomationId 就能唯一指到控件"的证据；NoHandle 那 9 条（假网格与堆上控件）
+//           UIA 里根本没有节点 ⇒ uiaPath/automationId 字段缺席，**回溯不了，不是没读到**
+//         纯 `--values`（没 --uia）时 pathCheck 整个字段缺席，并且 `_meta.unread` 里有 `values.pathCheck`
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -284,6 +304,17 @@ DevExpress.XtraEditors.BaseListBoxControl dxListNull = new()
     items = new DevExpress.XtraEditors.ListBoxItemCollection { list = [] },
 };
 components.Add(dxListNull, "dxListNull");
+
+// ==== 界面路径（Path）====
+// 一个**有站点**的容器里放一个**运行时创建、无站点**的下拉框：段名要把"站点名对得上"与"对不上就退类型全名"
+// 两种样子同时摆出来。modern .NET 的 Control.Name 埋在 PropertyStore（读不到），comboPath 这一段就只能出类型全名；
+// .NET Framework 的 Control.Name 存在明面字段 nameValue 上——那档能不能真读出 "comboPath"，等现网回显。
+Panel pnlSited = new() { Dock = DockStyle.Right, Width = 140 };
+components.Add(pnlSited, "pnlSited");
+ComboBox comboPath = new() { Dock = DockStyle.Top };
+comboPath.Items.AddRange(["一", "二"]);
+pnlSited.Controls.Add(comboPath);
+form.Controls.Add(pnlSited);
 
 // ==== 缺口④：条数被列上限（300）截 ====
 // 305 条手工项的下拉框：旧写法在"没有计数字段就逐个元素数"那条路上借了列上限，报成 300 条。

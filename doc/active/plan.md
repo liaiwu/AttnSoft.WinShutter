@@ -12,7 +12,7 @@
 
 ## 当前任务
 - **Slug:** wire-list-controls
-- **状态:** **实现完成、靶实测通过（2026-12-25），复核方另两轮就地改动都已复测**：①自有条目档加 `src` 为空门槛；②控制器失败分软/硬两类，硬失败（`nullListSource`／链上没有 `listSource`）优先于自有条目——这条是我复核第一轮提出来、复核方第二轮改的，靶补了假 `DevExpress.XtraEditors.BaseListBoxControl` 一正一反（`dxListOwn`→3 条、`dxListNull`→`nullListSource`）。**复测 26/26 全中、两发值层子树逐字节全等、六工程 0 警告 0 错误**，跑的含全部改动。仍缺：**用户认可与提交许可**（复核方认可不等于验收），以及 4.8 那档新字段名的活进程回显
+- **状态:** **实现完成、靶实测通过（2026-12-25），复核方另两轮就地改动都已复测**：①自有条目档加 `src` 为空门槛；②控制器失败分软/硬两类，硬失败（`nullListSource`／链上没有 `listSource`）优先于自有条目——这条是我复核第一轮提出来、复核方第二轮改的，靶补了假 `DevExpress.XtraEditors.BaseListBoxControl` 一正一反（`dxListOwn`→3 条、`dxListNull`→`nullListSource`）。**复测 26/26 全中、两发值层子树逐字节全等、六工程 0 警告 0 错误**，跑的含全部改动。**已提交并推送：`939f894`**（10 个文件，红线三类扫过）。还差的只有验收第 3 条：4.8 那档新字段名的活进程回显（挂现网要单独点头）
 - **上一任务:** `read-form-caption` ＋ 结果 JSON 去转义（已提交）
 
 ## 目标
@@ -30,9 +30,11 @@
 - [x] forms-ownership（#2 的延伸） —— complete｜ 见 `archive/2026-12-24-forms-ownership/归档.md`
 - [x] find-referrers —— complete｜ 见 `archive/2026-12-24-find-referrers/归档.md`（含取目标的嵌套类型口径与另一条复核线的 5 处修复）
 - [x] read-form-caption ＋ 结果 JSON 去转义 —— complete（已提交）｜ 窗体标题按两档读（4.8 兑现、modern .NET 的 `_text` 是空壳）；中文不再转义成 `\uXXXX`
-- [x] **wire-list-controls: 上述四条缺口** —— 实现完成，net10 靶一正一反全中（2026-12-25）｜ 状态: **待用户认可验收**；收尾差 4.8 现网回显 ← 当前
-- [ ] wire-list-controls 的收尾：**4.8 活进程命中回显**（新档 `itemsCollection`／`listItemsArray`／`itemCount`／`entries` 只钉到程序集元数据），并据现网那一发判 gridNotes 要不要按种类合并或限流 ｜ 状态: 排队（要用户同意挂目标）
+- [x] **wire-list-controls: 上述四条缺口** —— 实现完成，net10 靶一正一反全中，**已提交推送 `939f894`**（2026-12-25）｜ 状态: 不判 complete，收尾差验收第 3 条（4.8 现网回显）← 当前
+- [~] wire-list-controls 的收尾：**4.8 活进程命中回显** —— **已跑两发**（`ownitems=["itemsCollection"]` 命中；`owncount`/`mainview`/`datacontroller` 显式 `(未命中)`，现网那批网格没有 `mainView`/`dataController` 这一串，属不适用；gridNotes 实测 0/3 条 → **限流不加**）。**剩**：`listItemsArray`／`itemCount`／`entries` 三档现网没有对应控件、仍未命中——要等用 ListView／ListBox 的画面，或 `TreeListLookUpEdit` 展开后那棵真 TreeList ｜ 状态: 半开（要用户同意再挂目标）
 - [x] **`nullListSource` 被自有条目档盖掉**（复核改动带出来的假 0 路）—— 已修（2026-12-25，复核方就地改 `DataSourceResolver.cs`）：控制器失败分软/硬两类，只有「载体字段本身为空」的软失败才让 OwnItems 说话；`nullListSource` 与「基类链上没有 listSource」这两类硬失败优先返回。靶补 `DevExpress.XtraEditors.BaseListBoxControl` 假类一正一反（`dxListOwn`→3 条；`dxListNull`→`nullListSource`），net10 实测通过
+- [x] **gridNotes 换成结构化 `unresolved[]`**（现网实测暴露，2026-12-25 已实施）：每条带 `Type`／`SiteName`／`Hwnd`／`Owner`／`OwnerHasHandle`／`Kind`／`Via`／`Note`，与 `tables[]` 同一套身份口径，能按 Hwnd 落回 UIA/Win32 树——现在三条注记前缀全同、两条逐字节相同，指认不了任何一个。连带：判据 `GridsUnresolved==len(Unresolved)==len(GridNotes)`、靶补了"容器有站点、控件无站点"的 `comboPath`、两前端同构键数 72→**81 对齐**（CLI/MCP 差集为空）。契约加键但**不跳号**（未发布、无旧消费方） ｜ 状态: 完成，**未提交**
+- [x] **双 Path 落地（用户口径）** —— 2026-12-25 按用户决定简化落地：句柄链＋名字链**等长**、空段 `?` 占位、JSON 数组并列、逐层互校、对不上就停在第几层——`findings.md`〈输出契约〉有原文，代码里**零落地**（两棵树各只有一条名字路径＋自身一个 Hwnd，值层连路径都没有）。**与上一条 `unresolved[]` 并成一件事**做：owner 父链＝名字链那一路 ｜ 值层两条都落地：人读的 `path`（`_parent` 链，段名 站点名→`Slot.CtlName`→类型全名）＋机走的 `uiaPath`/`automationId`（UIA 树算）。**等长双链按用户决定不做**——`pathCheck` 实测 `DuplicatePaths=0`/`DuplicateIds=0`，一条串已唯一，层级互参等真出现重复再加 ｜ 状态: 完成（**未提交**），待现网复测这两个重复数（同种弹窗开两份可能撞）
 - [ ] meta-closed-but-alive-forms: `_meta.values.closedButAliveTopForms`——顶层且无句柄的窗体计数，现在靠人工数 ｜ 状态: 排队
 - [ ] table-column-fingerprint: 表的**列名指纹**——现场结果表 `TableName` 常为空串，跨快照只能按行列数认；与"多网格共一张表时 owner 只取第一个"一并做（见 `findings.md`〈窗体归属与标题〉） ｜ 状态: 排队
 - [ ] read-binding-member: 解 `Control` 的 PropertyStore 属性袋，从 `DataBindings` 里 `PropertyName=="EditValue"` 那条取 `BindingMemberInfo.BindingField`；契约键已定 `editors[].bindingMember`，**要连原始路径一起报** ｜ 状态: 排队
@@ -76,9 +78,10 @@
 ### Phase 2: 长列表计数
 - [x] `CountOf` 返回 `(Count, Exact)`，四步取数、独立上限 `MaxListElements=1000`，到顶报「≥N」；`CollectionOf` 加带 cap 的重载，列上限不再兼任条数上限
 
-### Phase 3: 现网回显（待用户同意挂目标）
-- [ ] 4.8 活进程一发：`fields` 里 `ownitems`/`owncount`/`mainview`/`collist`/`listitems` 各命中哪一档，未命中的必须是 `["(未命中)"]`
-- [ ] 数一发 gridNotes 的实际长度，再决定要不要按种类合并/限流（**别提前加机制**）
+### Phase 3: 现网回显（已跑两发，剩三档没有靶面）
+- [x] 4.8 活进程两发：`fields.ownitems=["itemsCollection"]` 命中；`owncount`/`mainview`/`datacontroller`/`gridwrap` 显式 `["(未命中)"]`；`listsource`/`currencymanager`/`listsize` 仍"没用上"（这批网格 `dataSource` 直连，压根没查控制器）
+- [x] gridNotes 实际长度：现网两发 **0 条 / 3 条** → 淹屏的担心不成立，**限流不加**
+- [ ] `listItemsArray`／`itemCount`／`entries` 三档：现网这画面没有 ListView／ListBox／真 TreeList，得等一个有的界面（或 `TreeListLookUpEdit` 展开后那棵真树）
 
 ## 已做决策
 > 一行一个，只留"否了什么"；理由、代价、翻案条件在 `archive/*/归档.md` 与 `findings.md`。
@@ -109,10 +112,10 @@
 ## 下次会话交接
 > 覆盖重写，上限 15 行。写于 2026-12-25：当时为真，动手前先核对分支与未提交改动（`git status --porcelain`、`git log --oneline -3` 现取，别信本文档）。
 
-1. **`wire-list-controls` 代码与靶都做完了，未提交**：改了 6 个文件（`ClrLayout`／`DataSourceResolver`／`ValueReader`／`EngineLimits`／`CaptureReport` ＋ `test/CtlTarget`）；net10 靶四条缺口一正一反全中、两发值层子树逐字节全等、六工程 0 警告 0 错误、两前端键路径同构 72/72。**复核方（另一工具）在 `DataSourceResolver` 里就地修了三处**（OwnItems 只在 `src` 为空时走；控制器失败记录后继续试下一载体；硬失败 `nullListSource`／无 listSource 优先于 OwnItems），并补了 DX 列表框假类一正一反（`dxListOwn`→3 条、`dxListNull`→`nullListSource`），数据控件 27 → 出表 12 ＋ gridNotes 14。
-2. **判 complete 的门槛在用户手里**：6 条验收里 5 条已实测打勾，第 3 条（`fields` 在两档运行时各命中一次）**只做了 net10**；用户认可之前别说"验收已过"。
-3. **下一步二选一**：用户点头 → 先跑红线扫描再提交；或者用户同意打 4.8 现网一发（挂目标要单独点头），验收第 3 条与 Phase 3 才补齐。
-4. 现值只有一处：`progress.md`〈仍然成立〉块（本轮把"通用解析只在两类网格"那条换成了"列表控件已接完＋4.8 未验"）。块与任何节冲突时以块为准，并**当场改掉节里那句**。
+1. **`wire-list-controls` 代码与靶都已提交推送（`939f894`）**：改了 6 个代码/靶文件（`ClrLayout`／`DataSourceResolver`／`ValueReader`／`EngineLimits`／`CaptureReport` ＋ `test/CtlTarget`）＋ 4 份文档；net10 靶四条缺口一正一反全中、两发值层子树逐字节全等、六工程 0 警告 0 错误、两前端键路径同构 72/72。**复核方（另一工具）在 `DataSourceResolver` 里就地修了三处**（OwnItems 只在 `src` 为空时走；控制器失败记录后继续试下一载体；硬失败 `nullListSource`／无 listSource 优先于 OwnItems），并补了 DX 列表框假类一正一反（`dxListOwn`→3 条、`dxListNull`→`nullListSource`），数据控件 27 → 出表 12 ＋ gridNotes 14。
+2. **本任务不判 complete**：验收第 3 条已跑现网 4.8 两发——`itemsCollection` 命中、`owncount`/`mainview`/`datacontroller`/`gridwrap` 显式 `(未命中)`、`listsource`/`currencymanager`/`listsize` 仍"没用上"（现网画面上没有对应控件）。**剩** `listItemsArray`／`itemCount`／`entries` 三档要等一个有 ListView／ListBox／真 TreeList 的画面才算补齐（见 `findings.md`〈还剩的缺口〉①②③）。
+3. **`939f894` 已推送**；之后又写了交接同步与现网 4.8 的结果（`plan`／`progress`／`findings`／`task` 四份，**未提交**）。两份 UIA 稿按约定仍留未跟踪，别顺手提交。下一步顺序建议：等合适画面把 4.8 剩三档命中 → 把 UIA「超时后 worker 不取消」那条缺陷从 `uia-perf-attribution` 里单拆先做 → `table-column-fingerprint` → 才开 `sample-and-diff`（无名表现场常见，没身份指纹它的 diff 不可信）。
+4. 现值只有一处：`progress.md`〈仍然成立〉块（本轮把"通用解析只在两类网格"那条换成"列表控件已接完＋4.8 只验到 `itemsCollection`"）。块与任何节冲突时以块为准，并**当场改掉节里那句**。
 5. **提交前的固定动作**：跑红线扫描（命令在记忆 `winshutter-pii-redline`，要含未跟踪文件与归档件）。**清洗之后新写的每一段都得重扫**——历史上两处漏网都是清洗后自己写进去的。扫不过就不提交。
 6. **本机绝对路径（临时目录、家目录、部署盘符）一律不写进本仓**：要指"存在某个本机基线件"就用中性说法。已推送历史里那 3 个提交含本机路径，用户裁定不重写，别再提重写历史。
 7. **两份 UIA 讨论稿按用户明确要求不入库**：`doc/uia-walk-cost.md`、`doc/external-tools.md` 留在工作区未跟踪——别提交、别在三件套里建指向；工作树里另一个工具留下的记忆目录同样放着不删，别再提议删。
