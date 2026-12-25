@@ -1,0 +1,246 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+
+// 两前端同构检查（**不含期望值**，只做机械比对）：同一组参数分别喂 CLI 与 MCP，把两份结果 JSON 展平成
+// 键路径集合再比差集。为什么刻意不写期望：期望值写死在 `test/CtlTarget/Program.cs` 头注释里，
+// 这里再抄一份就是第二处真相，必然漂移（那份归靶头管，本件只管"两个前端交出去的形状一不一样"）。
+//
+// 用法（两个靶先起着，跑法见 test/README.md）：
+//   SameCheck [--pid A] [--pid2 B] [--cli <WinShutter.exe>] [--mcp <WinShutter.Mcp.exe>]
+//     A ＝ 默认方式起的 CtlTarget；B ＝ `CtlTarget.exe --hidden` 起的第二个实例。
+//     B 那一发专门覆盖 `PathCheck.Notes[]`——它只在"有句柄却不在 UIA 树里、改用 FromHandle 补"时才出现，
+//     从前只能等现网撞，2026-12-25 起靶上有 `--hidden` 就每次都有。
+// 退出码：0＝差集为空且 Notes 两侧都在；1＝有差集、有哪一发没跑出来，或 Notes 缺席（说明 B 没用 --hidden 起）。
+string? pidA = null, pidB = null, cliPath = null, mcpPath = null;
+for (int i = 0; i < args.Length; i++)
+    switch (args[i])
+    {
+        case "--pid": pidA = args[++i]; break;
+        case "--pid2": pidB = args[++i]; break;
+        case "--cli": cliPath = args[++i]; break;
+        case "--mcp": mcpPath = args[++i]; break;
+        default: Console.Error.WriteLine($"不认识的参数：{args[i]}"); return 2;
+    }
+
+string? root = RepoRoot();
+cliPath ??= FindExe(root, @"src\WinShutter.Cli\bin", "WinShutter.exe");
+mcpPath ??= FindExe(root, @"src\WinShutter.Mcp\bin", "WinShutter.Mcp.exe");
+if (cliPath is null || mcpPath is null)
+{
+    Console.Error.WriteLine("没找到两个前端的产物（先 dotnet build -c Release，或用 --cli/--mcp 指定）");
+    return 2;
+}
+if (pidA is null)
+{
+    Console.Error.WriteLine("必须给 --pid <默认靶>；建议再给 --pid2 <CtlTarget --hidden 起的实例>，否则 Notes 那条覆盖不到");
+    return 2;
+}
+
+// 矩阵固定，换它就是换数法——**只跟同矩阵的历史比**（旧记录 279/279 就是这套 8 发）
+(string Name, string[] Cli, string McpArgs, bool OnB)[] matrix =
+[
+    ("threads", Array.Empty<string>(), "{}", false),
+    ("ui", ["--ui"], """{"ui":true}""", false),
+    ("uia", ["--uia"], """{"uia":true}""", false),
+    ("values", ["--values"], """{"values":true}""", false),
+    ("values+ui+uia", ["--values", "--ui", "--uia"], """{"values":true,"ui":true,"uia":true}""", false),
+    ("attach+values", ["--attach", "--values"], """{"attach":true,"values":true}""", false),
+    ("referrers", ["--referrers", "Ghost"], """{"referrers":"Ghost"}""", false),
+    ("hidden:values+ui+uia", ["--values", "--ui", "--uia"], """{"values":true,"ui":true,"uia":true}""", true),
+];
+
+SortedSet<string> cli = [], mcp = [];
+List<string> problems = [];
+bool notesCli = false, notesMcp = false;
+
+foreach ((string name, string[] cliExtra, string mcpArgs, bool onB) in matrix)
+{
+    if (onB && pidB is null) continue;      // 没给第二个靶就少这一发（会照实在输出里说）
+    string pid = onB ? pidB! : pidA;
+    Console.Error.WriteLine($"  [cli] {name} …");
+    string json = RunCli(cliPath, ["--pid", pid, .. cliExtra]);   // CLI 只认 --pid，裸 pid 会被当未知参数（八发全空返回过）
+    if (json.Length == 0) { problems.Add($"CLI {name} 没输出"); continue; }
+    foreach (string p in Flatten(json)) cli.Add(p);
+    if (onB) notesCli = json.Contains("\"Notes\"");
+}
+
+List<(string Name, string Args, bool OnB)> calls = [.. matrix.Where(c => !c.OnB || pidB is not null)
+                                                 .Select(c => (c.Name, c.McpArgs, c.OnB))];
+foreach (string? target in new[] { pidA, pidB }.Where(t => t is not null).Cast<string>())
+{
+    // 一个目标起一个 host（与 MCP 前端"不常驻、位数跟目标一致"的口径一致）
+    bool forB = target == pidB;
+    List<(string Name, string Args)> subset = [.. calls.Where(c => c.OnB == forB).Select(c => (c.Name, c.Args))];
+    if (subset.Count == 0) continue;
+    foreach ((string name, string json) in RunMcp(mcpPath, target, subset))
+    {
+        if (json.Length == 0) { problems.Add($"MCP {name} 没内容"); continue; }
+        foreach (string p in Flatten(json)) mcp.Add(p);
+        if (forB) notesMcp = json.Contains("\"Notes\"");
+    }
+}
+
+List<string> onlyCli = [.. cli.Except(mcp)];
+List<string> onlyMcp = [.. mcp.Except(cli)];
+Console.WriteLine($"同构矩阵 {(pidB is null ? "7 发（没给 --pid2，少了 Notes 那一发）" : "8 发")}：CLI {cli.Count} 条键路径，MCP {mcp.Count} 条");
+Console.WriteLine($"  只在 CLI：{onlyCli.Count}{(onlyCli.Count > 0 ? "\n    " + string.Join("\n    ", onlyCli.Take(40)) : "")}");
+Console.WriteLine($"  只在 MCP：{onlyMcp.Count}{(onlyMcp.Count > 0 ? "\n    " + string.Join("\n    ", onlyMcp.Take(40)) : "")}");
+if (pidB is not null)
+    Console.WriteLine($"  PathCheck.Notes：CLI {(notesCli ? "在" : "**缺席**")}、MCP {(notesMcp ? "在" : "**缺席**")}（两个靶里有一个不是 --hidden 起的就会这样）");
+foreach (string p in problems) Console.WriteLine("  · " + p);
+
+bool ok = onlyCli.Count == 0 && onlyMcp.Count == 0 && problems.Count == 0 && (pidB is null || (notesCli && notesMcp));
+Console.WriteLine(ok ? "结论：两前端同构，无差集" : "结论：不同构，见上面差集/问题");
+return ok ? 0 : 1;
+
+static string RunCli(string exe, string[] a)
+{
+    using Process p = Start(exe, string.Join(' ', a));
+    Task<string> outp = p.StandardOutput.ReadToEndAsync();      // 先在后台读空，否则管道满了双方互等
+    if (!p.WaitForExit(180_000)) { try { p.Kill(); } catch { } return ""; }   // 单发上限：referrers 自己就有 90 s，别在这儿再掐短
+    return outp.Result;
+}
+
+/// <summary>起一个 host，按换行分隔的 JSON-RPC 依次发 tools/call。
+/// ⚠ stdout 必须由一条后台线程整条抽走、主线程按 id 限时等：直接 `ReadLine()` 阻塞的话，
+/// host 少回一帧（参数被拒、回了 id 为 null 的解析错误帧）就把整个检查挂死——2026-12-25 实测卡过一次。</summary>
+static List<(string Name, string Json)> RunMcp(string exe, string pid, List<(string Name, string Args)> calls)
+{
+    List<(string, string)> got = [];
+    using Process p = Start(exe, "");
+    var lines = new System.Collections.Concurrent.BlockingCollection<string>();
+    new Thread(() =>
+    {
+        try { string? l; while ((l = p.StandardOutput.ReadLine()) is not null) lines.Add(l); }
+        catch { }
+        finally { lines.CompleteAdding(); }
+    })
+    { IsBackground = true }.Start();
+
+    StreamWriter w = p.StandardInput;
+    string ExpectId(int id, int budgetMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (sw.ElapsedMilliseconds < budgetMs)
+        {
+            if (!lines.TryTake(out string? raw, budgetMs - (int)sw.ElapsedMilliseconds)) return "";   // 超时：不再干等
+            string line = (raw ?? "").Trim();
+            if (line.Length == 0 || !line.StartsWith('{')) continue;
+            try
+            {
+                using JsonDocument d = JsonDocument.Parse(line);
+                if (d.RootElement.TryGetProperty("id", out JsonElement i) &&
+                    i.TryGetInt32(out int n) && n == id) return line;
+            }
+            catch (JsonException) { /* 不是帧 */ }
+        }
+        Console.Error.WriteLine($"  · 等 id={id} 的帧超过 {budgetMs / 1000} s，放弃（host 可能回了 id 为空的错误帧）");
+        return "";
+    }
+
+    w.Write("""{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"SameCheck","version":"1"}}}""" + "\n");
+    w.Flush();
+    if (ExpectId(1, 30_000).Length == 0) { Stop(p); return got; }
+    w.Write("""{"jsonrpc":"2.0","method":"notifications/initialized"}""" + "\n");
+    w.Flush();
+    int id = 100;
+    foreach ((string name, string argObj) in calls)
+    {
+        int thisId = id++;
+        Console.Error.WriteLine($"  [mcp] {name} …");
+        // 拼串而不是内插原始字面量：JSON 尾部连着四个右括号，$$""" 会把它们当转义层级读（CS9007）
+        string arguments = argObj == "{}" ? """{"pid":""" + pid + "}" : """{"pid":""" + pid + "," + argObj[1..^1] + "}";
+        w.Write("""{"jsonrpc":"2.0","id":""" + thisId +
+                ""","method":"tools/call","params":{"name":"capture","arguments":""" + arguments + "}}\n");
+        w.Flush();
+        string line = ExpectId(thisId, 200_000);   // 单发上限，同上
+        string json = "";
+        if (line.Length > 0)
+        {
+            try
+            {
+                using JsonDocument d = JsonDocument.Parse(line);
+                StringBuilder sb = new();
+                if (d.RootElement.TryGetProperty("result", out JsonElement res) &&
+                    res.TryGetProperty("content", out JsonElement content))
+                    foreach (JsonElement c in content.EnumerateArray())
+                        if (c.TryGetProperty("text", out JsonElement t)) sb.Append(t.GetString());
+                json = sb.ToString();
+            }
+            catch (JsonException) { }
+        }
+        got.Add((name, json));
+    }
+    Stop(p);
+    return got;
+}
+
+static void Stop(Process p)
+{
+    try { p.StandardInput.Close(); } catch { }
+    if (!p.WaitForExit(5_000)) { try { p.Kill(); } catch { } }
+}
+
+static Process Start(string exe, string a)
+{
+    ProcessStartInfo si = new(exe, a)
+    {
+        RedirectStandardOutput = true,
+        RedirectStandardError = true,
+        RedirectStandardInput = true,
+        StandardOutputEncoding = Encoding.UTF8,
+        StandardErrorEncoding = Encoding.UTF8,
+        UseShellExecute = false,
+        CreateNoWindow = true,
+    };
+    Process p = Process.Start(si)!;
+    // 日志只走 stderr，必须**抽干**否则灌满管道把进程堵死；但绝不能在这里同步 ReadToEnd()——
+    // host 活着的时候 stderr 永不关闭，同步读就等于把整条 MCP 腿卡死在起进程这一步（2026-12-25 实测挂住 25 分钟）。
+    _ = Task.Run(() => { try { p.StandardError.ReadToEnd(); } catch { } });
+    return p;
+}
+
+/// <summary>结果 JSON → 键路径；数组下标一律折成 <c>[]</c>，所以"有没有这个键"跟数组长度无关。</summary>
+static IEnumerable<string> Flatten(string json)
+{
+    using JsonDocument d = JsonDocument.Parse(json);
+    HashSet<string> set = [];
+    Walk(d.RootElement, "", set);
+    return set;
+
+    static void Walk(JsonElement e, string prefix, HashSet<string> into)
+    {
+        if (e.ValueKind is JsonValueKind.Object)
+        {
+            into.Add(prefix);
+            foreach (JsonProperty pr in e.EnumerateObject()) Walk(pr.Value, prefix.Length == 0 ? pr.Name : prefix + "." + pr.Name, into);
+        }
+        else if (e.ValueKind == JsonValueKind.Array)
+        {
+            into.Add(prefix + "[]");
+            foreach (JsonElement x in e.EnumerateArray()) Walk(x, prefix + "[]", into);
+        }
+        else into.Add(prefix);
+    }
+}
+
+static string? RepoRoot()
+{
+    for (DirectoryInfo? d = new(AppContext.BaseDirectory); d is not null; d = d.Parent)
+        if (d.EnumerateFiles("*.slnx").Any()) return d.FullName;
+    return null;
+}
+
+static string? FindExe(string? root, string relDir, string exeName)
+{
+    if (root is null) return null;
+    string dir = Path.Combine(root, relDir);
+    if (!Directory.Exists(dir)) return null;
+    foreach (string cfg in new[] { "Release", "Debug" })
+    {
+        string probe = Path.Combine(dir, cfg, "net10.0-windows", exeName);
+        if (File.Exists(probe)) return probe;
+    }
+    return null;
+}

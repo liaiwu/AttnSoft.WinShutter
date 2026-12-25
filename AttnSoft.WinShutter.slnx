@@ -9,5 +9,6 @@
     <Project Path="test/ThreadTarget/ThreadTarget.csproj" />
     <Project Path="test/CtlTarget/CtlTarget.csproj" />
     <Project Path="test/FieldProbe/FieldProbe.csproj" />
+    <Project Path="test/SameCheck/SameCheck.csproj" />
   </Folder>
 </Solution>

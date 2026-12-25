@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>SameCheck</AssemblyName>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+
+  <!--
+    两前端同构检查：同一组参数分别喂 CLI 与 MCP，把结果 JSON 展平成键路径，比并集差集。
+    刻意不引用 WinShutter.Core——它检查的是"两个前端交出去的东西一样不一样"，
+    引用了 Core 就等于让被检方参与自己的判定（CaptureJson 一改，两边一起跟着对，检查失效）。
+  -->
+
+</Project>
