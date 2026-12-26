@@ -28,7 +28,9 @@ WinShutter is explicitly **not a debugger**: ClrMD is a *diagnostic*, not a debu
 | Referrer chains | ClrMD GC-root walk (`--referrers`) | which GC root — through which field / array element — is still holding an object alive; the only way to tell "closed but retained" from "garbage awaiting collection" |
 | Dump | `--dump <dmp>` | the same process inspection offline, from a saved crash dump |
 
-Dual-bitness: ships **x86 and x64** builds, because a .NET inspector must match the target's bitness — an x64 reader cannot inspect an x86 process.
+Dual-bitness: ships **x86 and x64** builds, because a .NET inspector must match the target's bitness — an x64 reader cannot inspect an x86 process. One command lays out the whole set: `tools\publish-both.cmd` produces `publish\` containing a bitness launcher (`WinShutter.exe`) plus the two self-contained builds in `x86\` and `x64\`. The launcher only asks what bitness the target is, then forwards arguments and output **unchanged**, so there is one name to remember on site. When it cannot tell (`--help`, same-name ambiguity, a dump without `--arch`) it picks the x64 build — "I won't guess" always comes from the engine, never from the launcher.
+
+The engine also targets **net48** (dual `net10.0-windows` and `net48`): a machine that only has .NET Framework 4.8 — which Windows ships — needs no runtime install, and UIA comes from the copy already in the GAC.
 
 ## Architecture
 
@@ -36,9 +38,10 @@ Dual-bitness: ships **x86 and x64** builds, because a .NET inspector must match 
 WinShutter.Core   read-only engine (ClrMD + Win32 + UIA) — library; no stdout, no arg parsing
 WinShutter.Cli    thin console front-end: parse args → Core → JSON on stdout, log on stderr
 WinShutter.Mcp    stdio MCP server over the same Core — expose inspection as named tools
+WinShutter.Launcher  bitness launcher (net48): ask once which bitness the target is, then start x86\ or x64\ — output is copied byte for byte
 ```
 
-Both front-ends share `WinShutter.Core` and one stable JSON contract. `stdout` is reserved for machine output (result JSON / MCP frames); all diagnostics go to `stderr` — never mixed. Distribution is via self-contained single-file publish (no separate runtime install needed); NativeAOT is intentionally **not** a goal because ClrMD and the WPF UIA client are reflection/COM-based and do not support it.
+All four share `WinShutter.Core` and one stable JSON contract. `stdout` is reserved for machine output (result JSON / MCP frames); all diagnostics go to `stderr` — never mixed. Distribution is a self-contained **folder**, not a single file — single-file publishing isn't known to break, but ClrMD's dac (native) lookup after extraction into a temp directory has never been verified here, so folders it is. NativeAOT is intentionally **not** a goal because ClrMD and the WPF UIA client are reflection/COM-based and do not support it.
 
 ## Quick start
 
@@ -50,7 +53,7 @@ dotnet build -c Release
 # snapshot a live process (result JSON on stdout, log on stderr)
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --ui --uia
 
-# or locate the live target by process name (no .exe needed; ambiguous matches are first narrowed to .NET processes, then refused requiring --pid)
+# or locate the live target by process name (no .exe needed; ambiguous matches are narrowed first by "is it a .NET process", then by "does it have a visible main window"; still ambiguous → refused, use --pid)
 dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
 
 # offline from a dump
@@ -114,7 +117,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > only an absent field means "we couldn't read the text slot". Invariant: nodes across all trees \+ unowned
 > \+ internal roots == total `TreeNode`s seen.
 
-> Two common walls: **bitness** — an x86 target needs an x86 build (`dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained`); `--list` tells you which one you're facing. **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.
+> Two common walls: **bitness** — an x86 target needs an x86 build; `tools\publish-both.cmd` lays out `publish\` and its launcher picks the right build for you, so this wall disappears (`--list` still tells you which one you're facing). **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.
 
 > A snapshot briefly suspends the target (tens to a few hundred ms). Treat inspecting a production process as a deliberate act.
 

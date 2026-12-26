@@ -28,17 +28,20 @@ WinShutter 明确**不是调试器**：ClrMD 是*诊断* API，不是调试 API�
 | 引用链 | ClrMD 的 GC 根遍历（`--referrers`） | 某类对象到底被**哪个根、经哪些字段/数组元素**挂住——判"关了却放不走"是持有还是等回收，只能靠它 |
 | 转储 | `--dump <dmp>` | 同一套进程透视，离线从保存下来的崩溃转储读 |
 
-双位数：发布 **x86 与 x64** 两份产物，因为透视 .NET 进程的工具位数必须与目标一致——x64 读不了 x86 进程。
+双位数：发布 **x86 与 x64** 两份产物，因为透视 .NET 进程的工具位数必须与目标一致——x64 读不了 x86 进程。一条命令摆好整套：`tools\publish-both.cmd` 出 `publish\`，里面是位数 launcher（`WinShutter.exe`）加 `x86\`、`x64\` 两份自包含产物；launcher 只看目标进程是 32 位还是 64 位，然后**原样转发**参数与输出，所以现场只记一个名字。判不出位数（`--help`、同名多实例、dump 没给 `--arch`）一律走 x64 那份，"我不认"这句话始终由真正干活的引擎说。
+
+引擎另有 **net48** 一档（`net10.0-windows` 与 `net48` 双目标）：现场机器装的是 .NET Framework 4.8（随 Windows 就有），丢一份过去不用先装运行时，UIA 客户端也直接用系统里那份。
 
 ## 架构
 
 ```
-WinShutter.Core   只读引擎（ClrMD + Win32 + UIA）—— 类库；不写 stdout、不解析参数
-WinShutter.Cli    薄壳控制台前端：解析参数 → 调 Core → JSON 走 stdout，日志走 stderr
+WinShutter.Core   只读引擎（ClrMD + Win32 + UIA）—— 类库；不写 stdout、不解析参数。双目标：net10.0-windows 与 net48
+WinShutter.Cli    薄壳控制台前端：解析参数 → 调 Core → JSON 走 stdout，日志走 stderr（同样双目标）
 WinShutter.Mcp    架在同一份 Core 上的 stdio MCP server —— 把透视能力暴露成具名工具
+WinShutter.Launcher 位数 launcher（net48）：问一次目标位数 → 转发起 x86\ 或 x64\ 那一份，输出字节直拷
 ```
 
-两个前端共用 `WinShutter.Core` 和同一份稳定的 JSON 契约。`stdout` 只留给机器输出（结果 JSON / MCP 帧），诊断信息一律走 `stderr`，**绝不混**。发布方式是 self-contained 单文件发布（不需要另装运行时）；NativeAOT 刻意**不是**目标，因为 ClrMD 与 WPF 的 UIA 客户端都依赖反射和 COM，不支持 AOT。
+四个工程共用 `WinShutter.Core` 和同一份稳定的 JSON 契约。`stdout` 只留给机器输出（结果 JSON / MCP 帧），诊断信息一律走 `stderr`，**绝不混**。发布是 self-contained 的**目录**产物（不需要另装运行时）——单文件不是不能用，而是 ClrMD 找 dac（native）那条路在解开到临时目录之后还没验过，所以先按目录发；NativeAOT 刻意**不是**目标，因为 ClrMD 与 WPF 的 UIA 客户端都依赖反射和 COM，不支持 AOT。
 
 ## 快速开始
 
@@ -50,7 +53,7 @@ dotnet build -c Release
 # 透视一个活进程（结果 JSON 走 stdout，日志走 stderr）
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --ui --uia
 
-# 按进程名找活目标（可不带 .exe；同名多实例时先按是否 .NET 进程过滤，仍不唯一就报错要求改用 --pid）
+# 按进程名找活目标（可不带 .exe；同名多实例时先按"是否 .NET 进程"、再按"有无可见主窗"各筛一层，仍不唯一就报错要求改用 --pid）
 dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
 
 # 离线，从崩溃转储读
@@ -97,7 +100,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > 每棵树给顶层节点数、堆上已物化节点数与节点文本。⚠ 已物化数是**下限**——`VirtualMode` 与没 Databind 的绑定层压根没有节点实例；
 > 「确实没有节点」是空集合，「text 这一档没认出来」才是字段缺席。判据：各棵树的节点数 ＋ 没归上的 ＋ 内部虚拟根 ＝ 扫到的节点总数。`_meta.values.fields` 则回显每个字段档实际用的名字，找过而没命中的标 `(未命中)`。
 
-> 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64，x86 目标要 `dotnet publish src/WinShutter.Cli -c Release -r win-x86 --self-contained` 出一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
+> 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64；跑 `tools\publish-both.cmd` 出 `publish\` 那一套就绕开了这堵墙——里面的位数 launcher 按目标位数自己挑那一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
 
 > 快照会短暂挂起目标（几十到几百毫秒）。把透视生产进程当成一个需要刻意为之的动作。
 
