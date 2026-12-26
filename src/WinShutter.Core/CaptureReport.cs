@@ -258,7 +258,17 @@ public sealed class TreeViewInfo
     /// 未物化的绑定层与 <c>VirtualMode</c> 下的子节点压根没有 <c>TreeNode</c> 实例（虚拟模式只有
     /// <c>VirtualTreeNode</c>），所以"这里比界面上的少"是设计，不是漏读。</summary>
     public int NodesOnHeap { get; set; }
-    /// <summary>节点显示文本，按 Ordinal 排死（只为两发可比对，<b>不代表界面上的先后</b>——那是几何与展开顺序）。
+    /// <summary>这棵树名下<b>按 CLR 类型全名</b>数的节点对象条数（key=类型全名，value=条数，按 Ordinal 排死）。
+    /// 含内部虚拟根那一条，也含界面上没铺开的子节点——它回答的是"<b>这批对象是谁</b>"，不是"界面上有几个"。
+    /// 加它只有一个理由（2026-12-26 现场）：同一棵树下同时挂着 3676 个空文本的普通 <c>TreeNode</c> 与 3656 个
+    /// <b>有文本的派生节点</b>，两批<b>只差 1 条</b>，光看 <see cref="NodesOnHeap"/> 与文本发现不了漏了整套——
+    /// 而这一格一眼就能看出"归进来的不是同一批"。整个字段缺席＝这棵树一个节点都没归上（原因见 <see cref="Note"/>）。
+    /// todo(claude): 这一格<b>没有上限</b>——一棵树下类型很多时它会跟着长（现网 8 类，暂时不设闸）；
+    /// 真要截就照 <c>MaxTreeViews</c> 那套"收齐→排序→再截"办，别在计数中途截。</summary>
+    public SortedDictionary<string, int>? NodeTypes { get; set; }
+    /// <summary>节点显示文本。排序是<b>空文本最后 → Ordinal → 地址兜底</b>（只为两发可比对，
+    /// <b>不代表界面上的先后</b>——那是几何与展开顺序）。空文本刻意排后面：否则条数上限的名额会被
+    /// "确实没有文本"的那批占满，界面上明明挂着名字的一整批被截在名额之外（2026-12-26 现场就是这么误读的）。
     /// <b>工具不掩码</b>（用户 2026-12-25 定：报）——
     /// 界面上那棵树里可能就是服务器名与库名，红线在"写进文件／工单"那一刻由使用者摘。
     /// <b>空串＝这个节点确实没有文本</b>（WinForms 的 <c>TreeNode.Text</c> 就这么回），不是没读到；
@@ -340,6 +350,13 @@ public sealed class ValuesMeta
     /// <summary>堆上的顶层窗体清单（按类型、句柄排序）。同一类型出现多次是"关掉后仍在堆上"的线索。
     /// 空集合＝这进程堆上没有顶层窗体；整个 _meta.values 缺席才是"没跑值层"。</summary>
     public List<FormInfo> Forms { get; set; } = [];
+    /// <summary><see cref="Forms"/> 里<b>没有原生句柄</b>的那几个的数量（<c>Hwnd==0</c>）。
+    /// 这一档从前只能人工数报出的清单，"关窗不释放"每查一次都要重数一遍，所以落成计数。
+    /// ⚠ 它<b>按全量算、不受 <c>MaxForms</c> 截断影响</b>：清单只报 60 条时这里仍可能是 69，两个数不该互相对。
+    /// ⚠ 语义只到"此刻没有原生句柄"——<b>关掉后 Dispose 销毁了句柄</b>与<b>这个 Form 从没 Show 过</b>在堆上区分不了
+    /// （<c>IsDisposed</c> 埋在 state/BitVector32 里、位值随版本变，已定死不读），所以这个数<b>不等于"泄漏了几个窗体"</b>。
+    /// 要坐实"关了没走掉"，还得配 <c>--referrers</c> 看它挂在哪个根上。</summary>
+    public int ClosedButAliveTopForms { get; set; }
     /// <summary>出现多于一次的顶层窗体类型，一条一句。只是计数事实，不是"泄漏"结论。</summary>
     public List<string> RepeatedForms { get; set; } = [];
     public List<string> Truncated { get; set; } = [];

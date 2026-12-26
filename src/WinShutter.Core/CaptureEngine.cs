@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Microsoft.Diagnostics.Runtime;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -17,15 +16,17 @@ public static class CaptureEngine
     public static CaptureReport Capture(CaptureOptions o)
     {
         if (o.Pid < 0) throw new ArgumentException("Pid 必须为正整数");
-        string? procName = string.IsNullOrWhiteSpace(o.ProcessName) ? null : o.ProcessName.Trim();
+        // 这里的 ! 不是敷衍：4.8 的引用程序集没给 IsNullOrWhiteSpace/IsNullOrEmpty 标 NotNullWhen，
+        // 那一档的流程分析证不出"非空"，不加就多出两条只有 net48 会报的 CS8602/CS8603。
+        string? procName = string.IsNullOrWhiteSpace(o.ProcessName) ? null : o.ProcessName!.Trim();
         int sources = (o.Pid > 0 ? 1 : 0) + (procName is not null ? 1 : 0) + (o.DumpPath is not null ? 1 : 0);
         if (sources == 0) throw new ArgumentException("必须给 Pid、ProcessName 或 DumpPath 之一");
         if (sources > 1) throw new ArgumentException("Pid、ProcessName、DumpPath 三选一，不能同时给");
         if (o.Arch is not null && o.Arch is not ("x86" or "x64"))
             throw new ArgumentException($"Arch 只能是 x86 或 x64，收到 {o.Arch}");
 
-        string runId = string.IsNullOrEmpty(o.RunId) ? Guid.NewGuid().ToString("N")[..8] : o.RunId;
-        Log.Information("WinShutter {Mode} 启动 run={RunId} 工具={Tool}",
+        string runId = string.IsNullOrEmpty(o.RunId) ? Guid.NewGuid().ToString("N").Substring(0, 8) : o.RunId;
+        Trace.Info(Trace.Core, "WinShutter {Mode} 启动 run={RunId} 工具={Tool}",
             o.DumpPath is not null ? "dump" : o.Attach ? "attach" : "snapshot", runId,
             Environment.Is64BitProcess ? "x64" : "x86");
 
@@ -44,7 +45,7 @@ public static class CaptureEngine
                 TargetPtr = Win32Ui.ResolveTargetPtr(o),
                 Meta = new CaptureMeta { RunId = runId, Dac = o.DacPath ?? "auto" },
             };
-            Log.Information("目标 {Name} pid={Pid} 位数 工具={Tool}/目标={Target} 匹配={Match}",
+            Trace.Info(Trace.Core, "目标 {Name} pid={Pid} 位数 工具={Tool}/目标={Target} 匹配={Match}",
                 r.ProcessName, r.ProcessId, r.ToolBitness, r.TargetBitness, r.ArchitectureMatch?.ToString() ?? "unknown");
 
             // 位数这道闸在建 DataTarget 之前判：不匹配时 ClrMD 连读都起不来（抛 Mismatched architecture），
@@ -55,18 +56,16 @@ public static class CaptureEngine
                 string m = $"位数不匹配：目标 {r.TargetBitness}、本工具 {r.ToolBitness}。ClrMD 要同位数才读得了托管层 → " +
                            $"用 dotnet publish -r win-{(r.TargetPtr == 8 ? "x64" : "x86")} --self-contained 出一份对应位数的产物再起一个。" +
                            "本次只跳过了线程/栈与值层，句柄数与控件树照常输出。";
-                Log.Warning(m);
-                r.Warnings.Add(m);
-                r.Meta.Unread.Add("clr.threads");
-                if (o.Values) r.Meta.Unread.AddRange(["values.editors", "values.tables"]);   // 值层也属托管那层，一起跳过就一起认
-                if (!string.IsNullOrWhiteSpace(o.ReferrersOf)) r.Meta.Unread.Add("referrers");   // 同理：没跑就得说没跑
+                Trace.Warn(r.Warnings, Trace.Core, m);
+                Trace.Unread(r, Trace.Core, "clr.threads");
+                if (o.Values) Trace.Unread(r, Trace.Core, "values.editors", "values.tables");   // 值层也属托管那层，一起跳过就一起认
+                if (!string.IsNullOrWhiteSpace(o.ReferrersOf)) Trace.Unread(r, Trace.Core, "referrers");   // 同理：没跑就得说没跑
                 return Finalize(r, o, swAll);
             }
             if (o.DumpPath is not null && r.TargetPtr == 0)
             {
                 string m = "未能确定目标位数：dump 场景请用 --arch 指定，否则 ClrMD 可能加载错 dac。";
-                Log.Warning(m);
-                r.Warnings.Add(m);
+                Trace.Warn(r.Warnings, Trace.Core, m);
             }
 
             dt = o.DumpPath is not null
@@ -80,11 +79,10 @@ public static class CaptureEngine
             if (dt.ClrVersions.Length == 0)
             {
                 string m = "进程内未发现 CLR 运行时：可能不是托管进程，或目标刚启动、运行时尚未加载。";
-                Log.Warning(m);
-                r.Warnings.Add(m);
-                r.Meta.Unread.Add("clr.threads");   // 四态：线程/栈这次没读到
-                if (o.Values) r.Meta.Unread.AddRange(["values.editors", "values.tables"]);
-                if (!string.IsNullOrWhiteSpace(o.ReferrersOf)) r.Meta.Unread.Add("referrers");
+                Trace.Warn(r.Warnings, Trace.Core, m);
+                Trace.Unread(r, Trace.Core, "clr.threads");   // 四态：线程/栈这次没读到
+                if (o.Values) Trace.Unread(r, Trace.Core, "values.editors", "values.tables");
+                if (!string.IsNullOrWhiteSpace(o.ReferrersOf)) Trace.Unread(r, Trace.Core, "referrers");
                 return Finalize(r, o, swAll);
             }
 
@@ -96,7 +94,7 @@ public static class CaptureEngine
             // 读取档：快照/线程这层不读私有字段，真正的 Framework/Core 分档在值层（网格/编辑器子路径）；
             // 这里先如实记 Flavor 与"本次未用到字段档"，值层落地时把选中的 profile 填进来。
             r.Meta.ReadProfile = first.Flavor == ClrFlavor.Desktop ? "Framework" : "Core";
-            Log.Information("runtime {Flavor} {Ver} → 读取档 {Profile}（dac={Dac}）",
+            Trace.Info(Trace.Core, "runtime {Flavor} {Ver} → 读取档 {Profile}（dac={Dac}）",
                 first.Flavor, first.Version, r.Meta.ReadProfile, o.DacPath ?? "auto");
 
             using ClrRuntime rt = o.DacPath is null
@@ -159,15 +157,14 @@ public static class CaptureEngine
             {
                 string m = "部分线程的 LockCount 取不出（ClrMD 给了 -1 哨兵），这些线程的输出里没有 LockCount 字段，别当成 0。" +
                            (o.Attach ? " 另注意：attach 模式没停住目标，即使取到锁计数也高度不一致。" : "");
-                Log.Warning(m);
-                r.Warnings.Add(m);
-                r.Meta.Unread.Add("clr.lockCount");
+                Trace.Warn(r.Warnings, Trace.Core, m);
+                Trace.Unread(r, Trace.Core, "clr.lockCount");
             }
 
-            r.Warnings.Add($"活线程 {r.Threads.Count} 个、{r.Threads.Sum(t => t.Stack.Count)} 帧；" +
+            Trace.Warn(r.Warnings, Trace.Core, $"活线程 {r.Threads.Count} 个、{r.Threads.Sum(t => t.Stack.Count)} 帧；" +
                            $"另有 {r.DeadThreadRecords} 条未启动/已死线程记录已跳过；" +
                            "栈按 ClrMD 报告顺序（栈顶在前），未过滤 runtime 内部帧。");
-            Log.Information("线程 活={Live} 帧={Frames} 已死记录跳过={Dead}",
+            Trace.Info(Trace.Core, "线程 活={Live} 帧={Frames} 已死记录跳过={Dead}",
                 r.Threads.Count, r.Threads.Sum(t => t.Stack.Count), r.DeadThreadRecords);
 
             // 值层跟线程用同一份快照，所以不额外挂起目标；放在线程之后是因为它只读堆、不动栈。
@@ -176,8 +173,7 @@ public static class CaptureEngine
                 if (o.Attach)
                 {
                     string m = "attach 模式没停住目标：值层读到的编辑器值与表格行可能前后不是同一刻，别拿来做逐格对账。";
-                    Log.Warning(m);
-                    r.Warnings.Add(m);
+                    Trace.Warn(r.Warnings, Trace.Core, m);
                 }
                 Stopwatch s = Stopwatch.StartNew();
                 ValueReader.Collect(rt, o, r);
@@ -191,8 +187,7 @@ public static class CaptureEngine
                 {
                     string m = "attach 模式没停住目标：引用链的边可能在走的过程中被改写过，认不出来的边会带 edgeNote，" +
                                "别把「这条边没认出来」读成「这里没有引用」。";
-                    Log.Warning(m);
-                    r.Warnings.Add(m);
+                    Trace.Warn(r.Warnings, Trace.Core, m);
                 }
                 ReferrerFinder.Collect(rt, o, r);
             }
@@ -201,22 +196,22 @@ public static class CaptureEngine
         catch (TargetLookupException e)
         {
             // 目标定位失败是操作者可修正的（改名/改 pid），只给一句话；不记 Fatal、不甩堆栈与本机路径。
-            Log.Error("WinShutter 失败: {Message}", e.Message);
+            Trace.Error(Trace.Core, "WinShutter 失败: {Message}", e.Message);
             throw;
         }
         catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 5)   // ERROR_ACCESS_DENIED
         {
             // 目标以更高完整性级别运行（管理员）。这是换台 shell 就能解决的事，不是崩溃：
             // 堆栈里既没有原因也没有出路，而且会把开发机绝对路径带到使用者机器上。
-            Log.Error("打开目标进程被拒（Win32 错误 5＝拒绝访问）：目标多半以管理员身份运行，而本工具不是 → " +
+            Trace.Error(Trace.Core, "打开目标进程被拒（Win32 错误 5＝拒绝访问）：目标多半以管理员身份运行，而本工具不是 → " +
                       "用管理员身份再起一个；先用 --list 看目标位数，x86 目标要 win-x86 那份产物。");
             throw;
         }
         catch (Exception e)
         {
-            Log.Fatal(e, "WinShutter 失败: {Type}", e.GetType().Name);
+            Trace.Fatal(Trace.Core, e, "WinShutter 失败: {Type}", e.GetType().Name);
             if (e.Message.Contains("dac", StringComparison.OrdinalIgnoreCase))
-                Log.Warning(
+                Trace.Warn(Trace.Core, 
                     "ClrMD 需要与目标版本匹配的 dac。Framework 4.x 本机通常有 " +
                     @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscordacwks.dll（x86 目标用 Framework\ 目录下的那份）；" +
                     "内网机器无外网时可预置该文件——ClrMD 默认会去微软公共符号服务器找 dac。");
@@ -247,7 +242,7 @@ public static class CaptureEngine
         if (r.Meta.Values is not null)
         {
             if (r.UiA is not null) PathPairing.Annotate(r);
-            else r.Meta.Unread.Add("values.pathCheck");   // 没跑 --uia：回溯路径给不出来，明标
+            else Trace.Unread(r, Trace.Core, "values.pathCheck");   // 没跑 --uia：回溯路径给不出来，明标
         }
 
         if (o.Ui && r.Ui is not null) r.Meta.UiNodes = r.Ui.Sum(n => 1 + CountUi(n));
@@ -267,11 +262,11 @@ public static class CaptureEngine
 
 
     /// <summary>按进程名解析到 pid 并回填 <see cref="CaptureOptions.Pid"/>。目标必须在改名/改 pid 前可确定：
-    /// 0 个找不到；同名多个先按是否加载了 .NET 运行时过滤（coreclr/clr/mscorwks/mscoree），过滤后仍不唯一就拒绝——
-    /// 猜错了就是读错进程，让对方用 pid 指定。</summary>
+    /// 0 个找不到；同名多个先按是否加载了 .NET 运行时过滤（coreclr/clr/mscorwks/mscoree），剩多个再按有无可见主窗筛一层，
+    /// 两层筛完仍不唯一就拒绝——猜错了就是读错进程，让对方用 pid 指定。</summary>
     private static void ResolveProcessName(string procName, CaptureOptions o)
     {
-        string name = procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? procName[..^4] : procName;
+        string name = procName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? procName.Substring(0, procName.Length - 4) : procName;
         Process[] ps = Process.GetProcessesByName(name);
         try
         {
@@ -280,7 +275,7 @@ public static class CaptureEngine
             if (ps.Length == 1)
             {
                 o.Pid = ps[0].Id;
-                Log.Information("按进程名 {Name} 解析到 pid={Pid}", name, o.Pid);
+                Trace.Info(Trace.Target, "按进程名 {Name} 解析到 pid={Pid}", name, o.Pid);
                 return;
             }
 
@@ -300,7 +295,19 @@ public static class CaptureEngine
             if (managed.Count == 1 && unknown.Count == 0)
             {
                 o.Pid = managed[0].Id;
-                Log.Information("同名进程 {Total} 个，按 .NET 运行时过滤后唯一：{Name} → pid={Pid}", ps.Length, name, o.Pid);
+                Trace.Info(Trace.Target, "同名进程 {Total} 个，按 .NET 运行时过滤后唯一：{Name} → pid={Pid}", ps.Length, name, o.Pid);
+                return;
+            }
+
+            // 第二层筛：CLR 那一层筛完还剩多个时，"有没有可见主窗"再筛一层——界面上正在用的那个通常有窗，
+            // 干扰项多是残留的空壳/隐藏进程或同名的本机工具。只用系统侧 MainWindowHandle（它自己就是
+            // "枚举线程找一个可见顶层窗"），读不到窗只当"没窗"，不当"确认这是废进程"，所以仍要求 unknown 为空。
+            List<int> visiblePids = [.. managed.Where(p => { try { return p.MainWindowHandle != IntPtr.Zero; } catch { return false; } }).Select(p => p.Id)];
+            if (visiblePids.Count == 1 && unknown.Count == 0)
+            {
+                o.Pid = visiblePids[0];
+                Trace.Info(Trace.Target, "同名进程 {Total} 个，按 .NET 运行时过滤剩 {Managed} 个，再按有无可见主窗筛后唯一：{Name} → pid={Pid}（其余 {NoWindow} 个无可见主窗）",
+                    ps.Length, managed.Count, name, o.Pid, managed.Count - 1);
                 return;
             }
 
@@ -312,8 +319,11 @@ public static class CaptureEngine
 
             string managedPids = string.Join(", ", managed.Select(p => p.Id));
             string unknownNote = unknown.Count > 0 ? $"；另有 {unknown.Count} 个无法读取模块" : "";
+            // 把第二层筛的结果摊进报错：筛不出唯一时，"哪几个有窗"就是对方挑 pid 所需的最后一层信息。
+            string windowNote = visiblePids.Count == 0 ? "均无可见主窗"
+                : $"有可见主窗的 {visiblePids.Count} 个（pid: {string.Join(", ", visiblePids)}）";
             throw new TargetLookupException(
-                $"找到 {managed.Count} 个名为 '{name}' 的 .NET 进程（pid: {managedPids}{unknownNote}；同名共 {ps.Length} 个），同名多实例不猜，请改用 pid 指定");
+                $"找到 {managed.Count} 个名为 '{name}' 的 .NET 进程（pid: {managedPids}，{windowNote}{unknownNote}；同名共 {ps.Length} 个），同名多实例不猜，请改用 pid 指定");
         }
         finally
         {

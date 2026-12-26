@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- launcher 必须比工具更"随机器"：现场那台机器可能既没有 .NET 运行时、也不知道该跑哪一份，
+         所以它自己走 net48（4.8 随 Windows 装好），位数上取默认 AnyCPU（64 位系统上就是 x64，
+         而问别的进程位数这件事本身就与自身位数无关）。 -->
+    <TargetFramework>net48</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>AttnSoft.WinShutter.Launcher</RootNamespace>
+    <!-- 与两份产物同名：摆出来是 publish\WinShutter.exe，被它转发的是 publish\x86\WinShutter.exe
+         与 publish\x64\WinShutter.exe。同名是刻意的——现场只该记住一个名字。 -->
+    <AssemblyName>WinShutter</AssemblyName>
+  </PropertyGroup>
+
+  <!-- 不引用 Core：launcher 只做"问位数 ＋ 转发"，把引擎拖进来只会让它也跟着位数走。 -->
+
+</Project>

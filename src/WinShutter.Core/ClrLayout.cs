@@ -1,6 +1,5 @@
 using System.Globalization;
 using Microsoft.Diagnostics.Runtime;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -234,6 +233,37 @@ internal sealed class ClrLayout
         return hit;
     }
 
+    /// <summary>同 <see cref="Find"/>，但**只接受声明类型那一层**的命中——基类链照走，中间层一律不算。
+    ///
+    /// 为什么要有这一份（2026-12-26 现场实证）：派生类可以自己再声明一个<b>同名字段</b>，把基类那个遮掉。
+    /// 现网那棵树就在 TreeView 的派生类里有一个私有 <c>root</c>，指向它自己的顶层节点，
+    /// 而 <c>System.Windows.Forms.TreeView</c> 在 4.8 里的隐藏根<b>也叫</c> <c>root</c>（modern 叫 <c>_root</c>）——
+    /// "先派生后基类、命中即返回"于是拿到的是应用的 root，后果三处全静默：真顶层被当内部虚拟根扣掉
+    /// （<c>treeNodesInternal</c> 多 1）、顶层数成"真顶层的孩子"那一层、文本里少了最上面那条。
+    /// 字段名回显照样显示"命中"，因为确实命中了一个同名字段——**这就是"字段名对≠语义对"的又一个现场**。
+    /// 树那四个槽位（root／owner／parent／text）都走这一份，锁定 BCL 声明层。</summary>
+    public ClrInstanceField? FindDeclaredOn(Slot slot, ClrType? t, string declaringTypeFull)
+    {
+        if (t is null) return null;
+        _looked.Add(slot);
+        string key = (t.Name ?? "?") + "|" + slot + "@" + declaringTypeFull;
+        if (_fields.TryGetValue(key, out ClrInstanceField? cached)) return cached;
+
+        ClrInstanceField? hit = null;
+        for (ClrType? b = t; b is not null; b = b.BaseType)
+        {
+            if (b.Name != declaringTypeFull) continue;
+            List<ClrInstanceField> fs;
+            try { fs = [.. b.Fields]; } catch { break; }   // 声明层读不出就当没认出来，绝不退去拿派生层的同名字段
+            foreach (string n in Names[slot])
+                if (fs.FirstOrDefault(f => f.Name == n) is ClrInstanceField h) { hit = h; break; }
+            break;
+        }
+        _fields[key] = hit;
+        if (hit is not null) AddHit(Key(slot), hit.Name ?? "?");
+        return hit;
+    }
+
     /// <summary>某类型（含基类链）的真实实例字段名——字段找不到时用它把现场摊出来，一次看清，不靠猜第二轮。</summary>
     public static string FieldNames(ClrType? t, int cap = 40)
     {
@@ -330,7 +360,7 @@ internal sealed class ClrLayout
         }
         if (sawCandidate && zeroCandidate is not null) AddHit("handleinwrap", zeroCandidate);
         if (!sawCandidate && _warned.Add("hwndlayout"))
-            Log.Warning("{WrapType} 的 {Wrap} 包装对象里找不到句柄字段，它的真实字段：{Fields}",
+            Trace.Warn(Trace.Clr, "{WrapType} 的 {Wrap} 包装对象里找不到句柄字段，它的真实字段：{Fields}",
                 w.Type.Name, winF.Name, FieldNames(w.Type));
         return sawCandidate ? 0 : null;
     }
@@ -443,7 +473,7 @@ internal sealed class ClrLayout
         catch (Exception e)
         {
             if (_warned.Add("cell:" + et?.ElementType))
-                Log.Debug("单元格按 {Type} 读不出：{Err}", et?.ElementType.ToString() ?? "(无元素类型)", e.GetType().Name);
+                Trace.Debug(Trace.Clr, "单元格按 {Type} 读不出：{Err}", et?.ElementType.ToString() ?? "(无元素类型)", e.GetType().Name);
             return (null, "unread");
         }
     }

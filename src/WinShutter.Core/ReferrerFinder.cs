@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Microsoft.Diagnostics.Runtime;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -49,8 +48,7 @@ internal static class ReferrerFinder
             string m = $"类型名 \"{filter}\" 匹配到 {found.Count} 个对象（其中嵌套类型 {rep.NestedSeen} 个、编译器生成的 {rep.CompilerGeneratedSeen} 个），" +
                        $"只追前 {EngineLimits.MaxReferrerTargets} 个——先按 对象本体 → 嵌套 → 编译器生成 排，同档内按地址升序取；" +
                        "所以本体一定先追，被截掉的多半是嵌套类型";
-            rep.Truncated.Add(m);
-            Log.Warning(m);
+            Trace.Warn(rep.Truncated, Trace.Referrer, m);
             found = found.GetRange(0, EngineLimits.MaxReferrerTargets);
         }
 
@@ -70,13 +68,15 @@ internal static class ReferrerFinder
             };
         })];
         Dictionary<ulong, ReferrerTarget> byAddr = [];
-        foreach ((ClrObject t, ReferrerTarget tr) in found.Select(x => x.Obj).Zip(targets)) byAddr[t.Address] = tr;
+        // 用三参 Zip 而不是单参那个：单参返回元组的 Zip 要 net6+，net48 那一档编不过；三参这版从 .NET Framework 4 就有，
+        // 元组靠 4.7.2 起内置的 ValueTuple，两档同一份写法。
+        foreach ((ClrObject t, ReferrerTarget tr) in found.Select(x => x.Obj).Zip(targets, (o, r) => (o, r))) byAddr[t.Address] = tr;
         rep.Targets = targets;
         if (found.Count == 0)
         {
             rep.Notes.Add("这个类型名子串在堆上一个对象都没匹配到——**不等于没有这类对象**，也可能是名字写法不对或那一层已被回收");
             rep.ElapsedMs = sw.ElapsedMilliseconds;
-            Log.Warning("反查引用链：类型名 \"{Filter}\" 没匹配到任何对象", filter);
+            Trace.Warn(Trace.Referrer, "反查引用链：类型名 \"{Filter}\" 没匹配到任何对象", filter);
             return;
         }
 
@@ -104,7 +104,7 @@ internal static class ReferrerFinder
                 }
                 if (addrs.Count == 0) continue;
                 if (hopCut) { hopCutCount++; continue; }   // 超过跳数上限的链不报、但不归到"每条目标链数上限"上
-                ulong lastAddr = addrs[^1];
+                ulong lastAddr = addrs[addrs.Count - 1];
                 if (!byAddr.TryGetValue(lastAddr, out ReferrerTarget? tr)) continue;
 
                 if (tr.Paths.Count >= EngineLimits.MaxReferrerPathsPerTarget)
@@ -124,9 +124,8 @@ internal static class ReferrerFinder
             aborted = true;   // 中途抛异常＝没有走完所有根，rootsSwept 不能是 true
             string m = $"反查引用链中途失败（{e.GetType().Name}: {e.Message}），已经报出的 {rep.PathsReported} 条照报，但**这不等于查完了**";
             rep.Notes.Add(m);
-            Log.Error(m);
-            r.Warnings.Add(m);
-            r.Meta.Unread.Add("referrers");
+            Trace.Error(r.Warnings, Trace.Referrer, m);
+            Trace.Unread(r, Trace.Referrer, "referrers");
         }
 
         // ---- 3) 收尾：把每条目标的"没到"这件事按四态说清楚 ----
@@ -139,9 +138,8 @@ internal static class ReferrerFinder
         {
             string m = $"反查引用链超时（>{EngineLimits.ReferrerTimeoutMs / 1000} s）：枚举到 {rep.PathsEnumerated} 条、只报了 {rep.PathsReported} 条；**没报出来的对象不能当成没有根**";
             rep.Truncated.Add(m);
-            Log.Warning(m);
-            r.Warnings.Add(m);
-            r.Meta.Unread.Add("referrers");
+            Trace.Warn(r.Warnings, Trace.Referrer, m);
+            Trace.Unread(r, Trace.Referrer, "referrers");
         }
         if (allTargetsFull)
             rep.Notes.Add($"每个目标都已取到 {EngineLimits.MaxReferrerPathsPerTarget} 条链，枚举提前停止、没有走完全部 GC 根——" +
@@ -149,15 +147,13 @@ internal static class ReferrerFinder
         if (pathCapHit)
         {
             string m = $"每条目标最多报 {EngineLimits.MaxReferrerPathsPerTarget} 条链（枚举到 {rep.PathsEnumerated} 条、报出 {rep.PathsReported} 条）；一个对象有多条根时，根顺序跨次运行不保证一致，所以被截掉的那部分下次可能换成别的链";
-            rep.Truncated.Add(m);
-            Log.Warning(m);
+            Trace.Warn(rep.Truncated, Trace.Referrer, m);
         }
         if (hopCutCount > 0)
         {
             string m = $"{hopCutCount} 条链超过 {EngineLimits.MaxReferrerChainHops} 跳，未报出（长链多是绕静态/缓存容器的远路，不代表没有更近的根，但这条没验到）";
             rep.Truncated.Add(m);
-            Log.Warning(m);
-            r.Warnings.Add(m);
+            Trace.Warn(r.Warnings, Trace.Referrer, m);
         }
         rep.Notes.Add("链上 edge 是父对象指向子对象的那条边（字段名或数组元素偏移）；edge 缺席＝这条边没认出来，原因在 edgeNote");
         rep.Notes.Add("hops[0].from 是根直接持有的那个对象（根类型见 rootType）；\"根 → 它\"这一跳上游给不出字段名，不算在 hops 里");
@@ -175,7 +171,7 @@ internal static class ReferrerFinder
 
         rep.ElapsedMs = sw.ElapsedMilliseconds;
         int withRoot = targets.Count(t => t.Paths.Count > 0);
-        Log.Information("反查引用链 类型={Filter} 匹配={Seen} 追了={Traced} 枚举链={Enum} 报出链={Rep} 有根的对象={WithRoot} 用时={Ms}ms",
+        Trace.Info(Trace.Referrer, "反查引用链 类型={Filter} 匹配={Seen} 追了={Traced} 枚举链={Enum} 报出链={Rep} 有根的对象={WithRoot} 用时={Ms}ms",
             filter, rep.TargetsSeen, targets.Count, rep.PathsEnumerated, rep.PathsReported, withRoot, rep.ElapsedMs);
     }
 

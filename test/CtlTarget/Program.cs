@@ -167,6 +167,30 @@
 //       「三方表」被两个控件指向 ⇒ 两条 owners 但**同一个键**（键跟谁指向它无关）；
 //       `--gates` 那一发上 `A_宽表` 的键末尾带 `+`（列被 MaxColumns 截过，那种键不能当完整列名的键用）。
 //       刻意不用 `string.GetHashCode()`：后者按进程随机化，两发之间、CLI 与 MCP 之间就飘。
+//     ⑫ 窗体账 `_meta.values.closedButAliveTopForms`（2026-12-26 加；net10 与 net48 两份产物各打一发，数字一致）：
+//       默认靶 `forms` 恰 **5** 条、这一档 **4**：两个速查弹窗（`Show()` 后 `Close()`）＋ `GhostHeldForm` ＋
+//         `GhostFreeForm` 都没有句柄，主窗 `对照窗体` 句柄非 0，所以不进这一档。
+//       ⑨ 那个 `--hidden` 实例上 `forms` 6 条而这一档**仍是 4**——`Visible=false` 只藏不销毁，句柄还在，
+//         所以这一档数的是"没有原生句柄"，不是"看不见"。这两个数别拿来互推。
+//       `--many-forms 65` 那一发上 `forms` 只报 60 条，而这一档报 **69**：它**在截断之前按全量数**
+//         （70 个顶层窗体里只有主窗带句柄），跟"报出几条"无关 ⇒ 拿 60 去核 69 一定是错的读法。
+//       ⚠ 语义只到"此刻没有句柄"：**关掉后 Dispose 掉了** 与 **这个 Form 从没 Show 过** 在堆上分不出
+//         （`IsDisposed` 埋在 state/BitVector32 里、位值随版本变，已定死不读），所以它**不等于"泄漏了几个窗体"**；
+//         要坐实"关了没走掉"得配下面那段 `--referrers` 看它挂在哪个根上。
+//     ⑬ `CtlTarget.exe --custom-tree`（2026-12-26）——现网暴露的三种树错位，默认关着，
+//       **不动 33/14/16 与 8/1/2 那两套基线**。期望（2026-12-26 实测）：
+//         `DbxTreeA`（派生节点类名不含 "TreeNode" ＋ 树自己遮蔽 `root`）：`nodesOnHeap 3`／
+//           `topLevelNodes 1`／`texts ["数据库连接","表","视图"]`。
+//           ⚠ **这一形改前实测是 `0 / 0 / []` 而 `note` 缺席**——一棵画得出来的树被安静报成空树，
+//           而 `texts: []` 正是四态里"这棵树确实没有节点"那一格，被拿来冒充"我没看见"。
+//           这一形存在的理由就一句话：**报 0 不等于没有**。
+//         `DbxTreeB`（节点类名含 "TreeNode"、同样遮蔽 `root`）：`3 / 1 / 3`，改前后一样。
+//           它是对照组——证明 `ClrLayout.FindDeclaredOn`（只在声明类型那一层取字段）没把本来对的那档碰坏。
+//         `DbxTreeC`（**一棵树上混两批、条数刻意接近**：2 个普通 `TreeNode` ＋ 3 个类名不含 TreeNode 的派生节点）：
+//           `nodesOnHeap 5 / topLevelNodes 5`，`nodeTypes {"System.Windows.Forms.TreeNode":3（含虚拟根）,
+//           "DbxNodeTable":2,"DbxNodeView":1}`。这形专治"漏了整套还撞数"：真节点 5 条、漏读只报 1 条，
+//           光看 `nodesOnHeap` 差得看不出来——`nodeTypes` 是当场揭穿它的唯一入口。
+//       三棵树的 `nodeTypes` 都必须在场；**整个字段缺席只有一种意思：这棵树一个节点都没归上**（那种情况 `note` 会说原因）。
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -590,6 +614,46 @@ if (args.Length > 0 && args[0] == "--gates")
     roots.Add(gateHold);
 }
 
+// ---- 可选：`--custom-tree` 复刻 2026-12-26 现网暴露的树错位，**三个变量分开造**（默认关着，不动基线）----
+// 形状 A：派生节点类的**全名里没有 "TreeNode" 这一串**。值层分组从前第一道是 tn.Contains("TreeNode")
+//         ⇒ 整棵树的真节点一条都进不来（现网正中这一类：类名本身不含 TreeNode，只有命名空间那段是 TreeView）。
+// 形状 B：节点类名里**有** "TreeNode"（能被数到），但 TreeView 的派生类自己再声明一个私有 root 字段，
+//         遮蔽 System.Windows.Forms.TreeView.root（4.8 里基类那个也叫 root、modern 叫 _root——同名才咬得住）。
+// 形状 C：一棵树上**混两批、条数刻意接近**（2 个普通 TreeNode ＋ 3 个类名不含 TreeNode 的派生节点）：
+//         漏读时两边的数只差一两条，光看 nodesOnHeap 根本看不出漏了整套——只有 nodeTypes 那格能揭穿。
+// A/B 结构一模一样（1 个顶层 + 2 个子节点），差别只在类名 ⇒ 数字差到哪一格就是那一道筛干的。
+if (args.Length > 0 && args[0] == "--custom-tree")
+{
+    DbxTreeA treeA = new() { Name = "dbxTreeA" };
+    DbxNodeRoot rootA = new("数据库连接");
+    rootA.Nodes.Add(new DbxNodeTable("表"));
+    rootA.Nodes.Add(new DbxNodeTable("视图"));
+    treeA.Nodes.Add(rootA);
+    treeA.root = rootA;                 // 现网就是这么用的：自己的 root 指着真正的顶层节点
+    form.Controls.Add(treeA);
+
+    DbxTreeB treeB = new() { Name = "dbxTreeB" };
+    DbxTreeNodeRoot rootB = new("函数");
+    rootB.Nodes.Add(new DbxTreeNodeItem("过程"));
+    rootB.Nodes.Add(new DbxTreeNodeItem("标签"));
+    treeB.Nodes.Add(rootB);
+    treeB.root = rootB;
+    form.Controls.Add(treeB);
+
+    // 形状 C：**一棵树上混两批、条数刻意接近**（2 个普通 TreeNode ＋ 3 个类名不含 TreeNode 的派生节点）。
+    // 这是现网那发最要命的形状：预筛只放过普通 TreeNode，报出来的数与真实条数只差一两条，
+    // 从数字上根本看不出"整套派生节点没进来"——只有按类型的节点账能当场暴露（见靶头 ⑬）。
+    DbxTreeC treeC = new() { Name = "dbxTreeC" };
+    treeC.Nodes.Add(new TreeNode("普通甲"));
+    treeC.Nodes.Add(new TreeNode("普通乙"));
+    treeC.Nodes.Add(new DbxNodeTable("表一"));
+    treeC.Nodes.Add(new DbxNodeTable("表二"));
+    treeC.Nodes.Add(new DbxNodeView("视图一"));
+    form.Controls.Add(treeC);
+
+    roots.Add(new object[] { treeA, rootA, treeB, rootB, treeC });
+}
+
 // 收尾：exe 同目录出现 stop.flag 就关窗退出——与 ThreadTarget 同一个约定，回归脚本不必 kill 进程。
 // 判据是"写入时间晚于本进程启动"且不删哨兵：删了就只能放倒第一个轮询到的实例（实测）。
 // Path/File 写全限定：TFM 带 -windows 后 System.IO 不在隐式 using 里。
@@ -803,3 +867,33 @@ class NotDataTable
     public string? Label;
     public string? Tag2;
 }
+
+// ---- `--custom-tree` 的三个形状用的类型（2026-12-26 照现网暴露的错位造，形状说明见上面那段，期望见文件头 ⑬）----
+// ⚠ 一律不要用 file 修饰：编译器一改名，"类名里有没有 TreeNode"这件事就测不出来了（与 NotDataTable 同一条）。
+
+/// <summary>形状 A 的树：TreeView 的派生类**自己再声明一个私有 root 字段**，遮蔽
+/// <c>System.Windows.Forms.TreeView.root</c>（4.8 元数据里基类那个确实就叫 root，modern 叫 _root——
+/// MetaProbe 两份并排钉过）。基类那个是 private，所以这里不报 CS0108；而 ClrMD 沿类型链枚举字段时
+/// 两层都看得见，"先派生后基类、命中即返回"就会挑到派生那个——<c>ClrLayout.FindDeclaredOn</c> 就是为堵这个加的。</summary>
+class DbxTreeA : TreeView { public DbxNodeRoot? root; }
+
+/// <summary>形状 A 的节点：**类名里没有 "TreeNode" 这一串**（现网那棵业务树的派生节点全这样——
+/// 命名空间里那个是 TreeView，不算）。值层从前第一道 <c>tn.Contains("TreeNode")</c> 把它们整批丢掉
+/// ⇒ 这棵树被安静地报成"一个节点都没有"，而另一批占位节点的条数几乎一样，数字上看不出来。</summary>
+class DbxNodeRoot : TreeNode { public DbxNodeRoot(string text) : base(text) { } }
+/// <summary>形状 A 的子节点，同一条：名字里没有 TreeNode。</summary>
+class DbxNodeTable : TreeNode { public DbxNodeTable(string text) : base(text) { } }
+
+/// <summary>形状 B 的树：也遮蔽 root，但它的节点类名里**带 TreeNode**、进得来那道预筛。
+/// 与 A 的结构完全一样（1 个顶层 + 2 个子节点），只差类名 ⇒ 两棵树的数字差在哪一格，就是那道筛的账。</summary>
+class DbxTreeB : TreeView { public DbxTreeNodeRoot? root; }
+/// <summary>形状 B 的顶层节点：名字里有 TreeNode（对照组）。</summary>
+class DbxTreeNodeRoot : TreeNode { public DbxTreeNodeRoot(string text) : base(text) { } }
+/// <summary>形状 B 的子节点：同上。</summary>
+class DbxTreeNodeItem : TreeNode { public DbxTreeNodeItem(string text) : base(text) { } }
+
+/// <summary>形状 C 的树：<b>不</b>遮蔽 root，专管"一棵树上混着两批节点、条数还接近"这个撞数形状。</summary>
+class DbxTreeC : TreeView { }
+
+/// <summary>形状 C 的派生节点：类名里同样没有 "TreeNode"（与 <see cref="DbxNodeTable"/> 共用，不另开一份）。</summary>
+class DbxNodeView : TreeNode { public DbxNodeView(string text) : base(text) { } }

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -39,13 +38,13 @@ public static class TargetScanner
             catch (Exception e)
             {
                 // 单个进程读不动不影响整份列表；但也不能把它整个跳过却不吭声。
-                Log.Debug("跳过 pid 读取失败的进程: {Type}: {Message}", e.GetType().Name, e.Message);
+                Trace.Debug(Trace.Target, "跳过 pid 读取失败的进程: {Type}: {Message}", e.GetType().Name, e.Message);
             }
             finally { p.Dispose(); }
         }
 
         list.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
-        Log.Information("候选目标枚举完成：{Count} 个（{Mode}）用时 {Ms} ms", list.Count,
+        Trace.Info(Trace.Target, "候选目标枚举完成：{Count} 个（{Mode}）用时 {Ms} ms", list.Count,
             all ? "全量" : "只看可能有窗或托管", sw.ElapsedMilliseconds);
         return new TargetReport { Total = list.Count, ElapsedMs = sw.ElapsedMilliseconds, Targets = list };
     }

@@ -34,7 +34,7 @@ internal static class Program
         }
 
         // runId 在这里生成：日志富集与结果 _meta 用同一个号，事后能把"这份结果"和"这次跑的日志"对上。
-        string runId = Guid.NewGuid().ToString("N")[..8];
+        string runId = Guid.NewGuid().ToString("N").Substring(0, 8);
         Log.Logger = ConfigureLog(a, runId);
         try
         {
@@ -61,13 +61,13 @@ internal static class Program
             });
             // 显式 LF 收尾：与 CaptureJson 的固定 LF 一致，别让 Console.WriteLine 在末尾再混进 CRLF。
             Console.Write(CaptureJson.Serialize(r) + "\n");
-            Log.Information("完成 elapsed={Ms}ms 结果已写 stdout（warnings={W}）",
+            Trace.Info(Trace.Cli, "完成 elapsed={Ms}ms 结果已写 stdout（warnings={W}）",
                 r.Meta.ElapsedMs, r.Warnings.Count);
             // 位数不匹配：托管那层压根没读，结果只覆盖句柄数与控件树。退出码要区别于"成功"和"别的错"，
             // 不然脚本会把"读不了 x86 目标"当成一次正常采集继续往下走。
             if (r.ArchitectureMatch == false)
             {
-                Log.Warning("退出码 4：位数不匹配，本发结果不含线程/栈");
+                Trace.Warn(Trace.Cli, "退出码 4：位数不匹配，本发结果不含线程/栈");
                 return 4;
             }
             return 0;
@@ -89,7 +89,7 @@ internal static class Program
         "  选项: --attach | --ui | --uia | --values | --referrers <类型名子串> | --dac <mscordacwks.dll>\n" +
         "        --referrers 反查引用链：把该类对象是从哪个 GC 根、经哪些字段挂住的报出来（比值层还重，只追前 5 个目标）\n" +
         "        --values 读编辑器控件的值与网格背后的数据表（值在托管堆上，界面上未进编辑态的格子本来就没有值可读）\n" +
-        "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错，请改用 --pid\n" +
+        "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程、再按有无可见主窗过滤，仍不唯一则报错，请改用 --pid\n" +
         "  日志: --quiet(仅警告+) | --verbose(调试) | --log-json(JSONL) | --log-file <path>\n" +
         "  帮助: --help（-h | -? | /?）把本说明写 stdout、退出码 0；参数错时说明写 stderr、退出码 2\n" +
         "输出: stdout 只有一份结果 JSON；运行日志一律走 stderr（或 --log-file），便于管道消费。\n" +
@@ -147,7 +147,7 @@ internal static class Program
                 {
                     string? v = Next();
                     if (string.IsNullOrWhiteSpace(v)) { err = "--name 需要进程名"; return false; }
-                    a.ProcessName = v.Trim();
+                    a.ProcessName = v!.Trim();       // ! 只为 net48：那档没标 NotNullWhen，理由见 CaptureEngine.Capture
                     break;
                 }
                 case "--dump":
@@ -183,7 +183,7 @@ internal static class Program
                 {
                     string? v = Next();
                     if (string.IsNullOrWhiteSpace(v)) { err = "--referrers 需要类型名子串，例 --referrers OrderDialog"; return false; }
-                    a.ReferrersOf = v.Trim();
+                    a.ReferrersOf = v!.Trim();       // 同上：只为 net48
                     break;
                 }
                 case "--log-json": a.LogJson = true; break;

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Threading;
 using System.Windows.Automation;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -18,13 +17,17 @@ internal static class UiaWalker
     {
         if (o.DumpPath is not null)
         {
-            r.Warnings.Add("UIA 树未采集：UI Automation 需要活进程，dump 模式拿不到。");
+            Trace.Warn(r.Warnings, Trace.Uia, "UIA 树未采集：UI Automation 需要活进程，dump 模式拿不到。");
             return;
         }
 
         Stopwatch sw = Stopwatch.StartNew();
         // 结果只在遍历完全结束后通过一次引用赋值发布：超时后 worker 仍在跑，不能让它继续改我们正在序列化的树/计数。
         WalkResult? result = null;
+        // 每**采完一个顶层窗口**换一次引用（子树建好之后不再改，所以只拷一层列表，拷出去的那份可以随便序列化）。
+        // 超时那一路拿它当结果：整棵树"不完整"，但报出来的每一根窗口都是完整的——比把整次采集作废有用得多，
+        // 因为"目标 UI 线程卡死"恰恰是只看一两个窗口就能定病灶的场合。
+        WalkResult?[] slot = new WalkResult?[1];
         // 停止标志：主线程 Join 超时之后就发出去。**它只在节点边界生效**——在途的那一次跨进程请求、
         // 以及卡死的 provider 都拦不住（托管包装 System.Windows.Automation 不暴露连接/事务超时，调研见 findings〈三条采集路〉）。
         // 但仍然值得发：不发，worker 会一路走到 MaxNodes=5000 才停，实测单价 46~74 ms/节点 ⇒ 放弃之后还要再压目标几分钟；
@@ -35,10 +38,11 @@ internal static class UiaWalker
         Thread worker = new(() =>
         {
             UiaStats st = new();
+            List<UiANode> roots = [];
+            void Publish() => Volatile.Write(ref slot[0], new WalkResult([.. roots], st.Clone(), null));
             try
             {
-                List<UiANode> roots = [];
-                Walk(o.Pid, roots, st, tok);
+                Walk(o.Pid, roots, st, tok, Publish);
                 // Walk 里那些循环是"看到标志就退出"，不会抛——所以从循环退出来的那一路必须在这里补一次检查：
                 // 不补就既没有下面那句日志，还会把**半棵树**当完整结果发布出去（2026-12-25 慢 provider 实测：
                 // 60 s 超时后 worker 确实停了手，但日志里一点痕迹都没有）。
@@ -50,8 +54,8 @@ internal static class UiaWalker
                 // 主线程已经放弃这棵树并记了 unread：这里**不发布结果**，只把"走了多少"写进日志留证。
                 // ⚠ 必须 Information 起：MCP host 的日志下限就是 Information，写 Debug 等于这条机制
                 //   在唯一需要它的场合（host 长活、worker 还在压目标）一点痕迹都不留。
-                Log.Information("UIA 遍历在节点边界收到停止标志：已走 {N} 个节点、属性失败 {E} 次，用时 {Ms} ms 后收手",
-                    st.Nodes, st.Errors, sw.ElapsedMilliseconds);
+                Trace.Info(Trace.Uia, "UIA 遍历在节点边界收到停止标志：已走 {N} 个节点、属性失败 {E} 个、已采完顶层窗口 {W} 个，用时 {Ms} ms 后收手",
+                    st.Nodes, st.Errors, Volatile.Read(ref slot[0])?.Roots.Count ?? 0, sw.ElapsedMilliseconds);
             }
             catch (Exception e)
             {
@@ -66,27 +70,61 @@ internal static class UiaWalker
         if (!finished)
         {
             stop.Cancel();
-            r.Warnings.Add($"采集 UIA 树超时（>{EngineLimits.UiaTimeoutMs / 1000} s，目标 UI 线程可能没在响应），本次 UIA 树未输出；" +
+            WalkResult? part = Volatile.Read(ref slot[0]);
+            if (part is null || part.Roots.Count == 0)
+            {
+                Trace.Warn(r.Warnings, Trace.Uia, $"采集 UIA 树超时（>{EngineLimits.UiaTimeoutMs / 1000} s，目标 UI 线程可能没在响应），本次 UIA 树未输出；" +
+                               "线程/栈与 Win32 结果不受影响。已发停止标志，worker 会在下一个节点边界收手" +
+                               "（**在途的那一次请求要等它自己回**，provider 卡死时仍然拦不住）。");
+                Trace.Unread(r, Trace.Uia, "uia.ui");
+                return;
+            }
+            // 一个顶层窗口都没有采完 ⇒ 没有任何"完整"的东西可报，退化成上一段那种整次作废。
+            // 采完过就不作废：报出的每一根窗口都是走完的，缺的是整棵树的广度，不是某个窗口的深度。
+            UiaStats pst = part.Stats;
+            r.UiA = part.Roots;
+            int notWalked = Math.Max(0, pst.WindowsSeen - part.Roots.Count);
+            Trace.Warn(r.Warnings, Trace.Uia, $"采集 UIA 树超时（>{EngineLimits.UiaTimeoutMs / 1000} s，目标 UI 线程可能没在响应）：" +
+                           $"只输出**已采完的 {part.Roots.Count} 个顶层窗口**（顶层窗口共 {pst.WindowsSeen} 个，还有 {notWalked} 个没走到）——" +
+                           "这棵树不完整，**没走到的那些窗口里没有控件，不等于界面上没有那些控件**。" +
+                           $"已走 {pst.Nodes} 个节点、属性读取失败 {pst.Errors} 次；用时 {sw.ElapsedMilliseconds} ms。" +
                            "线程/栈与 Win32 结果不受影响。已发停止标志，worker 会在下一个节点边界收手" +
                            "（**在途的那一次请求要等它自己回**，provider 卡死时仍然拦不住）。");
-            r.Meta.Unread.Add("uia.ui");
+            Trace.Unread(r, Trace.Uia, "uia.ui.partialWindows");
+            LogTimings(pst, sw.ElapsedMilliseconds);
             return;
         }
         // Join 返回后 worker 已结束，交接的结果可见。
         WalkResult res = result!;
         if (res.Error is not null)
         {
-            r.Warnings.Add($"采集 UIA 树失败（不影响取栈）: {res.Error.GetType().Name}: {res.Error.Message}");
-            r.Meta.Unread.Add("uia.ui");
+            Trace.Warn(r.Warnings, Trace.Uia, $"采集 UIA 树失败（不影响取栈）: {res.Error.GetType().Name}: {res.Error.Message}");
+            Trace.Unread(r, Trace.Uia, "uia.ui");
             return;
         }
 
         UiaStats st = res.Stats;
         r.UiA = res.Roots;
-        r.Warnings.Add($"UIA 树：节点 {st.Nodes} 个、真名 AutomationId {st.RealId} 个、数字型 id {st.NumericId} 个" +
+        Trace.Warn(r.Warnings, Trace.Uia, $"UIA 树：节点 {st.Nodes} 个、真名 AutomationId {st.RealId} 个、数字型 id {st.NumericId} 个" +
                        "（WinForms 拿 HWND 顶上去的，不是真名，已按全数字判出来并标 IsRealName=false）、" +
                        $"带 Name {st.WithName} 个、屏外 {st.Offscreen} 个、属性读取失败 {st.Errors} 次；用时 {sw.ElapsedMilliseconds} ms。" +
                        (st.Nodes >= EngineLimits.MaxNodes ? $" 已达节点上限 {EngineLimits.MaxNodes}，树不完整。" : ""));
+        LogTimings(st, sw.ElapsedMilliseconds);
+    }
+
+    /// <summary>把整棵树的耗时拆成 顶层 FindAll／导航／缓存属性读／节点内其余，再加一发**单次往返基线**。
+    /// 有了这几段才答得上"慢在属性个数还是慢在元素个数"（现网 46~74 ms/节点、靶 2.4 ms/节点，两个数放一起说明不了任何事）。
+    /// ⚠ 只写 Debug、不进契约：一次采集多一个键就要两前端与靶头跟着改，而这几个数只在人查性能时要看。
+    /// 代价是本仓库那条老账——**MCP host 的日志下限是 Information**，所以走 host 采集时这几行看不到（CLI 加 --verbose 才有）。</summary>
+    private static void LogTimings(UiaStats st, long totalMs)
+    {
+        static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
+        double nav = Ms(st.NavTicks), prop = Ms(st.PropTicks), root = Ms(st.RootFindTicks);
+        Trace.Debug(Trace.Uia, "UIA 计时归因：整棵 {Total} ms ＝ 顶层 FindAll {Root} ms ＋ 导航 {Nav} ms（{Calls} 次，单均 {Per} ms）＋ 缓存属性读 {Prop} ms" +
+                  " ＋ 节点内其余 {Other} ms；单次往返基线 GetRuntimeId {Rt} ms；{N} 个节点，均摊 {PerNode} ms/节点",
+                  totalMs, root, nav, st.NavCalls, st.NavCalls > 0 ? nav / st.NavCalls : 0, prop,
+                  Math.Max(0, totalMs - root - nav - prop), Ms(st.RoundtripTicks), st.Nodes,
+                  st.Nodes > 0 ? (double)totalMs / st.Nodes : 0);
     }
 
     /// <summary>每次导航顺带取回的属性清单（打包就打包在这一发上：跨进程次数＝导航次数）。</summary>
@@ -102,20 +140,38 @@ internal static class UiaWalker
         return cr;
     }
 
-    private static void Walk(int pid, List<UiANode> roots, UiaStats st, CancellationToken tok)
+    private static void Walk(int pid, List<UiANode> roots, UiaStats st, CancellationToken tok, Action publish)
     {
         CacheRequest cr = NewRequest();
         // 顶层窗口这一发 FindAll 用同一份请求：托管的 FindAll 没有 cache 形参，但会取**线程当前**推上去的那一份。
         // 只取本进程的顶层窗口再往下走。顺着根窗口的兄弟链走会把别的进程的窗口也遍历进来（实测混进过系统设置类窗口）。
         using (cr.Activate())
         {
+            long t0 = Stopwatch.GetTimestamp();
             var wins = AutomationElement.RootElement.FindAll(
                 TreeScope.Children, new PropertyCondition(AutomationElement.ProcessIdProperty, pid));
+            st.RootFindTicks = Stopwatch.GetTimestamp() - t0;
+            st.WindowsSeen = wins.Count;
             foreach (AutomationElement w in wins)
             {
                 tok.ThrowIfCancellationRequested();
                 if (st.Nodes >= EngineLimits.MaxNodes) break;
                 roots.Add(Build(w, "", roots.Count, 0, st, tok, cr));
+                publish();   // 这一根连同它之前的都齐了：换一次引用，超时那一路才拿得到"每根都完整、只是不全"的树
+            }
+            // 单次往返基线：一次真跨进程调用值多少钱。没有它，"每节点 X ms"这个数拆不开——
+            // 到底是每次导航的往返贵，还是每个元素 provider 那边固定要花时间，两种结论指向完全不同的改法。
+            // GetRuntimeId 不在打包清单里，必然走真往返。放在整树走完**之后**：它不吃超时预算，
+            // 超时那一发根本走不到这里，不会给已经放弃的目标再加一发。
+            if (roots.Count > 0 && !tok.IsCancellationRequested)
+            {
+                try
+                {
+                    long t1 = Stopwatch.GetTimestamp();
+                    wins[0].GetRuntimeId();
+                    st.RoundtripTicks = Stopwatch.GetTimestamp() - t1;
+                }
+                catch (Exception e) { Trace.Debug(Trace.Uia, "UIA 往返基线探针失败：{Type}: {Message}", e.GetType().Name, e.Message); }
             }
         }
     }
@@ -129,6 +185,7 @@ internal static class UiaWalker
         string id = "", name = "", controlType = "?", rect = "";
         bool offscreen = false;
         int hwnd = 0;
+        long tProp = Stopwatch.GetTimestamp();
         // 属性从**缓存**读：这份元素的六项是上一次 GetFirstChild/GetNextSibling 随导航一起带回来的（见 NewRequest），
         // 所以这里不再产生跨进程调用。`AutomationElementInformation` 的类型与 e.Current 完全同一个，
         // 六项的取法、抛法、默认值都照旧——异常语义不变：前五项同一个 try、只记一次 Errors。
@@ -149,6 +206,9 @@ internal static class UiaWalker
         }
         // 单独包一层：有些元素读 NativeWindowHandle 会抛，不能让它把上面那几项一起带崩。
         try { hwnd = e.Cached.NativeWindowHandle; } catch { st.Errors++; }
+        // 这两段合起来是"读六项属性"的全部成本。打包生效的话它应该贴地板（内存里读一份带回的缓存）；
+        // 它要是仍然占大头，说明这份缓存没起作用（provider 忽略了缓存请求），归因见 LogTimings。
+        st.PropTicks += Stopwatch.GetTimestamp() - tProp;
 
         bool real = id.Length > 0 && !id.All(char.IsDigit);
         if (real) st.RealId++;
@@ -190,7 +250,10 @@ internal static class UiaWalker
 
     private static T? Safe<T>(Func<T> f, UiaStats st) where T : class
     {
+        // Safe 只包两种 TreeWalker 导航调用，所以这里累加的就是"跨进程导航"那一段的全部时间
+        long t = Stopwatch.GetTimestamp();
         try { return f(); } catch { st.Errors++; return null; }
+        finally { st.NavTicks += Stopwatch.GetTimestamp() - t; st.NavCalls++; }
     }
 
     private sealed record WalkResult(List<UiANode> Roots, UiaStats Stats, Exception? Error);
@@ -198,5 +261,19 @@ internal static class UiaWalker
     private sealed class UiaStats
     {
         public int Nodes, RealId, NumericId, WithName, Offscreen, Errors;
+        /// <summary>顶层 FindAll 回来几个窗口。超时那一路要说清"几个里还有几个根本没走到"，
+        /// 否则"树里没有这个窗口"会被读成"这个进程没有这个窗口"。</summary>
+        public int WindowsSeen;
+        // 归因用的四段耗时（Stopwatch ticks，只在 --verbose 日志里出，不进契约）
+        public long RootFindTicks, NavTicks, PropTicks, RoundtripTicks;
+        public int NavCalls;
+
+        /// <summary>给"已采完"那一份用的快照：超时后 worker 还在改原对象，主线程只能读拷出来的数。</summary>
+        public UiaStats Clone() => new()
+        {
+            Nodes = Nodes, RealId = RealId, NumericId = NumericId, WithName = WithName,
+            Offscreen = Offscreen, Errors = Errors, WindowsSeen = WindowsSeen, NavCalls = NavCalls,
+            RootFindTicks = RootFindTicks, NavTicks = NavTicks, PropTicks = PropTicks, RoundtripTicks = RoundtripTicks,
+        };
     }
 }

@@ -1,13 +1,25 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <!-- UIA 客户端（System.Windows.Automation）在 Windows Desktop 框架里，所以 TFM 带 -windows 并开 UseWPF。
-         代价：跑这台机器要有 .NET Desktop Runtime（不只是基础运行时）。 -->
-    <TargetFramework>net10.0-windows</TargetFramework>
-    <UseWPF>true</UseWPF>
+    <!-- 双目标。net10.0-windows 是本机开发档；net48 是给现场那台机器的：4.8 随 Windows 装好、UIA 客户端在 GAC 里，
+         产物丢进去就能跑，不用装 .NET 运行时。两档共用同一份源码，net48 缺的那几个 BCL 成员补在
+         Polyfills/Downlevel.cs（只放与 BCL 同名同语义的东西，不放本工具自己的便利函数）。 -->
+    <TargetFrameworks>net10.0-windows;net48</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>AttnSoft.WinShutter.Core</RootNamespace>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <!-- UIA 客户端（System.Windows.Automation）在 Windows Desktop 框架里，所以 TFM 带 -windows 并开 UseWPF。
+         代价：跑这台机器要有 .NET Desktop Runtime（不只是基础运行时）。 -->
+    <UseWPF>true</UseWPF>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <!-- 4.8 没有 UseWPF 这套 SDK 支持（那是 Core 3.0 才有的），WindowsBase 与 UIAutomation* 走手写引用。
+         LangVersion 拉最新：源码里的集合表达式与 record 由编译器降级，4.8 的元数据能吃。 -->
+    <LangVersion>latest</LangVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -17,6 +29,15 @@
          Compact 是 StderrSink 的 JSONL 渲染器，故跟着 Core 走；File sink 属于前端策略，在 Cli。 -->
     <PackageReference Include="Serilog" />
     <PackageReference Include="Serilog.Formatting.Compact" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <!-- System.Windows.Rect（BoundingRectangle 的载体）在 WindowsBase 里 -->
+    <Reference Include="WindowsBase" />
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+    <!-- System.Text.Json 不在 4.8 的框架里，而 CaptureJson 是两前端共用的那一个出口 -->
+    <PackageReference Include="System.Text.Json" />
   </ItemGroup>
 
 </Project>

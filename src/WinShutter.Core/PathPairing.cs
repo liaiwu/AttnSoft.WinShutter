@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Threading;
 using System.Windows.Automation;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -90,7 +89,7 @@ internal static class PathPairing
                 }
                 catch (Exception e)
                 {
-                    Log.Debug("按句柄补回溯键的批次异常：{Err}", e.GetType().Name);
+                    Trace.Debug(Trace.Path, "按句柄补回溯键的批次异常：{Err}", e.GetType().Name);
                     batch = new BatchResult([], 0, true);
                 }
             })
@@ -101,7 +100,7 @@ internal static class PathPairing
             {
                 timeout = true;
                 Volatile.Write(ref gaveUp, 1);      // 主线程不等了，叫 worker 别再往下问（在途那次仍要等它自己回）
-                Log.Warning("按句柄补回溯键的线程 {Ms} ms 还没收尾（目标 UI 大概没响应）：已补的照常可用，剩下的按没补算；已发停止标志，worker 到下一次调用前收手",
+                Trace.Warn(Trace.Path, "按句柄补回溯键的线程 {Ms} ms 还没收尾（目标 UI 大概没响应）：已补的照常可用，剩下的按没补算；已发停止标志，worker 到下一次调用前收手",
                     HandleBudgetMs + 2_000);
             }
             else if (batch is not null)
@@ -153,15 +152,15 @@ internal static class PathPairing
             DuplicateIds = dupId,
             Notes = notes.Count == 0 ? null : notes,
         };
-        Log.Information("回溯键：UIA 节点 {N}，值层条目 {V} → 有键 {W}（树里配到 {A}、按句柄补 {H}）；" +
+        Trace.Info(Trace.Path, "回溯键：UIA 节点 {N}，值层条目 {V} → 有键 {W}（树里配到 {A}、按句柄补 {H}）；" +
                         "没句柄 {NH}、有句柄但不在树里 {M}；整串重复 {DP}、末段 id 重复 {DI}",
             uiaNodes, vm.PathCheck.ValueItems, anchored + viaHandle, anchored, viaHandle,
             noHandle, missed.Count, dupPath, dupId);
         if (anchored == 0 && missed.Count > 0)
-            Log.Warning("UIA 树这次一条都没配上：{M} 条控件的窗口句柄有效却不在树里（多半是当前不可见/被隐藏祖先挡住）。" +
+            Trace.Warn(Trace.Path, "UIA 树这次一条都没配上：{M} 条控件的窗口句柄有效却不在树里（多半是当前不可见/被隐藏祖先挡住）。" +
                         "回溯键只覆盖采集那一刻可见的界面——要按界面回溯，先把那个窗口切到前台再采", missed.Count);
         if (dupId > 0)
-            Log.Warning("AutomationId 在这个进程里不唯一（{N} 条撞车），按末段找控件会找错——改用整串 uiaPath，或再比一层句柄", dupId);
+            Trace.Warn(Trace.Path, "AutomationId 在这个进程里不唯一（{N} 条撞车），按末段找控件会找错——改用整串 uiaPath，或再比一层句柄", dupId);
     }
 
     /// <summary>先按树认领；没句柄／树里没有的分别记数，后者留给第二条路补。</summary>
@@ -217,7 +216,7 @@ internal static class PathPairing
         }
         catch (Exception e)
         {
-            Log.Debug("FromHandle(0x{H:x}) 没拿到 UIA 元素：{Err}", hwnd, e.GetType().Name);
+            Trace.Debug(Trace.Path, "FromHandle(0x{H:x}) 没拿到 UIA 元素：{Err}", hwnd, e.GetType().Name);
             return (null, null);
         }
     }
@@ -311,5 +310,7 @@ internal static class PathPairing
         return i;
     }
 
-    private static int Segments(string path) => path.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+    // 分隔符写成数组形式：Split(char, StringSplitOptions) 是 netcoreapp2.0 才有的重载，4.8 没有；
+    // Split(string, ...) 那版更晚。数组这版两档同一份写法，也仍是 0 分配之外的最直白写法。
+    private static int Segments(string path) => path.Split(new[] { '/' }, StringSplitOptions.RemoveEmptyEntries).Length;
 }

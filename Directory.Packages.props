@@ -14,5 +14,11 @@
 
     <!-- MCP：stdio host。只用 Core 包（无 ASP.NET 依赖），2.3.0 起有 net10 目标。 -->
     <PackageVersion Include="ModelContextProtocol.Core" Version="2.3.0" />
+
+    <!-- 只为 net48 那一档存在：System.Text.Json 不在 4.8 的框架里，而 CaptureJson 是两前端共用的出口。
+         下界由 ClrMD → Azure.Identity → Azure.Core 那条链顶到 10.0.3（低于它会 NU1605 包降级），
+         但 10.0.3 自己带两条高危 NU1903——直接引用要受审计（传递依赖默认不审），仓库口径是 0 警告，
+         所以钉到同一条 10.0.x 上已修的那发；10.0.x 仍带 net462 载体，4.8 那档吃得下。 -->
+    <PackageVersion Include="System.Text.Json" Version="10.0.16" />
   </ItemGroup>
 </Project>

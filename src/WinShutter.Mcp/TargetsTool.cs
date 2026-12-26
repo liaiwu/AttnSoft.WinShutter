@@ -1,6 +1,5 @@
 using AttnSoft.WinShutter.Core;
 using ModelContextProtocol.Protocol;
-using Serilog;
 using Serilog.Context;
 
 namespace AttnSoft.WinShutter.Mcp;
@@ -62,7 +61,7 @@ internal static class TargetsTool
         }
         catch (Exception e)
         {
-            Log.Error(e, "targets 失败");
+            Trace.Error(Trace.Mcp, e, "targets 失败");
             return Fail($"{e.GetType().Name}: {e.Message}");
         }
     }

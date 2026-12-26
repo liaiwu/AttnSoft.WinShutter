@@ -2,7 +2,6 @@ using System.Text.Json;
 using AttnSoft.WinShutter.Core;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
-using Serilog;
 using Serilog.Context;
 
 namespace AttnSoft.WinShutter.Mcp;
@@ -35,7 +34,7 @@ internal static class CaptureTool
         Description =
             "对目标进程采一份快照，返回单个 JSON（SchemaVersion 守契约，_meta 报这次读到了什么）。\n"
             + "目标用 pid 或 name 给；离线崩溃转储用 dump 给，三者互斥；dump 场景位数只能由 arch 告知。"
-            + "name 按进程名找活目标（可不带 .exe，大小写不敏感），同名多实例时先按是否 .NET 进程过滤，仍不唯一则报错要求改用 pid。\n"
+            + "name 按进程名找活目标（可不带 .exe，大小写不敏感），同名多实例时先按是否 .NET 进程、再按有无可见主窗过滤，仍不唯一则报错要求改用 pid。\n"
             + "ui=Win32 窗口树（快、零打扰，含祖先链算出的真可见性）；uia=UIA 控件树（慢一个数量级，"
             + "多给控件真名 AutomationId、界面文字、菜单项与表格列头，节点带 NativeHwnd）。默认都不开。\n"
             + "attach=true 用不挂起模式：不打扰目标，但绝大多数线程栈会是空的，只适合看\"卡死瞬间主线程在干什么\"。\n"
@@ -60,7 +59,7 @@ internal static class CaptureTool
       "type": "object",
       "properties": {
         "pid":   { "type": "integer", "description": "活目标进程 pid。与 name、dump 三选一。" },
-        "name":  { "type": "string",  "description": "活目标进程名（可不带 .exe，大小写不敏感）。与 pid、dump 三选一；同名多实例先按是否 .NET 进程过滤，仍不唯一则报错并要求改用 pid。" },
+        "name":  { "type": "string",  "description": "活目标进程名（可不带 .exe，大小写不敏感）。与 pid、dump 三选一；同名多实例先按是否 .NET 进程、再按有无可见主窗过滤，仍不唯一则报错并要求改用 pid。" },
         "dump":  { "type": "string",  "description": "离线崩溃转储路径。与 pid、name 三选一；此模式下窗口树与句柄数给不了。" },
         "arch":  { "type": "string", "enum": [ "x86", "x64" ], "description": "仅 dump 用：由调用方告知目标位数，不给则无法确定该加载哪份 dac。" },
         "dac":   { "type": "string",  "description": "手工指定 mscordacwks.dll，用于内网离线场景，避开公共符号服务器。" },
@@ -100,7 +99,7 @@ internal static class CaptureTool
         // （targets 那条不挂起任何进程，走另一个分支，不受这道闸管。）
         if (Interlocked.CompareExchange(ref inFlight, 1, 0) != 0)
         {
-            Log.Warning("上一发 capture 还没结束，这一发直接拒绝（host 内互斥）");
+            Trace.Warn(Trace.Mcp, "上一发 capture 还没结束，这一发直接拒绝（host 内互斥）");
             return Fail("上一发 capture 还在跑：本 host 一次只接一发，不排队。等它返回再发，或者先别带 uia——" +
                         "UIA 慢的时候两发叠在同一个目标上会把界面压死，结果也对不上是哪个时刻的。");
         }
@@ -131,7 +130,7 @@ internal static class CaptureTool
                 ReferrersOf = ReadString(request.Arguments, "referrers"),
                 RunId = runId,
             });
-            Log.Information("完成 elapsed={Ms}ms 结果已随 tools/call 返回（warnings={W}）",
+            Trace.Info(Trace.Mcp, "完成 elapsed={Ms}ms 结果已随 tools/call 返回（warnings={W}）",
                 r.Meta.ElapsedMs, r.Warnings.Count);
             return Ok(CaptureJson.Serialize(r));
         }

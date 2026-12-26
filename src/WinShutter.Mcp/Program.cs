@@ -28,7 +28,7 @@ internal static class Program
             .WriteTo.Sink(new StderrSink(json: false))
             .CreateLogger();
 
-        Log.Information("WinShutter MCP host 启动 位数={Tool} pid={Pid}",
+        Trace.Info(Trace.Mcp, "WinShutter MCP host 启动 位数={Tool} pid={Pid}",
             Environment.Is64BitProcess ? "x64" : "x86", Environment.ProcessId);
 
         try
@@ -51,7 +51,7 @@ internal static class Program
         }
         catch (Exception e)
         {
-            Log.Fatal(e, "WinShutter MCP host 失败: {Type}", e.GetType().Name);
+            Trace.Fatal(Trace.Mcp, e, "WinShutter MCP host 失败: {Type}", e.GetType().Name);
             return 1;
         }
         finally

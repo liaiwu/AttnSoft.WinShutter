@@ -1,5 +1,4 @@
 using Microsoft.Diagnostics.Runtime;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -103,7 +102,7 @@ internal static class ValueReader
                     // 内部虚拟根的地址：认得出它，节点数与顶层数才有正确的扣法（现代档的"parent==null"那条判据
                     // 会把整棵树的顶层数压成 1，见 ClrLayout.Slot.TreeViewRoot）
                     ulong root = 0;
-                    if (lay.Find(ClrLayout.Slot.TreeViewRoot, t) is ClrInstanceField rootF)
+                    if (lay.FindDeclaredOn(ClrLayout.Slot.TreeViewRoot, t, WinFormsTreeView) is ClrInstanceField rootF)
                     {
                         try { root = rootF.ReadObject(obj.Address, false).Address; } catch { root = 0; }
                     }
@@ -155,7 +154,7 @@ internal static class ValueReader
                     if (!warnedLayout)
                     {
                         warnedLayout = true;
-                        Log.Warning("这套 BCL 布局里没认出 Control 的句柄字段，本发所有 HWND 一律记 0（不影响值，影响跟界面树配对）；" +
+                        Trace.Warn(Trace.Values, "这套 BCL 布局里没认出 Control 的句柄字段，本发所有 HWND 一律记 0（不影响值，影响跟界面树配对）；" +
                                     "{Type} 的真实字段：{Fields}", tn, ClrLayout.FieldNames(t));
                     }
                 }
@@ -174,7 +173,7 @@ internal static class ValueReader
                 catch (Exception ex)
                 {
                     e.ValueState = "unread";
-                    Log.Debug("编辑器 {Type} 的值读不出：{Err}", tn, ex.GetType().Name);
+                    Trace.Debug(Trace.Values, "编辑器 {Type} 的值读不出：{Err}", tn, ex.GetType().Name);
                 }
                 editors.Add(e);
                 continue;
@@ -200,7 +199,7 @@ internal static class ValueReader
                 {
                     vm.RowsSkipped++;
                     if (vm.RowsSkipped == 1)
-                        Log.Warning("DataRow 的「表」与「record 号」这两档字段名对不上，行全跳过了；它的真实字段：{Fields}",
+                        Trace.Warn(Trace.Values, "DataRow 的「表」与「record 号」这两档字段名对不上，行全跳过了；它的真实字段：{Fields}",
                             ClrLayout.FieldNames(t));
                     continue;
                 }
@@ -219,15 +218,20 @@ internal static class ValueReader
             // 原生树的节点。TreeNode 不是 Control（是 Component），进不了上面那一支，所以走与 DataRow 完全同一条路：
             // 整堆枚举、按"这是哪棵树的节点"归组。计数与文本都从这里取——Nodes 集合那一层只有顶层，
             // 拿不到"这棵树此刻铺开多少"，而现网要看的就是这个。
-            // Contains 先筛一道是省代价：DerivesFrom 对每个新类型都要走一遍基类链（虽然有缓存）。
-            if (tn.Contains("TreeNode", StringComparison.Ordinal) && lay.DerivesFrom(t, WinFormsTreeNode))
+            // ⚠ 判据只有 DerivesFrom 一条。这里从前先用 tn.Contains("TreeNode") 预筛一道省代价，2026-12-26 撤掉：
+            // 现场一棵业务树的派生节点类，**全名里不带 "TreeNode" 这一串**（命名空间里那个是 TreeView，不算），
+            // 于是三千多条真节点一条都没进来；而被看见的恰好是同一棵树下另一批**条数几乎相同**的空文本普通
+            // TreeNode（那些是应用自己塞的"显示展开箭头"占位）——两批只差一两条，光看数字发现不了漏了整套。
+            // DerivesFrom 本来就有类型级缓存，那点预筛省下的开销不值这个错。
+            // 教训见 findings〈界面上的树〉："省代价的预筛不能当判据"；按类型的节点账就是为这个加的。
+            if (lay.DerivesFrom(t, WinFormsTreeNode))
             {
                 vm.TreeNodesSeen++;
                 // 归不进去的节点必须有名字，否则等式 sum(NodesOnHeap) + TreeNodesUnowned == TreeNodesSeen 就背不住
-                if (lay.Find(ClrLayout.Slot.TreeNodeOwner, t) is not ClrInstanceField ownF)
+                if (lay.FindDeclaredOn(ClrLayout.Slot.TreeNodeOwner, t, WinFormsTreeNode) is not ClrInstanceField ownF)
                 {
                     if (vm.TreeNodesUnowned == 0)
-                        Log.Warning("TreeNode 的「属于哪棵树」这一档字段名对不上，节点全按没挂上计；它的真实字段：{Fields}",
+                        Trace.Warn(Trace.Values, "TreeNode 的「属于哪棵树」这一档字段名对不上，节点全按没挂上计；它的真实字段：{Fields}",
                             ClrLayout.FieldNames(t));
                     vm.TreeNodesUnowned++;
                     continue;
@@ -242,17 +246,18 @@ internal static class ValueReader
                 // 结果 treeNodesInternal=0、每棵树都多半一个节点、顶层数掉成 1），所以这里一律照实收，
                 // 末尾按 root 地址扣进 TreeNodesInternal。
                 ulong par = 0;
-                if (lay.Find(ClrLayout.Slot.TreeNodeParent, t) is ClrInstanceField parF)
+                if (lay.FindDeclaredOn(ClrLayout.Slot.TreeNodeParent, t, WinFormsTreeNode) is ClrInstanceField parF)
                 {
                     try { par = parF.ReadObject(obj.Address, false).Address; }
                     catch { par = ParentUnreadable; }   // 判不了顶层就明说，不猜成顶层也不猜成子节点
                 }
                 else par = ParentUnreadable;
                 g.Nodes.Add((obj.Address, par));
+                g.Types[tn] = g.Types.GetValueOrDefault(tn) + 1;   // 按类型记一笔：撞数漏读只有这一格能看出来
                 // 文本三态：字段档没有＝读不出（计入 TextUnread）；字段在而值为 null＝这节点确实没有文本，是空串；
                 // 有值才取。把前两种折一起，就会拿"没解出来"冒充"界面上是空白"。
                 bool txtKnown = false; string txt = "";
-                if (lay.Find(ClrLayout.Slot.TreeNodeText, t) is ClrInstanceField txtF)
+                if (lay.FindDeclaredOn(ClrLayout.Slot.TreeNodeText, t, WinFormsTreeNode) is ClrInstanceField txtF)
                 {
                     try
                     {
@@ -353,6 +358,9 @@ internal static class ValueReader
         // MarkMisses 必须在所有 Find（包括建表时的列/存储槽位）之后跑，否则建表阶段的 miss 不会进 fields。
         vm.Forms = [.. vm.Forms.OrderBy(f => f.Type, StringComparer.Ordinal).ThenBy(f => f.Hwnd)
                                 .ThenBy(f => f.SiteName, StringComparer.Ordinal).ThenBy(f => f.Text, StringComparer.Ordinal)];
+        // 无句柄的顶层窗体数：必须在截断**之前**按全量数——截过的话"报出的 60 条里有几个"跟留下的是哪批走，
+        // 而这个数要回答的是"堆上到底有几个关掉的窗体还挂着"，与报出几条无关（同一趟先算完，顺序不受排序影响）。
+        vm.ClosedButAliveTopForms = vm.Forms.Count(f => f.Hwnd == 0);
         if (vm.Forms.Count > EngineLimits.MaxForms)
         {
             Cut(vm, $"顶层窗体识别到 {vm.Forms.Count} 个，排序后只报前 {EngineLimits.MaxForms} 个");
@@ -363,7 +371,7 @@ internal static class ValueReader
             {
                 string g = $"堆上同时有 {n} 个 {ft} 顶层窗体实例";
                 if (!vm.RepeatedForms.Contains(g)) vm.RepeatedForms.Add(g);
-                Log.Debug(g + "（关掉后仍被引用，或本来就有多个：只报计数，不下结论）");
+                Trace.Debug(Trace.Values, g + "（关掉后仍被引用，或本来就有多个：只报计数，不下结论）");
             }
         // 未解析这一整块按 界面路径→类型→站点名→句柄→种类→字段链 排死（文本视图从它生成，两根永不漂移）
         vm.Unresolved.Sort((x, y) =>
@@ -383,7 +391,7 @@ internal static class ValueReader
         });
         vm.GridNotes = [.. vm.Unresolved.Select(NoteText)];
         vm.GridsUnresolved = vm.Unresolved.Count;
-        foreach (string g in vm.GridNotes) Log.Debug(g);
+        foreach (string g in vm.GridNotes) Trace.Debug(Trace.Values, g);
 
         // 原生树：先把每棵填完（TreeNodesInternal 要按**全部**树累计，等式才与 TreeNodesSeen 同域），
         // 再收齐→排序→再截（与编辑器／窗体同一套纪律：截断跟着堆枚举顺序走，两发就会各留一半）
@@ -414,10 +422,21 @@ internal static class ValueReader
                        "虚拟根自己的文本可能混在里面");
             if (badParent > 0) tn.Add($"{badParent} 个节点的 parent 读不出：没算进 topLevelNodes，也没当成子节点");
             if (ti.NodesOnHeap > 0 && ti.TopLevelNodes == 0)
-                tn.Add("一个顶层都没判出来（多半是内部虚拟根那一档换了名）——topLevelNodes 这次不可信");
+                // ⚠ 这句不要再写"多半是虚拟根那一档换了名"：2026-12-26 现场证伪过（4.8 的 TreeView.root 就叫 root，
+                // MetaProbe 在系统程序集里钉到），真因是**归进来的节点与 root 不是同一批**。只报事实，不猜成因。
+                tn.Add("一个顶层都没判出来：这批节点里没有一个的 parent 等于 root 那一档读到的地址——" +
+                       "root 与 parent 至少有一档不对，或者归进来的压根不是这棵树自己的节点（看 nodeTypes 里都是些什么类）；topLevelNodes 这次不可信");
             if (g.TextUnread > 0) tn.Add($"{g.TextUnread} 个节点的 text 这一档读不出（既没算进 Texts，也没当成空文本）");
-            List<string> texts = [.. g.Texts.Where(x => x.Addr != root).Select(x => x.Text)
-                                      .OrderBy(s => s, StringComparer.Ordinal)];
+            // 按类型的节点账：含内部虚拟根那一条，也含界面上没铺开的——它要说的是"这批对象是谁"，不是"界面上有几个"。
+            ti.NodeTypes = new SortedDictionary<string, int>(StringComparer.Ordinal);
+            foreach ((string name, int n) in g.Types) ti.NodeTypes[name] = n;
+            // 排序刻意是"空文本排到最后 → Ordinal → 地址"：光按 Ordinal，2026-12-26 现场那一发 3676 条空串
+            // 把 200 个名额全占满，界面上明明挂着表名的一整批被截在名额之外（看上去就像"这树的文本都是空"）。
+            // 地址兜底是为了确定性——同名节点很多时，两发截到的是同一批。
+            List<string> texts = [.. g.Texts.Where(x => x.Addr != root)
+                                      .OrderBy(x => x.Text.Length == 0 ? 1 : 0)
+                                      .ThenBy(x => x.Text, StringComparer.Ordinal).ThenBy(x => x.Addr)
+                                      .Select(x => x.Text)];
             // 空集合＝读了、确实没有（空树就是这样）；字段缺席只留给"text 这一档一个都没认出来"那种——
             // 判据别反过来写：本轮第一发就是拿"读出的条数"当条件，把一棵真空树的 [] 折成了缺席。
             if (texts.Count > 0 || g.TextUnread == 0)
@@ -462,7 +481,7 @@ internal static class ValueReader
         vm.Tables = outTables.Count;
         r.Meta.Values = vm;
 
-        Log.Information("值层 控件={Ctl} 编辑器={Ed}（值 {V} 条、不会解 {U} 条、无句柄 {NoHwnd} 个） 数据控件={Grid} 表={Tbl}/{TblSeen} 行={Rows} " +
+        Trace.Info(Trace.Values, "值层 控件={Ctl} 编辑器={Ed}（值 {V} 条、不会解 {U} 条、无句柄 {NoHwnd} 个） 数据控件={Grid} 表={Tbl}/{TblSeen} 行={Rows} " +
                         "树={Tree}棵/{TreeNodes}节点（没归上的 {TreeOrphan}）",
             vm.ControlsScanned, vm.Editors, vm.EditorValuesRead, vm.EditorValuesUnsupported,
             vm.EditorsNoHandle, vm.GridsFound, vm.Tables, vm.TablesSeen, vm.RowsSeen,
@@ -474,11 +493,10 @@ internal static class ValueReader
                 ? "值层没读到东西：堆上没有 System.Windows.Forms.Control 派生对象——这进程可能不是 WinForms 界面进程。"
                 : "值层没读到东西：有 WinForms 控件，但编辑器、网格与树都没认出来——读取档对不上，" +
                   $"先看 {sampleControl.Name} 的真实字段再补候选名：" + ClrLayout.FieldNames(sampleControl);
-            Log.Warning(m);
-            r.Warnings.Add(m);
-            r.Meta.Unread.AddRange(["values.editors", "values.tables"]);
+            Trace.Warn(r.Warnings, Trace.Values, m);
+            Trace.Unread(r, Trace.Values, "values.editors", "values.tables");
         }
-        foreach (string cut in vm.Truncated) r.Warnings.Add("值层已截断：" + cut);
+        foreach (string cut in vm.Truncated) Trace.Warn(r.Warnings, Trace.Values, "值层已截断：" + cut);
     }
 
     private static void Cut(ValuesMeta vm, string what)
@@ -497,6 +515,9 @@ internal static class ValueReader
     {
         public List<(ulong Addr, ulong Parent)> Nodes = [];
         public List<(ulong Addr, string Text)> Texts = [];
+        /// <summary>这棵树下按 CLR 类型全名数的节点对象条数（含内部虚拟根那一条）——
+        /// 存在的理由只有一个：把"归进来的不是同一批节点"当场暴露出来（2026-12-26 现场撞数那一课）。</summary>
+        public Dictionary<string, int> Types = [];
         public int TextUnread;
     }
 
@@ -582,7 +603,7 @@ internal static class ValueReader
     private static string SiteLabel(ClrLayout lay, ClrObject obj, ClrType? t)
     {
         string? s = SiteOf(lay, obj, t);
-        return string.IsNullOrEmpty(s) ? t?.Name ?? "?" : s;
+        return string.IsNullOrEmpty(s) ? t?.Name ?? "?" : s!;   // ! 的理由见 CaptureEngine.Capture 开头那条（4.8 没标 NotNullWhen）
     }
 
     private static string? SiteOf(ClrLayout lay, ClrObject obj, ClrType? t)

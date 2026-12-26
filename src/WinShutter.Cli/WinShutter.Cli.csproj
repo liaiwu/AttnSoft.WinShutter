@@ -2,13 +2,24 @@
 
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <!-- 与 Core 同 TFM：UIA 客户端在 Windows Desktop 框架里，Core 开了 UseWPF，前端跟着走 -windows。 -->
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <!-- 与 Core 同目标集。net48 那一档的意义在产物名之外：现场那台机器只有 4.8，装不了 .NET 运行时。 -->
+    <TargetFrameworks>net10.0-windows;net48</TargetFrameworks>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>AttnSoft.WinShutter.Cli</RootNamespace>
     <!-- 命令名就叫 WinShutter（产物 WinShutter.exe / WinShutter.dll），命名空间仍带 .Cli。 -->
     <AssemblyName>WinShutter</AssemblyName>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
+    <!-- ⚠ .NET Framework 的 AnyCPU **可执行文件**默认 Prefer32Bit=true，即"在 64 位系统上跑成 32 位"。
+         这里不显式关掉，net48 那份就会静默变成只能读 x86 目标的工具（ClrMD 的 dac 按进程位数选，
+         位数错了直接报 Mismatched architecture）。真正的双位数由 PlatformTarget 出（见 Properties/PublishProfiles）。 -->
+    <Prefer32Bit>false</Prefer32Bit>
+    <LangVersion>latest</LangVersion>
+    <!-- net48 的传递依赖（System.Text.Json 那一串）靠绑定重定向对齐，不然运行时 FileLoadException -->
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
   </PropertyGroup>
 
   <ItemGroup>

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
-using Serilog;
 
 namespace AttnSoft.WinShutter.Core;
 
@@ -12,6 +11,11 @@ internal static class Win32Ui
 {
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetGuiResources(IntPtr process, uint flags);
+
+    /// <summary>4.8 没有 <c>Marshal.SetLastPInvokeError</c>（那是 .NET Core 才加的），清零只能打 kernel32 那份。
+    /// 对 <c>SetLastError=true</c> 的 P/Invoke 来说，"调用前 OS 错误码为零"就是这段需要的全部前提，
+    /// 两档在这一发上语义相同（运行时是在调用之后才把 OS 错误码搬进托管槽）。</summary>
+    [DllImport("kernel32.dll")] private static extern void SetLastError(uint value);
 
     // UI 树用的 Win32 部分。常量与语义逐条对着本机 SDK WinUser.h 写：
     // GWL_STYLE=-16（1911 行）、WS_CHILD=0x40000000（2800 行）、WS_VISIBLE=0x10000000（2802 行）、
@@ -63,7 +67,7 @@ internal static class Win32Ui
             catch (ArgumentException) { alive = false; }
             if (!alive)
                 throw new TargetLookupException($"pid={o.Pid} 已不存在（进程没在跑，或 pid 填错／已退出）");
-            Log.Warning("读不到 pid={Pid} 的位数——多半是目标以更高完整性级别运行（管理员），本工具不是；" +
+            Trace.Warn(Trace.Win32, "读不到 pid={Pid} 的位数——多半是目标以更高完整性级别运行（管理员），本工具不是；" +
                         "请用管理员身份再起一个工具。", o.Pid);
         }
         return ptr ?? 0;
@@ -77,7 +81,7 @@ internal static class Win32Ui
     {
         if (o.DumpPath is not null)
         {
-            r.Warnings.Add("GDI/USER 句柄数未采集：GetGuiResources 需要活进程句柄，dump 模式拿不到。");
+            Trace.Warn(r.Warnings, Trace.Win32, "GDI/USER 句柄数未采集：GetGuiResources 需要活进程句柄，dump 模式拿不到。");
             return;
         }
 
@@ -91,7 +95,7 @@ internal static class Win32Ui
         }
         catch (Exception e)
         {
-            r.Warnings.Add($"读取 GDI/USER 句柄数失败（不影响取栈）: {e.GetType().Name}: {e.Message}");
+            Trace.Warn(r.Warnings, Trace.Win32, $"读取 GDI/USER 句柄数失败（不影响取栈）: {e.GetType().Name}: {e.Message}");
         }
     }
 
@@ -101,14 +105,14 @@ internal static class Win32Ui
     /// </summary>
     private static uint? GuiResource(CaptureReport r, IntPtr process, uint flags, string what)
     {
-        Marshal.SetLastPInvokeError(0);
+        SetLastError(0);
         uint count = GetGuiResources(process, flags);
         if (count != 0) return count;
 
-        int err = Marshal.GetLastPInvokeError();
+        int err = Marshal.GetLastWin32Error();
         if (err == 0) return 0;
 
-        r.Warnings.Add($"GetGuiResources({what}) 失败：Win32 错误 {err}（服务进程无窗口站、或系统版本不支持 PEAK 档）。");
+        Trace.Warn(r.Warnings, Trace.Win32, $"GetGuiResources({what}) 失败：Win32 错误 {err}（服务进程无窗口站、或系统版本不支持 PEAK 档）。");
         return null;
     }
 
@@ -121,7 +125,7 @@ internal static class Win32Ui
     {
         if (o.DumpPath is not null)
         {
-            r.Warnings.Add("UI 树未采集：枚举窗口需要活进程，dump 模式拿不到。");
+            Trace.Warn(r.Warnings, Trace.Win32, "UI 树未采集：枚举窗口需要活进程，dump 模式拿不到。");
             return;
         }
 
@@ -149,8 +153,8 @@ internal static class Win32Ui
 
             if (raw.Count > EngineLimits.MaxNodes)
             {
-                r.Warnings.Add($"窗口节点 {raw.Count} 个超过上限 {EngineLimits.MaxNodes}，UI 树未输出。");
-                r.Meta.Unread.Add("win32.ui");
+                Trace.Warn(r.Warnings, Trace.Win32, $"窗口节点 {raw.Count} 个超过上限 {EngineLimits.MaxNodes}，UI 树未输出。");
+                Trace.Unread(r, Trace.Win32, "win32.ui");
                 return;
             }
 
@@ -170,14 +174,14 @@ internal static class Win32Ui
             r.Ui = [.. topList.Select((h, i) => Build(raw[h], "", i, 0))];
             int real = raw.Values.Count(v => v.VisibleForReal);
             int fake = raw.Values.Count(v => v.SelfVisible && !v.VisibleForReal);
-            r.Warnings.Add($"UI 树：顶层窗口 {topList.Count} 个、节点 {raw.Count} 个；其中真可见 {real} 个、" +
+            Trace.Warn(r.Warnings, Trace.Win32, $"UI 树：顶层窗口 {topList.Count} 个、节点 {raw.Count} 个；其中真可见 {real} 个、" +
                            $"自身 WS_VISIBLE 但被隐藏祖先（如未激活 tab 页）挡住 {fake} 个；" +
                            "同一父节点下的兄弟按位置（上→下、左→右）排序，Z 序只在顶层窗口那层保留。");
         }
         catch (Exception e)
         {
-            r.Warnings.Add($"采集 UI 树失败（不影响取栈）: {e.GetType().Name}: {e.Message}");
-            r.Meta.Unread.Add("win32.ui");
+            Trace.Warn(r.Warnings, Trace.Win32, $"采集 UI 树失败（不影响取栈）: {e.GetType().Name}: {e.Message}");
+            Trace.Unread(r, Trace.Win32, "win32.ui");
         }
 
         // 不能声明成 static：它要闭包捕获 raw。
@@ -245,9 +249,9 @@ internal static class Win32Ui
 
         private static string Short(string clazz)
         {
-            string s = clazz.StartsWith("WindowsForms10.", StringComparison.Ordinal) ? clazz[15..] : clazz;
+            string s = clazz.StartsWith("WindowsForms10.", StringComparison.Ordinal) ? clazz.Substring(15) : clazz;
             int cut = s.IndexOf(".app.", StringComparison.Ordinal);
-            return cut > 0 ? s[..cut] : s;
+            return cut > 0 ? s.Substring(0, cut) : s;
         }
     }
 
