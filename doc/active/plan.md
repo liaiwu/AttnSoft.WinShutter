@@ -190,13 +190,13 @@
 - 日志里把文本改结构化属性时，Serilog 的 `{Message}` 会给字符串**加引号**，整行被引号包住；要 `:l` 才按字面量渲染。这一发只在日志侧，结果 JSON 不受影响。
 
 ## 下次会话交接
-> 覆盖重写，上限 15 行。写于 2026-12-27（当日之末）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3` 现取，别信本文档。
-1. **现状**：`values-gap-closeout` 在跑；12-27 批（绑定列名、两发之差、双位数 golden、⑮、复核 11 处、慢 provider 跑通超时与归因）**已提交推送 `9c6dca9`**。待裁项已裁完（D35–D42）；Todo **33 完成 / 12 未完成**：已裁待开工六件（D35/D36/D37/D38/D40/D41）＋ 修往返基线，其余挂现网。
-2. **磁盘定性**（脏项清单现取，别在这里维护）：`doc/external-tools.md`、`doc/uia-walk-cost.md` 是**有意不入库**——未跟踪就是状态，别顺手 `add`；根目录 `claude.md`（三件套入口指令）**裁定不入库**（D 注：本地协作件，保持未跟踪）。
-3. **现值与数据在哪**：只读 `progress.md`〈仍然成立〉块；本轮重跑的逐条数据在 `# 2026-12-27 …` 那节的验证表（跑法在 `test/README.md`，不在此复述）。基线：靶 editors **7**／表 `33/14/16`／树 `8/1/2` 等式闭合／`forms 5 / closedAlive 4`、`--hidden` editors 8、`--many 2050` → `EditorValuesSeen 2057`、同构 **308/308 差集 0/0**（⚠ 数法含"差分一轮"，别跟 285/283 那两版比；`nodeTypes` 的键是类型名 ⇒ 绝对数绑靶形，**主判据只有差集**）。
-4. **新落地的两格怎么读**：`editors[].bindingMember`／`bindingPath` 的"缺席"必须靠 `_meta.values.bindingBagsUnread` 分辨（为 0 才是"确实没绑"）；`--watch` 的 stdout 是 **NDJSON**（一行一份，不能整份当单个 JSON），`diff` 只比身份与计数、**不是回归判据**、跨进程一律拒；⑮ 的复现法是**手工最小化靶主窗**（`ShowWindow` 后回读 `IsIconic` 确认，别信第一次"没掉"）。**挂现网采集需 Law 同意。**
-5. **坑不再在这里复述**：全部集中在〈遇到的错误与阻塞〉一节（含 12-27 新增的两种"验证手段自己空跑"，以及"仓库外的临时靶＝一次性证据"这条）。**动手前先扫那一节。**
-6. **已知短板**（代码里都有 `todo(claude):`）：袋里的 **`Name` 与关窗标题**已裁做（D40，待开工）；`treeViews[].nodeTypes` 没有上限；`FindDeclaredOn` 只锁得住 BCL 声明层，第三方树自有的 `root` 语义仍只能靠 note；4.8 那半条**绑定链只有元数据级证据**（MetaProbe 两档并排钉名全中），真 4.8 活进程那两发**已不可复跑**——引用时别当"随时可验"。
-7. **下一步第一件事**：提交已完成（`9c6dca9` 已推送）。照裁决把**已裁待开工**六件做掉——建议序 **D37（`--slow-uia` 收进靶）→ D38（互斥闸跟 worker 走，靠 D37 复跑）→ D35（差分报回溯键三数）→ D41（归因提级）→ D40（属性袋按 key 对号读 Name／标题）→ D36（off-screen 裁剪显式开关）**；每件实跑后按 `test/README.md` 重登数，进包前跑 PII 扫描。不做 `uia-walk-subprocess`，先把往返基线（`uia-roundtrip-baseline-invalid`）修对再评。
-8. **仍在等人点头**：只剩**挂现网**四项——`uia-cached-onsite-verify` 全等对照、`read-from-dump` 收尾（D39 已裁不开 `ignoreMismatch`，缺同构建 4.8 dac 与真 x86 dump）、`currencymanager` 补候选名（要现网那版 DX 活进程钉名）、`entries` 现网命中（要未绑定原生 ListBox 或 `TreeListLookUpEdit` 展开的画面）。**方案悬案清零**；挂现网采集要 Law 同意（操作同意）。
-9. **当前不应继续做**：不擅自提交、不推送；未经同意不打现网；`ui-portrait` 按 D42 暂排后；`uia-walk-subprocess` 先不动（等基线修对）；`diff` 除 D35 那三数外不再加未裁的新形状。
+> 覆盖重写，上限 15 行。写于 2026-12-27（重启前）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3` 现取，别信本文档。
+1. **现状**：`values-gap-closeout` 在跑，Todo **35 完成 / 10 未完成**。两批已提交推送：`9c6dca9`（绑定列名＋两发之差＋双位数 golden＋⑮＋复核 11 处）、`9c08055`（慢 provider 靶形 D37＋往返基线修正＋归因提级 D41）。推送时网络抖过一次（`Connection was reset`），**重试即过，不是仓库状态问题**。
+2. **第一件事**：接着做 **D35**（`SnapshotDiff.DiffCounters` 补 `anchored`／`viaHandle`／`notInUia`，缺 `pathCheck` 就按缺席不造数；改完 SameCheck 那个 **308** 要按 `test/README.md` 重登并标"数法已换"），再做 **D36**（`--uia-trim-offscreen`／MCP `trimOffscreen:true`，默认关，只裁"自身 `IsOffscreen=true` 的子树"、节点自身照报，开启时必须自述裁了几棵几节点）。
+3. **文件边界（两路并行，撞车就白干）**：`src/WinShutter.Core/UiaWalker.cs`、`SnapshotDiff.cs`、靶头 **⑯** 归我；**靶头 ⑰ 起、`ClrLayout.cs`、`ValueReader.cs`、`CaptureTool.cs` 归另一路**（D40、D38）。D38 若必须在 `UiaWalker.cs` 挂"worker 退出"信号，**由我加**，对方只把要加的行写进消息。
+4. **另一路的两件**：D38（互斥闸跟 worker 走）、D40（属性袋按 key 对号读 `Name`／关窗标题）。派活简报全文在**本地记忆** `workbuddy-d38-d40`——临时盘重启即清空，别再往那儿放东西；这类内容也不能进这个公开仓库。
+5. **现值在哪**：只读 `progress.md`〈仍然成立〉块（20 条顶格，再加就得先合并同类）；逐条实测数据在 `# 2026-12-27` 与 `# 2026-12-27（续）` 两节的验证表；跑法只在 `test/README.md`。基线：靶 editors **7**／表 `33/14/16`／树 `8/1/2` 等式／`forms 5 / closedAlive 4`／`--hidden` 8／`--many 2050` → `2057`／同构 **308/308 差集 0/0**／默认靶 UIA **142 节点**。
+6. **新到手的复跑工具**：`CtlTarget.exe --slow-uia [毫秒]`（默认 200、默认关、不进同构矩阵）——超时部分树、计时归因、D38 的验收都靠它；两档期望见靶头 **⑯**。慢靶上量到 **裸往返 ≈0.5 ms、每元素 45~74 ms 在 provider 侧** ⇒ 别再用"往返次数"论证 `uia-walk-subprocess`。
+7. **坑**：全部集中在〈遇到的错误与阻塞〉，**动手前先扫那一节**（本轮新增五种"验证手段自己空跑"，含 `sed` 不带 `/g`、bash `case` 分支没赋值、探针忘消息泵、`python -I` 吞 `PYTHONIOENCODING`、临时靶不可复跑）。
+8. **仍在等 Law**：只剩挂现网四项（`uia-cached-onsite-verify`、`read-from-dump` 收尾——D39 已裁不开 `ignoreMismatch`，缺同构建 4.8 dac 与真 x86 dump、`currencymanager` 补候选名、`entries` 现网命中）；**采集需 Law 同意**。`ui-portrait` 按 D42 暂排后。
+9. **不应继续做**：不擅自提交/推送（本轮授权只到 `9c08055`）；未经同意不打现网；不动 `uia-walk-subprocess`；`diff` 除 D35 那三数外不加未裁的新形状；不在仓库里放任何内部协作件或本机路径。

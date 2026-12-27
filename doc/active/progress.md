@@ -340,7 +340,7 @@
 # 2026-12-27（续）Law 提交推送 `9c6dca9`；待裁项全部裁完（D35–D42）
 
 ### 提交
-Law 已提交并推送 12-26／12-27 两批（头 `9c6dca9`）；工作区只剩有意不入库的未跟踪件（`doc/external-tools.md`、`doc/uia-walk-cost.md`，`claude.md` 本轮裁为不入库）。本轮只改文档，不动代码、不跑测试。
+Law 已提交并推送两批：`9c6dca9`（绑定列名＋两发之差＋双位数 golden＋⑮＋复核 11 处）、`9c08055`（D37 慢 provider 靶形＋往返基线修正＋D41 归因提级）。工作区只剩有意不入库的未跟踪件（`doc/external-tools.md`、`doc/uia-walk-cost.md`、`claude.md`）。推送中途网络抖过一次（`Connection was reset`），重试即过——遇到别去动仓库配置。
 
 ### 裁决（逐条细节与"否了什么"见 `plan.md` 决策 D35–D42）
 | # | 事项 | 裁 |
