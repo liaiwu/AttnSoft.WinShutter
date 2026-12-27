@@ -88,7 +88,7 @@
 - [x] MUST（待确认）：**UIA 属性打包不得改变输出形状**——树、`Path` 的 `#序号`、`ChildCount`、四态与属性失败计数都按"打包前"那份走 —— **靶上实测过**（139/139 逐字段全等）；**现网已验（2026-12-27 真 4.8 一发）**：`Anchored=16／ViaHandle=0／HandleFailed=0`（16 条靠缓存 `NativeWindowHandle` 配进树；provider 忽略缓存则读回 0 一条都配不上）、属性失败 0、带 Name 205/253
 - [x] MUST（待确认）：**UIA 超时后不许继续压目标，且收手要看得见** —— **实测过**（MCP host ＋ 只在 `WM_GETOBJECT` 上磨 400 ms 的慢靶）：主线程 60.9 s 返回、worker 64.0 s 留一句 `Information` 日志收手（该靶整树约 70 分钟 ⇒ 省掉约 69 分钟），同 host 第二发 0.5 s 被拒。⚠ 在途那一次与卡死的 provider 仍拦不住（托管路线根本没有连接／事务超时，只有原生 COM 的 `IUIAutomation2` 有）
 - [x] MUST（待确认）：树这一路在 **.NET Framework 4.8 活进程**上至少命中一次 —— **命中了**（2026-12-25 现网：`treeViews` 1 棵 6 节点，`treeviewroot`/`treenodetext` 都算命中）。⚠ 但**读错了**：`topLevelNodes=0`、6 条 text 全空串 ⇒ 这条只能算"字段名对上了"，读数不合格，另立 `net48-tree-toplevel` 收尾（我原先推的"认不出 `_root` 就退 `parent==0`、`Texts` 混进虚拟根"被现场**推翻**——现场 `root` 是命中的）
-- [ ] MUST（待确认）：**列表类控件报的条数必须是条数，不是条目数组的容量**——未绑定原生 ListBox 在 4.8 靶上真 30 条必须报 30（容量 256）；现网那一发改前 4096、改后 3522，且 3522 要能与同发 UIA 树里那个 List 的子节点数对上 —— **实测过**（靶 A/B 同实例、现网 A/B 同目标；数据见 `progress.md` 续 7）；失效于 `ClrLayout.cs` 的 `Slot.ListSize` ＋ 4.8 靶 ⑤
+- [x] MUST（待确认）：**列表类控件报的条数必须是条数，不是条目数组的容量**——未绑定原生 ListBox 在 4.8 靶上真 30 条必须报 30（容量 256）；现网那一发改前 4096、改后 3522，且 3522 要能与同发 UIA 树里那个 List 的子节点数对上 —— **实测过**（靶 A/B 同实例、现网 A/B 同目标；数据见 `progress.md` 续 7）；失效于 `ClrLayout.cs` 的 `Slot.ListSize` ＋ 4.8 靶 ⑤
 - [x] SHOULD（待确认）：**文本四态各长得不一样**——真文本／空串（确实没有）／空集合（确实没有节点）／字段缺席（那档没认出来），差额写进 `note` —— **实测过**：靶 `treeEmpty` 给 `[]`、`treeNative` 给 5 条 Ordinal
 - [x] MAY（待确认）：`MaxTreeViews`/`MaxTreeTexts` 两道截断 —— **仓库靶 `--gates` 可复跑**（41 棵→40、250 条 text→200，逐树 `TextsTruncated` 与 `_meta` 两处都写；期望写死在靶头 ⑩）。⚠ 截断那发同时暴露等式不同域（`288+41+1=330 ≠ 335`），见 `findings.md`〈界面上的树〉——这条不是新缺陷，但"等式每发都成立"那句话要加前提"树没被截"
 
