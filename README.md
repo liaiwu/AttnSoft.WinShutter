@@ -95,6 +95,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > 跟 `uia` 树里的名字按 `hwnd` 一跳配对。每个值都带 `valueState`——`value`／`null`／`dbnull`／
 > `unsupported`（这一档不会解它的类型）／`unread`，别把"没读到"当"空"。
 > 每个编辑器还带 `bindingMember`（绑数据源里哪一列）与 `bindingPath`（原始路径的表段——数据源给 DataSet 时界面上常写 `Table.SP_NO`，这里就是 `Table`）：绑定收在 `Control` 的 PropertyStore 属性袋里，两个运行时档都得先解那个袋。⚠ **"确实没绑"与"那个袋没解出来"不是一回事**，分辨键是 `_meta.values.bindingBagsUnread`：**它为 0 时**缺席才读成"没绑"。
+> 每个编辑器还带 `windowThread`：**这个控件的窗口归哪条线程**（OS 线程号，对上 `threads[].osThreadId`）。WinForms 里它就是替这个控件跑消息泵的那条线程——**跨线程操作控件**的现场最先在这儿露形；它说的是"谁创建了这条窗口"，不是"此刻谁在为它服务"。⚠ 缺席分三种，别折成一格：父链整条都没句柄；**dump 档整档闸掉**（dump 里的 `hwnd` 是当年快照的真句柄数值，拿它问今天的系统会安静报回一个毫不相干的线程号）并在 `_meta.notApplicable` 点名；有句柄但系统问不出来（句柄已销毁）。另外 `_meta.values.windowThreadUnmatched` **非 0 时，别拿 `windowThread` 跟 `threads[]` 互相印证**。
 
 > **本工具抓到什么就报什么，不做任何掩码。** 窗口文本、控件显示名、编辑器值、表格单元格里就是界面上的真实内容
 > （用户名、账号、单据号、金额都在这儿）。红线在"把结果写进文件、工单或对话"那一刻——那时由使用者自己摘，
