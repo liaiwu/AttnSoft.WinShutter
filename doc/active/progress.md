@@ -17,7 +17,7 @@
 - 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）。**自述只走 `Trace` 一处**（2026-12-26）：`Trace.Warn(清单, 子系统, 句子)`／`Trace.Unread(r, …)` 一次同写"结果里的那串句子"与日志，日志行由此多了子系统段（`[core] [target] [clr] [win32] [uia] [values] [resolver] [referrer] [path] [cli] [mcp]`），而**结果里的 `Warnings`／`gridNotes` 文本一个字节没动**——那是靶头注释与 README 的回归 oracle，加前缀等于重排整套期望。只写日志的那批走 Info/Debug；`Debug` 在 MCP host 里等于不存在（下限是 Information）——UIA 计时归因因此由 D41 提级到 `Information`（已落地，每发一行、不进契约）
 - 位数：`tools\publish-both.cmd` 一条命令出 `publish\`＝位数 launcher ＋ `x86\`/`x64\` 两份 self-contained（net10 档；⚠ 目录产物，不是单文件——ClrMD 找 dac 在解开临时目录后没验过，未验的形态不当结论），2026-12-27 又重出一次（含差分与属性袋这两刀的源码），旧的 `bin/…/win-x86/publish/` 作废。launcher 两向都对：x64 靶→x64，`SysWOW64` 起的 32 位进程→x86（`ToolBitness` 实测）；stdout **字节直拷**，与直跑唯一差异是实时字段（`UserObjects`、靶线程数、UIA 用时）。判不出位数（`--help`、同名多实例）一律退 x64，"我不认"由引擎说，launcher 不替工具拿主意。**dump 的位数现在不用告知**（D48）：ClrMD 从 minidump 头的 SystemInfo 流给得出（`DataReader.Architecture`），不给 `--arch` 也读通（`TargetBitness` 对、`ArchitectureMatch=true`）；给了 `--arch` **以它为准**并在 `Warnings` 里记一句它与头不一致。⚠ **但那条流记的是"造 dump 那一侧"的视角**——64 位写手给 32 位进程造的 dump 头里写 x64，这种**读不动**：`--arch x86` 与 `--dac` 指对 x86 那份都救不回来（dac 照头校验，报 `0x80131c30`），64 位写手跨位数造全量 dump 还会撞 `ERROR_PARTIAL_COPY(299)` ⇒ **32 位目标要用同位数写手**：`dotnet run tools\make-dump.cs -a x86 -- <pid> <out>`（该文件已加自检，位数不匹配会先告警再照写，因为 WinDbg 还读得动）
 - 未验范围（2026-12-27 再收窄；细节见 `findings.md`〈位数与框架〉〈三条采集路〉〈界面上的树〉）：装箱枚举只给底层整数（`listsize` 在 4.8 未命中这句**已作废**——D47 补 `count` 后 4.8 命中，见上条与本文件续 7）；`--dump` 已在 4.8 与 net10 两边跑通（另一路＋我各验一发），**`--attach` 仍只在 net10 跑过**；**64 位写手造的 32 位进程 dump 这一格是读不动的死路**（见上条，不是没验，是验出来不行）；**原生树**与 **4.8 绑定链（属性袋）**都已进常驻靶 `test/CtlTarget48/` 实测（此前只有 net10 靶＋4.8 元数据级证据）（**D40 的 4.8 活进程已兑现**：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、15 条袋 Name 与 UIA `AutomationId` 逐条全等；`net48` 产物打真 4.8 活进程也已验穿（同一实例两个产物各打一发，值层＋两棵树掩掉句柄/矩形/耗时后全等），且从此有常驻靶可复跑）；**UIA 属性打包现网已验**（`Anchored 16／ViaHandle 0／HandleFailed 0` 证缓存里的 `NativeWindowHandle` 生效、属性失败 0、带 Name 205/253）。`.NET Framework` 的 `LockCount` 已结案（报持有数；CoreCLR 给 −1）。⚠ 多域 AppDomain（D40 按域取 key 的路径）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支、`--slow-uia` 不进同构矩阵——三样未验/不在矩阵。
-- **两发之差已落地并实测（2026-12-27）**：比较器只有 Core 的 `SnapshotDiff.Compare` 一份，CLI `--watch <秒> [--watch-count n]`（**stdout 变 NDJSON**：第一行快照，之后每拍"快照＋差"）与 MCP 第三个工具 `diff`（host 会话环 10 发，可按 `_meta.runId` 指定）都调它，`DiffReport` 是**独立文档、不进 `CaptureReport`**。配对键全是身份：编辑器 `Hwnd`／表 `Fingerprint`@第一个 `Owners[].Hwnd`／窗体 **类型＋站点名＋标题**（标题必须在键里，否则"又关了一个"被吞）；不比几何；**不是回归判据**（静态靶两拍之间 `threads 7→8`）。每档封顶 200 并写 `truncated`，表身份键撞车也如实报（默认靶每次 **2 处**，这是真的信息损失）；跨进程那对 runId 一律拒（`--watch` 第一拍后锁 pid；MCP 同名不同 pid 也拒），实测四条拒收路径全部 `isError`。细节见 `findings.md`〈两发之差怎么配对〉。`counters` 已含 `pathCheck` 三数 `anchored`／`viaHandle`／`notInUia`（D35，缺 `pathCheck` 时两侧 null 不发、不造数）；CLI `--watch` 每拍前等上一发 UIA worker 真退（≤30 s，等不到退 **1** 不是 0）——D38 在 CLI 的落点；⚠ `SameCheck` 差分轮会偶发假失败（某条会漂的 counter 在 MCP 两发间变了一条 ⇒ 多出 `Counters[].Cur/Key/Label/Prev` 四个键，重跑即恢复；见 `findings.md`〈待决问题〉）
+- **两发之差已落地并实测（2026-12-27）**：比较器只有 Core 的 `SnapshotDiff.Compare` 一份，CLI `--watch <秒> [--watch-count n]`（**stdout 变 NDJSON**：第一行快照，之后每拍"快照＋差"）与 MCP 第三个工具 `diff`（host 会话环 10 发，可按 `_meta.runId` 指定）都调它，`DiffReport` 是**独立文档、不进 `CaptureReport`**。配对键全是身份：编辑器 `Hwnd`／表 `Fingerprint`@第一个 `Owners[].Hwnd`／窗体 **类型＋站点名＋标题**（标题必须在键里，否则"又关了一个"被吞）；不比几何；**不是回归判据**（静态靶两拍之间 `threads 7→8`）。每档封顶 200 并写 `truncated`，表身份键撞车也如实报（默认靶每次 **2 处**，这是真的信息损失）；跨进程那对 runId 一律拒（`--watch` 第一拍后锁 pid；MCP 同名不同 pid 也拒），实测四条拒收路径全部 `isError`。细节见 `findings.md`〈两发之差怎么配对〉。`counters` 已含 `pathCheck` 三数 `anchored`／`viaHandle`／`notInUia`（D35，缺 `pathCheck` 时两侧 null 不发、不造数）；CLI `--watch` 每拍前等上一发 UIA worker 真退（≤30 s，等不到退 **1** 不是 0）——D38 在 CLI 的落点；**闸放开不需要重启 host**——worker 自愈实测总寿命约 **120.1 s**（最狠的慢 provider 形状，两发独立复跑 120138／120132 ms），比 CLI 那 30 s 上限长 ⇒ 慢 provider 下 watch 第二拍必退 1 是设计不是漏（实录与复跑配方见本文件（续 9））；⚠ `SameCheck` 差分轮会偶发假失败（某条会漂的 counter 在 MCP 两发间变了一条 ⇒ 多出 `Counters[].Cur/Key/Label/Prev` 四个键，重跑即恢复；见 `findings.md`〈待决问题〉）
 - 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻；已完成任务的现值与流水在 `doc/archive/2026-12-24-*/`（`归档.md` 蒸馏、`流水.md` 原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
 - **UIA 屏外子树裁剪（D36，2026-12-27，默认关）**：CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`——自身 `IsOffscreen=true` 的节点照报、不再下探其子树；被裁节点带 `ChildrenTrimmed=true`（不开裁剪时字段缺席，默认档逐字节不变）、`Warnings` 自述裁了几棵（下面节点数给不出）。靶实测默认 **143 节点**（屏外 53）→ 裁剪 **125 节点**（35 个 trimmed，全部自身屏外且 `ChildCount=0`）；被裁含表头与 DataItem 单元格 ⇒ **README「能看到菜单与列头」只在默认档成立**；`--values --ui --uia` 两档 `WithKey 15／Anchored 15／ViaHandle 0／NotInUia 0` 不变（不符合「会升」的预期）。`--uia-trim-offscreen` 没配 `--uia` 或用在 `--list`/`--dump` 下 ⇒ 退 2。**现网一发**：253 节点里屏外仅 **22（8.7%）**（靶 37%，另发 92%）⇒ 这刀省多少随画面剧烈变化；69 个有句柄节点 `IsOffscreen` 与 Win32 真可见性 **0 矛盾**，但 184 个无句柄（自绘单元格/列头）查不了 ⇒ 误裁风险既未证伪也未证实；同发 33.8 ms/节点
 - ⚠ 本块上限 20 条。压不下去是切分信号（见技能〈膨胀控制〉），**不许靠删条目来凑数**
@@ -572,13 +572,28 @@ D37 进靶：`CtlTarget.exe --slow-uia [毫秒]`（默认 200、默认关、**�
 | 探针 | 采集超时 | worker 收手 | 闸放开 | 之后 |
 |---|---|---|---|---|
 | probe1 | +60.4 s（`partialWindows`） | 被我提前杀靶，作废 | — | — |
-| probe2 | +60.3 s | **+120.1 s**，日志明写"用时 120138 ms 后收手"、已走 0 节点 | +120.3 s | 试探 6 被收下 |
-| probe3 | +60.5 s（一个顶层都没采完 ⇒ 退化记 `unread: uia.ui`） | ≈+112~120 s | 试探 6（+112 s）被收下 | 那发同样 60 s 超时后正常返回；再下一发继续走"拒→收手→放"循环 |
+| probe2 | +60.3 s | **+120.1 s**，日志明写"用时 120138 ms 后收手"、已走 0 节点 | +120.3 s | 放闸后的那一段探针写糙了（重叠发），恢复由 probe3 补完 |
+| probe3 | +60.5 s（一个顶层都没采完 ⇒ 退化记 `unread: uia.ui`） | **+120.1 s**（120132 ms） | **+120.1 s**；试探 6（+122.5 s）被收下 | 那发同样 60 s 超时后正常返回；再下一发继续走"拒→收手→放"循环 |
 
-⇒ **触发线① 不成立**：在能构造的最狠形状下，在途那次调用约 60 s 自己带回失败，worker 随即在节点边界收手，**host 不重启即自愈**；闸最开关不上 ≈ **120 s**（一次 60 s 采集超时 ＋ 一次 ≈60 s 的在途上限），期间新发立即被拒、不排队、不叠 worker。
+⇒ **触发线① 不成立**：在能构造的最狠形状下，worker 总寿命约 **120.1 s** 后自收手——采集 60 s 超时后，卡住的在途调用约再 60 s 返回（**为什么恰在这个点返回，机制未查**），**host 不重启即自愈**；闸最长关着 ≈ **120 s**（实测 +120.1／+120.3 s），期间新发立即被拒、不排队、不叠 worker。
 
 ### 结论与边界
 - `uia-walk-subprocess` **继续 dormant**，而且现在有数撑着，不再是"算过一笔账"：它要治的那种"永不回"，我用最狠的可造形状没造出来。
 - ⚠ **不外推**：形状是 `Thread.Sleep` 睡在 WndProc 里，"在途调用会自己回"正是它的前提；provider 死锁在内核对象、或被 RPC 层挂住时是不是同一档没测过。真出现那种现场，再开这一刀。
 - 顺带销一条口径：`findings.md`〈三条采集路〉原来写"provider 卡死时仍然拦不住"，措辞过重，已就地改成"拦不住 ≠ 无限期"并挂上这两个数（旧措辞进括注）。
 - 我这边起的靶与 host 都已停；临时件（三份探针脚本与其日志）留在临时盘，不进仓库。
+
+# 2026-12-27（续 10）把"请重启 host"这句过头的话从六处文案里拿掉
+
+### 办了什么
+续 9 的实测摆在那儿，用户可见的文案却还在说反话——第 61 秒就劝人重启 host。统一成一句：**worker 约 120 s 自退、这期间新发被拒而不排队、不用重启前端；超过约 2 分钟仍不放行再重启。**落点六处：`UiaWalker.cs` 超时 `Warnings` 两句（**进结果 JSON**）、Core 抛的 `InvalidOperationException` 一句、`CaptureTool` 的 `ServerInstructions` 与 host 拒收 `Fail` 各一句、CLI `WaitPreviousUiaDrain` 的"等满 30 s"一句。顺带在 CLI 那段注释里写明白 **30 s 上限短于 ~120 s 自愈是有意的**（不让 watch 陪等），并在 `plan.md` 的 D44 与阻塞清单各留一行——不然下一个人一定当 bug 修。
+另一路对（续 9）的两处数字/机制修正成立，已收进工作区：worker 两发自报 **120138／120132 ms**、试探被收下在 **+122.5 s**（我原来写的 "+112 s" 是没读日志的推断）；"在途调用约 60 s 带回失败／≈60 s 在途上限"是我给没查的东西起了名字，改成"总寿命约 120.1 s，为什么恰在这点返回未查证，不当已证上限"。
+
+### 验证表（失效于：本轮工作区源码＋该版产物）
+| 项 | 结果 | 判据 |
+|---|---|---|
+| 整树编译 | 过 | 12 产物、**0 警告 0 错误** |
+| 新文案真到了用户眼前（`Warnings`） | 过 | 慢靶 `--slow-uia 600000` 一发 `--watch 1 --watch-count 2`：结果里那句已是新口径，同一发还带出"已采完 2 个顶层窗口／143 节点"的部分树 |
+| 新文案真到了用户眼前（CLI 告警） | 过 | 第二拍前 `等满 30 s …（30 s 是本刀的等待上限，比 worker 的自愈时间短…不必当成 provider 卡死）`，rc 仍 **1**（D44 语义没动） |
+| 两前端同构 | 过 | 连跑两次 **314/314、差集 0/0、rc=0** |
+| SameCheck 一次偶发崩栈 | 未过（既有毛病，只记不修） | 第一次跑时 `hidden` 那一发撞上 host 的"上一发 capture 还在跑"，检查件拿拒收文案去 `JsonDocument.Parse` 抛 `0xE4`；重跑两次都好 ⇒ 缓解是起靶后多等几秒 |
