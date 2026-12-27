@@ -132,7 +132,7 @@ internal static class UiaWalker
                            "这期间新的 UIA 请求会被拒而不排队——**不用重启前端**，超过约 2 分钟仍不放行再考虑。）" +
                            // 部分树上"节点少"有两个来源（没走到的窗口 ＋ 裁掉的子树），两句得出在一处，
                            // 否则使用者会把一个来源的账归到另一个头上。
-                           TrimTail(o, pst.TrimmedSubtrees));
+                           TrimTail(o, pst.TrimmedSubtrees, pst.OffscreenTopWindows));
             Trace.Unread(r, Trace.Uia, "uia.ui.partialWindows");
             LogTimings(pst, sw.ElapsedMilliseconds);
             return;
@@ -152,21 +152,41 @@ internal static class UiaWalker
                        "（WinForms 拿 HWND 顶上去的，不是真名，已按全数字判出来并标 IsRealName=false）、" +
                        $"带 Name {st.WithName} 个、屏外 {st.Offscreen} 个、属性读取失败 {st.Errors} 次；用时 {sw.ElapsedMilliseconds} ms。" +
                        (st.Nodes >= EngineLimits.MaxNodes ? $" 已达节点上限 {EngineLimits.MaxNodes}，树不完整。" : "") +
-                       TrimTail(o, st.TrimmedSubtrees));
+                       TrimTail(o, st.TrimmedSubtrees, st.OffscreenTopWindows));
         LogTimings(st, sw.ElapsedMilliseconds);
     }
 
+    /// <summary>第三分支（<paramref name="offscreenRoots"/>＝自身报屏外的<b>顶层窗口</b>个数）：这些是多半被最小化或整扇藏起来的窗口。
+    /// 它们<b>不参与裁剪</b>（见 <see cref="Build"/> 的 <c>!topWindow</c>），但必须点名——否则"整棵子树照原样报出来"
+    /// 跟"这一发开关什么都没做"看起来一模一样。这段是进结果 JSON 的契约文本（<c>Warnings</c>）：改它要连带靶头 ⑱、
+    /// 两份 README 与 findings〈三条采集路〉一起改。</summary>
+    private static string OffscreenRootsTail(int offscreenRoots) => offscreenRoots == 0 ? "" :
+        $" 另有 {offscreenRoots} 个**顶层窗口自身**报屏外（多半被最小化或整扇藏起来）：**那几棵整棵没裁**，按原样采出" +
+        "（窗口**里面**其余屏外节点照旧裁）。不裁是故意的——让窗口根参与裁剪，整棵树会在根上被裁光，" +
+        "剩下那 1 个节点跟「那扇窗没有控件」分不开。⇒ 目标处在这个状态时这一刀**省不下时间**；" +
+        "这一发里那些窗口的每个节点都带 IsOffscreen=true，那才是「整扇不在屏上」的读法。";
+
     /// <summary>开了屏外子树裁剪时的自述（D36 硬要求：**不许静默少节点**）；没开时是空串，默认档一个字都不多，
-    /// 靶上那 142 节点与两前端 308 的同构数因此都不动。
+    /// 靶上那 143 节点与两前端 317 的同构数因此都不动。
     /// "裁掉了几个节点"这句**给不出真数**：没去导航就数不到那下面有几个，而省掉的恰好就是这一段——
-    /// 所以这句话把"不知道"本身写进去，宁可少报一个数，也不报一个造出来的数。</summary>
-    private static string TrimTail(CaptureOptions o, int subtrees) => !o.UiaTrimOffscreen ? "" : subtrees == 0
-        ? " **已开屏外子树裁剪**：这一发没有节点命中「自身屏外」，形状与不开裁剪时相同。"
-        : $" **已开屏外子树裁剪**：{subtrees} 个节点自身 IsOffscreen=true，其子节点一律没下探——" +
-          "那下面本来有几个节点**给不出**（没去导航就数不到，省掉的正是这一段），别读成「那些子树本来就是空的」；" +
-          "被裁的那些节点都带 ChildrenTrimmed=true。于是这棵树比不开裁剪时少节点，Path 的 #序号与 ChildCount 跟着变，" +
-          "落在被裁子树里的控件只能改走 FromHandle 补回溯键（ViaHandle／NotInUia **可能**升，等式仍闭合；靶上这一发没升，因为值层那些控件都不在被裁子树里）。" +
-          "⚠ IsOffscreen 在现网实测不可信（状态栏各格正常显示却全报屏外），这一刀可能连界面上真看得见的子树一起裁了。";
+    /// 所以这句话把"不知道"本身写进去，宁可少报一个数，也不报一个造出来的数。
+    /// 2026-12-27 起有**三种说法**：一棵没裁且没有屏外顶层窗口／裁了若干棵（可能同时有屏外顶层窗口）／
+    /// 一棵没裁但有屏外顶层窗口（那几棵是故意不裁的，见 <see cref="OffscreenRootsTail"/>）。</summary>
+    private static string TrimTail(CaptureOptions o, int subtrees, int offscreenRoots)
+    {
+        if (!o.UiaTrimOffscreen) return "";
+        if (subtrees == 0 && offscreenRoots == 0)
+            return " **已开屏外子树裁剪**：这一发没有节点命中「自身屏外」，形状与不开裁剪时相同。";
+        string cut = subtrees == 0
+            // 一棵没裁，但有顶层窗口自身报屏外 ⇒ 那句"没有节点命中自身屏外"就是假话，得换个说法
+            ? " **已开屏外子树裁剪**：这一发**窗口内部**没有节点命中「自身屏外」，一棵都没裁。"
+            : " **已开屏外子树裁剪**：" + subtrees + " 个节点自身 IsOffscreen=true，其子节点一律没下探——" +
+              "那下面本来有几个节点**给不出**（没去导航就数不到，省掉的正是这一段），别读成「那些子树本来就是空的」；" +
+              "被裁的那些节点都带 ChildrenTrimmed=true。于是这棵树比不开裁剪时少节点，Path 的 #序号与 ChildCount 跟着变，" +
+              "落在被裁子树里的控件只能改走 FromHandle 补回溯键（ViaHandle／NotInUia **可能**升，等式仍闭合；靶上这一发没升，因为值层那些控件都不在被裁子树里）。" +
+              "⚠ IsOffscreen 在现网实测不可信（状态栏各格正常显示却全报屏外），这一刀可能连界面上真看得见的子树一起裁了。";
+        return cut + OffscreenRootsTail(offscreenRoots);
+    }
 
     /// <summary>把整棵树的耗时拆成 顶层 FindAll／导航／缓存属性读／节点内其余，再加一发**单次往返基线**。
     /// 有了这几段才答得上"慢在属性个数还是慢在元素个数"（现网 46~74 ms/节点、靶 2.4 ms/节点，两个数放一起说明不了任何事）。
@@ -289,7 +309,17 @@ internal static class UiaWalker
         // 省的是导航那一段（跨进程次数＝导航次数），代价是这棵树少一整批节点——所以被裁的那些必须带
         // ChildrenTrimmed=true，ChildCount=0 与"没去看"绝不能长得一样。
         // ⚠ 判据不可信这条已随开关自述（IsOffscreen 现网实测会把正常显示的状态栏报成屏外），风险由开开关的人担。
-        bool cutSubtree = trimOffscreen && offscreen;
+        // ⚠ **唯独顶层窗口自身报屏外时那一棵不裁**（2026-12-27 实测逼出来的）：主窗被最小化后 provider 把**窗口根本
+        // 自己**也报成屏外，规则就在最顶上生效——整棵子树一个节点都不采（4.8 靶实测 51 → 1），而那 1 个节点跟
+        // "那扇窗没有控件"完全分不开，正是本仓库最忌的假空。窗口**里面**的屏外节点（菜单、列头、没展开的页签）照旧裁。
+        // 判"顶层"用 depth==0（＝Walk 的 roots 循环直接下发的那一层），不用 ControlType=="Window"：
+        // 后者遇到无窗目标、或根不是窗口的形状就判不出来。代价写进 README：目标最小化时这一刀省不下来。
+        bool topOffscreenWindow = depth == 0 && offscreen;
+        if (topOffscreenWindow) st.OffscreenTopWindows++;
+        // **标志不下发**是关键：只豁免根自己不够——最小化时它的每个子节点也各自报屏外，
+        // 挨个又都成了裁剪点，回来的就是"根＋一层"的扁平形状，比整棵裁光好不了多少。
+        bool trimHere = trimOffscreen && !topOffscreenWindow;
+        bool cutSubtree = trimHere && offscreen;
         if (cutSubtree) st.TrimmedSubtrees++;
         else if (st.Nodes < EngineLimits.MaxNodes)
         {
@@ -297,7 +327,7 @@ internal static class UiaWalker
             AutomationElement? child = Safe(() => TreeWalker.ControlViewWalker.GetFirstChild(e, cr), st);
             while (child is not null && st.Nodes < EngineLimits.MaxNodes && !tok.IsCancellationRequested)
             {
-                kids.Add(Build(child, path, kids.Count, depth + 1, st, tok, cr, trimOffscreen));
+                kids.Add(Build(child, path, kids.Count, depth + 1, st, tok, cr, trimHere));
                 AutomationElement cur = child;
                 child = Safe(() => TreeWalker.ControlViewWalker.GetNextSibling(cur, cr), st);
             }
@@ -337,6 +367,10 @@ internal static class UiaWalker
         /// 只有棵数：<b>那下面有几个节点给不出</b>——没去导航就数不到，而省掉的正是这一段，
         /// 拿"整棵树少掉的节点数"冒充它就得先不裁再走一遍。这句自述在 <see cref="TrimTail"/>。</summary>
         public int TrimmedSubtrees;
+        /// <summary>**顶层窗口**里自身报屏外的个数（＝多半被最小化或整扇藏起来的那些）。
+        /// 这一档不参与裁剪（见 <see cref="Build"/> 里那句 <c>!topWindow</c>），但必须在自述里点名——
+        /// 不然"整棵子树照原样报出来"跟"这个开关在这发上什么都没做"看起来一模一样。</summary>
+        public int OffscreenTopWindows;
         /// <summary>顶层 FindAll 回来几个窗口。超时那一路要说清"几个里还有几个根本没走到"，
         /// 否则"树里没有这个窗口"会被读成"这个进程没有这个窗口"。</summary>
         public int WindowsSeen;
@@ -353,7 +387,7 @@ internal static class UiaWalker
         {
             Nodes = Nodes, RealId = RealId, NumericId = NumericId, WithName = WithName,
             Offscreen = Offscreen, Errors = Errors, WindowsSeen = WindowsSeen, NavCalls = NavCalls,
-            TrimmedSubtrees = TrimmedSubtrees,
+            TrimmedSubtrees = TrimmedSubtrees, OffscreenTopWindows = OffscreenTopWindows,
             RootFindTicks = RootFindTicks, NavTicks = NavTicks, PropTicks = PropTicks, RoundtripTicks = RoundtripTicks,
             RtControlTicks = RtControlTicks,
         };

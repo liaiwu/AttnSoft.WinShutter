@@ -258,6 +258,9 @@
 //         ⇒ ViaHandle／NotInUia 在靶上**没升**（「可能升」不是必然）。
 //       ⚠ 开了裁剪后屏外的列头／菜单项**不在树里** ⇒ README「能看到菜单与列头」只在默认档成立。
 //       `--uia-trim-offscreen` 没配 `--uia`、或出现在 `--list`／`--dump` 下 ⇒ 退出码 2（收了参数却不做事）。
+//       ⚠ **2026-12-27 起多一条顶层豁免**：根窗口**自身**报屏外时，那一棵整棵不裁（否则整棵树会在根上被裁光，
+//         1 个节点跟"那扇窗没有控件"分不开）。**本靶看不见这一档**——最小化时它的根窗口不报屏外（走的是 ⑮ 那条
+//         结构漏接，87 节点里只有 37 个屏外），所以本靶的 143／125 与"裁 35 棵"一个数都不动；判据在 4.8 靶头 **⑨**。
 //     ⑲ 窗口归属线程 `editors[].windowThread`（2026-12-27，D42 缩到只剩的这一格）：值＝**创建这条窗口**的 OS 线程号，
 //       不是"此刻正在为它服务"的线程。期望：7 条编辑器**全等于同一个 tid**，而那个 tid 在 `threads[]` 里的栈顶是
 //       `WaitMessage` 那一带 ⇒ **消息泵线程**；这是拿另一个子系统（ClrMD 的栈）独立对上的，不是自己跟自己比。
@@ -267,8 +270,15 @@
 //         ⇒ 这一格**一律缺席**，是对的；**dump 档整档闸掉**——`--dump` 里 `Hwnd` 仍是当年快照的**真句柄数值**，
 //         拿它问今天的系统会安静报回一个毫不相干的 tid，所以缺席之外 `_meta.notApplicable` 里必须有
 //         `values.windowThread` 那一句（两个计数同时缺席，0 也算"全对上"那种冒充）。
-//       ⚠ "自己没句柄就退到最近一个有句柄的祖先问一次"这一条**靶上从没触发过**（现有靶形里没句柄的控件，
-//         往上走到头也没有句柄）：分支留着但**未验**，别当已验事实读（同 D17「≥N 分支」的先例）。
+//       ⚠ "自己没句柄就退到最近一个有句柄的祖先问一次"这一条：加 ⑲ 时**还没有靶形能触发**（当时写"分支留着但
+//         未验"），同日靠 `--dropped-handle` 造出来了 ⇒ 判据挪到 **⑳**，这一条只说默认靶上它不咬合（viaAncestor 0）。
+//     ⑳ `CtlTarget.exe --dropped-handle`（默认关；把 ⑲ 里"借最近有句柄的祖先"那条**从没触发过的分支**变成可复跑）：
+//       主窗上多一条 `editDropped`，它的句柄由派生类自己 `DestroyHandle()` 拆掉、每 300 ms 拆一次（布局会建回去，
+//       只拆一次不稳定）⇒ editors **8**、`editorsNoHandle` **1**、**`windowThreadViaAncestor` 必须 = 1**、
+//       `windowThreadUnmatched` 仍 **0**；那一条 `hwnd=0` 却有 `windowThread`，且与其余 7 条自己窗口的 tid **相同**
+//       （承载它的就是主窗）。回溯键等式照样闭合（`Anchored+ViaHandle+HandleFailed+NoHandle == ValueItems`）。
+//       ⚠ 4.8 靶上有同名开关（⑥）：两档读句柄的路不同形（modern `_window`→HWND 结构 ／ 4.8 `window`→`handle`），
+//         所以两边都要有，实测两档各命中 1；默认档（开关关）这些数一个都不动。
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -675,6 +685,21 @@ if (args.Length > 0 && args[0] == "--hidden")
     roots.Add(hidden);
 }
 
+// ---- 可选：`--dropped-handle` 造"父窗有句柄、子控件没句柄"（2026-12-27；验 windowThreadViaAncestor 那条分支）----
+// 这条也不是自然状态：给已建句柄的窗体加子控件，WinForms 通常连带把子的句柄也建出来，所以让派生类自己调一次
+// `Control.DestroyHandle()`（protected，派生类能碰），并且**每个 tick 都拆一遍**——布局与校验可能把它建回去。
+// 4.8 靶上有同一形状（⑥）：两档读句柄的路不同（modern 是 `_window`→HWND 结构，4.8 是 `window`→`handle`），
+// 所以两边都要有，不能拿一档的结果替另一档说"验过了"。默认关着，不动 editors 7 与 33/14/16 那套基线。
+if (args.Length > 0 && args[0] == "--dropped-handle")
+{
+    FakeEdit editDropped = new() { Name = "editDropped", Location = new Point(16, 470), Size = new Size(180, 24) };
+    editDropped.SetEditValue("丁");
+    form.Controls.Add(editDropped);
+    System.Windows.Forms.Timer tDrop = new() { Interval = 300 };
+    tDrop.Tick += (_, _) => editDropped.DropHandle();
+    tDrop.Start();
+}
+
 // ---- 可选：`--gates` 造越上限的形状：表 40／列 300／行 200／树 40 棵／每树 text 200 条 ----
 // 与 --many、--many-forms 同一态度：**只为越闸存在，不代表界面上真有这些东西**，默认关着。
 // 收进来是因为这四道闸在默认靶形上永远够不着，"代码有、形状没有"的分支谁复跑不了。
@@ -966,6 +991,11 @@ file class FakeEdit : TextBox
         get => fEditValue;
         set => fEditValue = value;
     }
+
+    /// <summary>`--dropped-handle` 用：把自己的窗口拆掉（父窗的句柄留着）。`Control.DestroyHandle()` 是
+    /// protected，派生类能调；值层因此读回 <c>hwnd=0</c>，而"归哪条线程"只能沿 <c>_parent</c> 退到父窗去问。
+    /// modern 这一档读句柄走 `_window`→HWND 结构，与 4.8 的 `window`→`handle` 不同形，所以两档都要有这个形状。</summary>
+    public void DropHandle() => DestroyHandle();
 }
 
 /// <summary>typed DataSet 生成的表长这样：**表类派生自 DataTable，行类派生自 DataRow**（由 NewRowFromBuilder 决定）。
