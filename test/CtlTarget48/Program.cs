@@ -1,0 +1,110 @@
+// CtlTarget48 —— .NET Framework 4.8 常驻靶（**不是交付物**，别当测试套件）。
+//
+// 它只为一件事存在：让 4.8 那几档读法有一个不靠"现网正好开着才能验"的回归靶。
+// 2026-12-27 之前这些全只有现网证据（现网一关就没，而现网采集件也不该拿来当常驻判据）：
+//   ① 属性袋按 key 对号读 `Control.Name`（D40）：4.8 的 key 静态字段叫 **PropName**，
+//      袋是 `Control.propertyStore`（内联结构）→ `objEntries`（`ObjectEntry.Key:Int16` ＋ `Value1:Object`）。
+//      modern 靶给不了这一档（它走 `_values`→`_entries`→`Value._object`）。
+//   ② 关掉、句柄已销毁的窗体的标题：4.8 的托管存文字段 `text` 该兑现（modern 的 `_text` 是空壳）。
+//      三种生命周期各摆一条（早关／晚关／从没显示），让"什么时候还读得出"这件事本身有答案。
+//   ③ 原生 `TreeView` 在 4.8 的字段档与顶层判据（`root`／`parent`／`text`，顶层按 `parent==0`，
+//      与 modern 的 `parent==_root` 不同档——这条错位 2026-12-26 在现网咬过一整批派生节点）。
+//   ④ 存值字段这一档（`fEditValue`）：编辑器判据就是"类型链上有它"，普通 BCL `TextBox` **没有**、
+//      所以不进 `editors`（这不是缺陷，是判据）；假类 `FakeEdit` 补上它才成编辑器——与 modern 靶同一手法。
+//
+// 期望（跑法见 `test/README.md`；条数按下"实测"那几行核）：
+//   `fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、`bagobjentries=["objEntries"]`、
+//     `bagobjkey=["Key"]`、`bagobjvalue=["Value1"]`、`editvalue=["fEditValue"]`、`ctltext=["text"]`；
+//     `bagvalues`／`bagdictcount`／`bagdictentry*`／`bagvalueobject` 是 modern 专有的，在 4.8 **必须 `(未命中)`**；
+//     `ctlname` 仍 `(未命中)`（明面 Name 字段两档都没有，真名走袋）。
+//   编辑器 4 条，`editors[].path` 的末段依次
+//     `editNamed`、`editNamed2`、`editSited`、`FakeEdit`（实测段名，最后那条就是类型全名——类在全局命名空间下）
+//     ↑ **前两条没有站点**（只有代码里的变量名），段名只可能来自属性袋 ⇒ ① 的当场证据；
+//       第三条走站点名（钉"站点 → 袋 Name"的先后，它自己没设 Name）；最后一条没设 Name ⇒ 退类型全名，
+//       **别读成"解袋失败"**，它本来就没名字。
+//   四条编辑器的值各是一档：`甲`（string）／`null`（确认空）／`3000.50`（decimal **尾零要保持**）／
+//     `2026-12-27 08:30:00`（DateTime，按固定区域性解析写死）；没设 Name 那条的 UIA AutomationId 是**数字**
+//     （拿 HWND 顶的，`IsRealName=false`），不是"真名读错了"。
+//   树 1 棵：`TopLevelNodes 2`、节点账 `4 ＝ 堆上 3 ＋ 无主 0 ＋ 内部虚拟根 1`、`texts` 三条非空（空文本排最后）。
+//   `forms` 4 条里三条 `Hwnd==0`（`closedButAliveTopForms=3`），**标题不是三条都能报**（2026-12-27 实测、两发逐字节等）：
+//     `关掉的窗·晚`（消息泵起来之后 Show/Close）**报得出**、`没显示过的窗` **报得出**、
+//     `关掉的窗·早`（泵起来之前就 Show/Close）**报不出**（字段已空 ⇒ 报成字段缺席，不报空串）。
+//     ⚠ 这条是实测事实，**机制没查**——别在结论里写"因为 Close 会清 text"之类的话；
+//       它顺带钉住一句要紧的读法：`closedButAliveTopForms` 是**个数**，与"几个报得出标题"不同域，别互相对。
+//
+// 值全部写死，不许随机（同一靶两发逐帧比是回归判据）。收尾沿用别的靶的约定：exe 同目录出现 stop.flag
+// （其写入时间晚于本进程启动）就关窗退出，不删文件、不用 kill。
+
+using System.Globalization;   // 日期值要按固定区域性解析，别跟着机器区域设置漂
+using System.Threading;             // 只要 Thread；WinForms 的 Timer 下面全名写出来（这里不 import 命名空间，避免两个 Timer 撞名）
+
+Application.EnableVisualStyles();
+Application.SetCompatibleTextRenderingDefault(false);
+
+Form form = new()
+{
+    Name = "ctlTargetForm48",
+    Text = "对照窗体48",
+    ClientSize = new Size(420, 250),
+    StartPosition = FormStartPosition.Manual,
+    Location = new Point(80, 80),
+};
+
+// ④① 假编辑器：有 fEditValue 才进得了 editors；其中两条**没站点但设了 Name** ⇒ path 段名只能来自属性袋。
+FakeEdit editNamed = new() { Name = "editNamed", Location = new Point(12, 12), Width = 180 };
+editNamed.SetEditValue("甲");
+FakeEdit editNamed2 = new() { Name = "editNamed2", Location = new Point(12, 42), Width = 180 };   // 确认空：故意不设值
+FakeEdit editUnnamed = new() { Location = new Point(12, 72), Width = 180 };                        // 没设 Name
+editUnnamed.SetEditValue(3000.50m);                                                                // decimal 尾零也得对
+FakeEdit editSited = new() { Location = new Point(12, 102), Width = 180 };
+editSited.SetEditValue(DateTime.Parse("2026-12-27 08:30:00", CultureInfo.InvariantCulture));
+// 站点要挂在 Container 上（与 modern 靶同一手法：Container.Add(控件, 名字)），不写这行就没有"有站点"这一档。
+var components = new System.ComponentModel.Container();
+components.Add(editSited, "editSited");
+
+// ③ 一棵原生树：两个顶层，其中一个带一个子节点。
+TreeView tree = new() { Name = "treeNet", Location = new Point(210, 12), Size = new Size(196, 150) };
+TreeNode topA = tree.Nodes.Add("根一");
+topA.Nodes.Add("子一");
+tree.Nodes.Add("根二");
+
+form.Controls.AddRange(new Control[] { editNamed, editNamed2, editUnnamed, editSited, tree });
+
+// ② 三种"关掉的窗"：早关（消息泵起来之前 Show/Close）、晚关（泵跑起来之后由计时器关）、从没显示过。
+Form closedEarly = new() { Name = "formEarly", Text = "关掉的窗·早" };
+closedEarly.Show();
+closedEarly.Close();
+Form closedLate = new() { Name = "formLate", Text = "关掉的窗·晚" };
+Form neverShown = new() { Name = "formNever", Text = "没显示过的窗" };
+Held.Forms.AddRange(new[] { closedEarly, closedLate, neverShown });   // 静态攥住：不然什么时候被回收是 GC 的事
+
+System.Windows.Forms.Timer t = new() { Interval = 400 };
+t.Tick += (_, _) => { t.Stop(); closedLate.Show(); closedLate.Close(); };
+
+string stopFile = Path.Combine(AppContext.BaseDirectory, "stop.flag");
+DateTime born = DateTime.UtcNow;
+new Thread(() =>
+{
+    while (true)
+    {
+        try { if (File.GetLastWriteTimeUtc(stopFile) > born) break; } catch { /* 还没出现 */ }
+        Thread.Sleep(300);
+    }
+    try { form.BeginInvoke(new Action(form.Close)); } catch { }
+})
+{ IsBackground = true }.Start();
+
+// net48 没有 Environment.ProcessId（那是 .NET 5+ 才有的），Core 那侧的 polyfill 也跨不到这个工程
+Console.WriteLine($"CtlTarget48 pid={System.Diagnostics.Process.GetCurrentProcess().Id}，窗口已显示；关窗口或在同目录放 stop.flag 即退出");
+Application.Run(form);
+
+static class Held { public static readonly System.Collections.Generic.List<Form> Forms = new(); }
+
+/// <summary>假编辑器：只要类型链上有 <c>fEditValue</c> 这一位就算编辑器（真 DX 的 BaseEdit 就是这样）。
+/// 刻意用字段而不是 auto-property——多一个后备字段就会把"链上只有 fEditValue 一个存值档"那条期望变成假通过。</summary>
+class FakeEdit : TextBox
+{
+    protected object? fEditValue;
+    public void SetEditValue(object v) => fEditValue = v;
+    public object? EditValue => fEditValue;
+}

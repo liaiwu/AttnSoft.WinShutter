@@ -14,6 +14,19 @@ namespace AttnSoft.WinShutter.Core;
 /// </summary>
 internal sealed class ClrLayout
 {
+    /// <summary>兜底用的域：只在类型自己问不出域时拿它读静态字段（多域进程拿它当"就当一个域"是错的，见 <see cref="StaticKey"/>）。</summary>
+    private readonly ClrAppDomain? _domain;
+    /// <summary>静态 key 号码的缓存按「槽位＋域」两维存，且缓存里带着当初是从哪个域读的：
+    /// 静态字段按 AppDomain 各存一份，只按槽位缓存会让第二个域的控件复用第一个域的号码。</summary>
+    private readonly Dictionary<Slot, (int? Key, string Domain)> _staticKeys = [];
+
+    /// <summary>静态字段得靠 <see cref="ClrAppDomain"/> 读（ClrMD 的 <c>ClrStaticField.Read</c> 要它）——属性袋按 key
+    /// 对号要从目标自己的静态 key 字段取号码，所以构造时把运行时带进来；不传时那一档(按 key 对号)按没认出来处理。</summary>
+    public ClrLayout(ClrRuntime? rt = null)
+    {
+        _domain = rt?.AppDomains.FirstOrDefault();
+    }
+
     public enum Slot
     {
         CtlSite, SiteName, CtlText, CtlHandleDirect, CtlHandleWrap, HandleInWrap,
@@ -28,22 +41,26 @@ internal sealed class ClrLayout
         CtlBag, BagValues, BagDictEntries, BagObjEntries,
         BindingCollControl, BindingPropName, BindingMemberInfo, BindToObject,
         MemberField, MemberPath,
+        // ↓ 属性袋按 key 对号（D40）：袋里的 Key 号码来自 Control 的静态 key 字段（两档不同名），
+        //   条目数组两档形状也不同（modern Dictionary<int,Value>._entries / 4.8 objEntries）
+        BagDictCount, BagDictEntryHash, BagDictEntryKey, BagDictEntryValue, BagObjKey, BagObjValue, BagValueObject,
+        BagNameKey,
     }
 
     private static readonly Dictionary<Slot, string[]> Names = new()
     {
         // Control 的站点（设计期创建的控件才有）：modern .NET 的 Control.Name 收在 PropertyStore 里、
-        // 不是明面字段（net10 实测只看到 <Properties>k__BackingField），所以真名这条只能从站点取，
-        // 运行时创建的控件读不到 Name——它靠 HWND 跟 UIA 节点的 AutomationId 配。
+        // 不是明面字段（net10 实测只看到 <Properties>k__BackingField）；D40 起从属性袋按 key 对号补读
+        // （见 BagNameKey / PropertyBagString）。
         [Slot.CtlSite] = ["site", "_site"],
         [Slot.SiteName] = ["name", "_name", "nameValue"],
         // 窗体/控件的存文字段，用来给"句柄已销毁的窗体"补回标题（系统侧 GetWindowText 没句柄就没得读）。
         // 两档实测不同，别当成对称的一档（2026-12-24 两发现网 + 靶各验过）：
         //   4.8＝Control 链上裸名 text，**兑现**——关了、没句柄的窗体也能报出它最后一次设的标题；
-        //   net10＝Control 链上 _text，字段**在但值是空壳**（Find 命中、ReadString 回 null），标题实存在
-        //          <Properties>k__BackingField:PropertyStore 属性袋里，要按袋里的键取（与 DataBindings 同一台机器，
-        //          见 Todo read-binding-member）。这一档留着不删：命中回显 ctltext=["_text"] 正是"字段对、值不兑现"
-        //          的自证，删了它就又变回"我们以为读不到"。
+        //   net10＝Control 链上 _text，字段**在但值是空壳**（Find 命中、ReadString 回 null）；D40 实测过它的
+        //          PropertyStore 属性袋里也**没有**标题条目（见 StaticKeyNames 旁注），所以 modern 侧关掉的窗体
+        //          报不出标题是事实，不是没解对 key。这一档留着不删：命中回显 ctltext=["_text"] 正是
+        //          "字段对、值不兑现"的自证。
         [Slot.CtlText] = ["text", "_text"],
         // WinForms 句柄三代：① Control.windowHandle 直接是 IntPtr（老式）
         // ② window 是包装对象，里面是裸 nint handle（4.8 / Core 3.1–7）
@@ -99,10 +116,10 @@ internal sealed class ClrLayout
         [Slot.CtlParent] = ["_parent", "parent"],
         // 控件自己的 Name（界面路径的段名用）。⚠ **nameValue 这条假设已被现网推翻**：2026-12-25 现网 4.8 活进程
         // 实测 `fields.ctlname=["(未命中)"]`，net10 靶同样未命中——**两档都没有明面的 Name 字段**（.NET Framework
-        // 也把 Name 收在属性袋里，不是我以为的裸字段）。所以 path 的段名只能靠 站点名 或类型名，
+        // 也把 Name 收在属性袋里，不是我以为的裸字段）。没解袋前 path 的段名只能靠 站点名 或类型名；
         // 真名要拿 UIA 的 AutomationId（实测可用：现网一个 ListView 的 id 就是它的控件名）。
-        // 这也把 read-binding-member（解 PropertyStore）的必要性从"modern .NET 那一侧"扩到**两档都要**。
-        // 候选名留着不删：命中回显是 (未命中) 正是这条假设被证伪的自证。
+        // 候选名留着不删（fields.ctlname 两档都 (未命中) 是自证）；真名由 D40 从属性袋按 key 对号读（BagNameKey），
+        // 读到了 path 就出 Name 段。
         [Slot.CtlName] = ["nameValue", "_name"],
         [Slot.TableName] = ["tableName", "_tableName"],
         [Slot.TableColumns] = ["columnCollection", "_columnCollection"],
@@ -154,6 +171,26 @@ internal sealed class ClrLayout
         // BindingMemberInfo：BindingField＝列名，BindingPath＝原始路径的表那一段（DataSet 时常是 "Table"）
         [Slot.MemberField] = ["_dataField", "dataField"],
         [Slot.MemberPath] = ["_dataList", "dataList"],
+        // ---- 属性袋按 key 对号（D40）：BagNameKey 是 Control 上的 static readonly int，
+        //      不在实例字段表里，候选名在 StaticKeyNames；下面几档是袋里条目数组自己的字段名 ----
+        [Slot.BagDictCount] = ["_count"],
+        [Slot.BagDictEntryHash] = ["hashCode"],
+        [Slot.BagDictEntryKey] = ["key"],
+        [Slot.BagDictEntryValue] = ["value"],
+        [Slot.BagObjKey] = ["Key"],
+        [Slot.BagObjValue] = ["Value1"],
+        [Slot.BagValueObject] = ["_object"],
+    };
+
+    /// <summary>属性袋 key 号码来源：控件的 static readonly int key 字段。两档不同名：modern .NET 叫
+    /// <c>s_namePropertyProperty</c>，4.8 叫 <c>PropName</c>（都已 MetaProbe 钉过）。号码**从目标进程自己的静态字段读**，
+    /// 不写死——<c>PropertyStore.CreateKey()</c> 是计数器自增（D33／D40）。
+    /// ⚠ <b>Text 没有这种 key</b>（D40 实测）：两档的 <c>Control</c>／<c>Form</c> 都没有 text 的静态 key 字段，
+    /// modern 关闭窗体的属性袋里也只有 Name／Size 等条目、没有任何字符串标题条目——关窗标题因此**进不了**这条路，
+    /// 4.8 仍靠 <c>text</c> 字段、modern 关窗后拿不到（别把"袋里没这条"编成候选名）。</summary>
+    private static readonly Dictionary<Slot, string[]> StaticKeyNames = new()
+    {
+        [Slot.BagNameKey] = ["s_namePropertyProperty", "PropName"],
     };
 
     private readonly Dictionary<string, ClrInstanceField?> _fields = [];
@@ -161,8 +198,9 @@ internal sealed class ClrLayout
     private readonly HashSet<string> _warned = [];
     private readonly HashSet<Slot> _looked = [];
 
-    /// todo(claude): modern .NET 的 `PropertyStore` 属性袋还没解：`_text` 字段在但恒空（标题实存在袋里），
-    ///   `Control.Name` 与 `DataBindings` 同在这一袋——见 Todo `read-binding-member`。在那之前 net10 侧关掉的窗体报不出标题。
+    /// 2026-12-27：属性袋已按需解（DataBindings → `EditValueBindingOf`；Control.Name → `PropertyBagString` 按 key 对号）。
+    /// 关窗标题不在其中：modern 的袋里没有文本条目、两档 Control/Form 也没有 text 的 static key 字段 ⇒ modern 关窗标题
+    /// 只能缺席；4.8 由 `text` 字段兑现。
 
     private readonly Dictionary<string, SortedSet<string>> _hit = new(StringComparer.Ordinal);
 
@@ -706,6 +744,145 @@ internal sealed class ClrLayout
         if (f is null) return null;
         try { return f.ReadString(addr, interior); } catch { return null; }
     }
+
+    // ============================ 属性袋按 key 对号（D40：Control.Name；关窗标题不在袋里，见 StaticKeyNames 旁注）============================
+
+    /// <summary>控件的 PropertyStore 属性袋里按 key 取一个字符串属性（<c>Control.Name</c>；关窗标题不走这条——见 StaticKeyNames 旁注）。
+    /// 返回三态：<c>BagRead=false</c>＝key 静态字段没认出／袋形状没见过（<b>不能读成"这个属性是空的"</b>）；
+    /// <c>BagRead=true</c> 而 <c>Value=null</c>＝袋读得通、里面确实没有这一条（或值不是字符串）。
+    /// 只读目标进程自己的 key 号码＋条目数组，不吃写死的号码（见 <see cref="StaticKeyNames"/>）。</summary>
+    public (string? Value, bool BagRead) PropertyBagString(ClrObject control, Slot keySlot)
+    {
+        int? key = StaticKey(keySlot, control.Type);
+        if (key is null) return (null, false);
+        if (Find(Slot.CtlBag, control.Type) is not ClrInstanceField bagF) return (null, false);
+        At? bag;
+        try { bag = BagOf(bagF, control); } catch { return (null, false); }
+        if (bag is null) return (null, false);
+        // 引用型载体为 null＝这个控件还没建过属性袋 ⇒ 确实没有属性，不是"没读到"
+        if (!bag.Value.Interior && bag.Value.Addr == 0) return (null, true);
+        try
+        {
+            if (Find(Slot.BagValues, bag.Value.Type) is ClrInstanceField valsF)
+                return BagStringModern(bag.Value, valsF, key.Value);
+            if (Find(Slot.BagObjEntries, bag.Value.Type) is ClrInstanceField objF)
+                return BagStringFramework(bag.Value, objF, key.Value);
+        }
+        catch (Exception e) { return BagMiss("按 key 取属性抛了 " + e.GetType().Name); }
+        return BagMiss("袋的载体既没有 _values 也没有 objEntries");
+    }
+
+    private (string? Value, bool BagRead) BagMiss(string why)
+    {
+        if (_warned.Add("bagkey:" + why)) Trace.Debug(Trace.Clr, "属性袋按 key 取属性走不通：{Why}", why);
+        return (null, false);
+    }
+
+    /// <summary>目标进程自己的 Control 静态 key 字段读号码；读不到返回 null（并按槽位记一笔未命中）。
+    /// ⚠ **域必须跟着这个控件的类型走**（<c>Control</c> 的 <c>Module.AppDomain</c>）：静态字段按 AppDomain 各存一份，
+    /// 多域进程（4.8 尤其常见——插件/隔离域各自加载一份 WinForms）里两个域的 key 计数器号码可以不同，
+    /// 拿错域的号码去对这个控件自己的袋，最坏撞中另一个字符串属性（<b>静默读错</b>），最好也是把"有 Name"报成"确实没有"。
+    /// 类型问不出域时才退到构造时那个兜底域，并且要在日志里说清这一步是猜的。</summary>
+    private int? StaticKey(Slot keySlot, ClrType? controlType)
+    {
+        _looked.Add(keySlot);
+        if (!StaticKeyNames.TryGetValue(keySlot, out string[]? names)) return null;
+        ClrType? ctl = WalkToBase(controlType, "System.Windows.Forms.Control");
+        ClrAppDomain? dom = null;
+        if (ctl is not null) { try { dom = ctl.Module?.AppDomain; } catch { } }
+        if (dom is null && _domain is not null)
+        {
+            dom = _domain;
+            if (_warned.Add("bagkey:domain-fallback"))
+                Trace.Debug(Trace.Clr, "属性袋按 key 取属性：类型自己问不出 AppDomain，退回运行时第一个域读静态字段——多域进程里这个号码可能是错域的");
+        }
+        string domId = dom is null ? "" : $"{dom.Address}";
+        if (_staticKeys.TryGetValue(keySlot, out var got) && got.Domain == domId) return got.Key;
+        int? v = null;
+        if (ctl is not null && dom is not null)
+            foreach (string n in names)
+            {
+                ClrStaticField? sf = null;
+                try { sf = ctl.GetStaticFieldByName(n); } catch { }
+                if (sf is null) continue;
+                try { v = sf.Read<int>(dom); } catch { v = null; }
+                if (v is not null) { AddHit(Key(keySlot), n); break; }
+            }
+        _staticKeys[keySlot] = (v, domId);
+        return v;
+    }
+
+    private static ClrType? WalkToBase(ClrType? t, string fullName)
+    {
+        for (ClrType? b = t; b is not null; b = b.BaseType)
+            if (b.Name == fullName) return b;
+        return null;
+    }
+
+    /// <summary>modern 档：<c>PropertyStore._values:Dictionary&lt;int,Value&gt;</c> → <c>_entries:Entry[]</c>。
+    /// 条目 struct 的 <c>key</c> 是 int、<c>value</c> 是内联 <c>System.Value</c>（字符串本体在 <c>_object</c>）；
+    /// 删过的条目 <c>hashCode</c> 为负（.NET Core 3+ 的 free-list 记法）跳过；只看 <c>_count</c> 以内的槽。
+    /// 任一档字段名对不上就返回 <c>BagRead=false</c>，绝不猜。</summary>
+    private (string? Value, bool BagRead) BagStringModern(At bag, ClrInstanceField valsF, int key)
+    {
+        ClrObject dict;
+        try { dict = valsF.ReadObject(bag.Addr, bag.Interior); } catch { return (null, false); }
+        if (dict.IsNull || dict.Type is null) return (null, true);
+        if (Find(Slot.BagDictEntries, dict.Type) is not ClrInstanceField entF) return BagMiss("Dictionary 上没有 _entries");
+        ClrObject arrObj;
+        try { arrObj = entF.ReadObject(dict.Address, false); } catch { return BagMiss("Dictionary._entries 读不出"); }
+        if (arrObj.IsNull) return (null, true);
+        int limit = int.MaxValue;
+        if (Find(Slot.BagDictCount, dict.Type) is ClrInstanceField cntF)
+        {
+            try { limit = cntF.Read<int>(dict.Address, false); } catch { return BagMiss("Dictionary._count 读不出"); }
+        }
+        ClrArray arr = arrObj.AsArray();
+        int n = Math.Min(arr.Length, Math.Max(0, limit));
+        for (int i = 0; i < n; i++)
+        {
+            ClrValueType ent = arr.GetStructValue(i);
+            if (!ent.IsValid || ent.Type is null) return BagMiss("Dictionary Entry 类型读不出");
+            if (Find(Slot.BagDictEntryHash, ent.Type) is not ClrInstanceField hashF ||
+                Find(Slot.BagDictEntryKey, ent.Type) is not ClrInstanceField keyF ||
+                Find(Slot.BagDictEntryValue, ent.Type) is not ClrInstanceField valF)
+                return BagMiss("Dictionary Entry 字段名对不上");
+            uint hash = ent.ReadField<uint>(hashF);
+            if ((int)hash < 0) continue;   // 删掉的槽：free-list 标记为负
+            if (ent.ReadField<int>(keyF) != key) continue;
+            ClrValueType val = ent.ReadValueTypeField(valF);
+            if (!val.IsValid || val.Type is null) return BagMiss("Entry.value 读不出");
+            if (Find(Slot.BagValueObject, val.Type) is not ClrInstanceField objF) return BagMiss("System.Value 上没有 _object");
+            return (BagObjectString(val.ReadObjectField(objF)), true);
+        }
+        return (null, true);
+    }
+
+    /// <summary>4.8 档：<c>Control.propertyStore</c>（内联结构）→ <c>objEntries:ObjectEntry[]</c>，
+    /// 每条 <c>Key:Int16</c>＋<c>Value1:Object</c>（字符串本体就在 Value1；未用的槽 Key=0）。</summary>
+    private (string? Value, bool BagRead) BagStringFramework(At bag, ClrInstanceField objF, int key)
+    {
+        if (key is < short.MinValue or > short.MaxValue) return BagMiss("key 号码超出 Int16（4.8 的 Key 是 Int16）");
+        ClrObject entries;
+        try { entries = objF.ReadObject(bag.Addr, bag.Interior); } catch { return BagMiss("objEntries 读不出"); }
+        if (entries.IsNull) return (null, true);
+        if (!entries.IsArray) return BagMiss("objEntries 不是数组");
+        ClrArray arr = entries.AsArray();
+        for (int i = 0; i < arr.Length; i++)
+        {
+            ClrValueType ent = arr.GetStructValue(i);
+            if (!ent.IsValid || ent.Type is null) return BagMiss("ObjectEntry 类型读不出");
+            if (Find(Slot.BagObjKey, ent.Type) is not ClrInstanceField keyF ||
+                Find(Slot.BagObjValue, ent.Type) is not ClrInstanceField valF)
+                return BagMiss("ObjectEntry 字段名对不上");
+            if (ent.ReadField<short>(keyF) != (short)key) continue;
+            return (BagObjectString(ent.ReadObjectField(valF)), true);
+        }
+        return (null, true);
+    }
+
+    private static string? BagObjectString(ClrObject o) =>
+        o.IsNull || o.Type?.Name != "System.String" ? null : (string?)o;
 
     /// <summary>不走槽位缓存的字段查找，只给"包装对象内部"这类一次性场合用（那些类型分布散，缓存没收益）。</summary>
     private static ClrInstanceField? FindFieldRaw(ClrType t, string name)

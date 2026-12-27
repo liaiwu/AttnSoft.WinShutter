@@ -32,6 +32,15 @@ public sealed class CaptureOptions
     /// <summary>是否采 UIA 控件树（比 Win32 慢一个数量级，所以是显式开关）。</summary>
     public bool Uia { get; init; }
 
+    /// <summary>采 UIA 树时，<b>节点自身照报、不再往它屏外的子树里下探</b>（默认关；只在 <see cref="Uia"/> 开着时有意义）。
+    /// 开它的唯一理由是省 provider 的固定成本（实测每元素 45~74 ms，与请求几个属性无关），
+    /// 代价是<b>输出形状变</b>：树里少节点、<c>Path</c> 的 <c>#序号</c> 与 <c>ChildCount</c> 跟着变，
+    /// 屏外的列头与菜单项就不在这棵树里了（README「能看到菜单项与列头」那句承诺只在默认档成立）。
+    /// ⚠ 判据本身可疑——<c>IsOffscreen</c> 现网实测<b>不可信</b>（状态栏各格正常显示却全报屏外），
+    /// 所以这一刀可能把界面上真看得见的子树一起裁掉。裁了几棵每次都在 <c>Warnings</c> 里自述，
+    /// 被裁的节点带 <c>ChildrenTrimmed=true</c>；默认档一个节点都不少。</summary>
+    public bool UiaTrimOffscreen { get; init; }
+
     /// <summary>是否走值层：读编辑器控件的值与网格背后的数据表。要多扫一遍托管堆，所以是显式开关；
     /// 不额外挂起目标——用的还是线程那一趟的同一份快照。</summary>
     public bool Values { get; init; }

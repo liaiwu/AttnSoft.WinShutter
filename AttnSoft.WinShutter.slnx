@@ -12,5 +12,6 @@
     <Project Path="test/FieldProbe/FieldProbe.csproj" />
     <Project Path="test/SameCheck/SameCheck.csproj" />
     <Project Path="test/MetaProbe/MetaProbe.csproj" />
+    <Project Path="test/CtlTarget48/CtlTarget48.csproj" />
   </Folder>
 </Solution>

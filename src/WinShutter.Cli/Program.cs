@@ -58,6 +58,7 @@ internal static class Program
                 Attach = a.Attach,
                 Ui = a.Ui,
                 Uia = a.Uia,
+                UiaTrimOffscreen = a.UiaTrimOffscreen,
                 Values = a.Values,
                 ReferrersOf = a.ReferrersOf,
                 RunId = runId,
@@ -93,7 +94,10 @@ internal static class Program
         "  watch: 第一行是一份完整快照，之后每拍两行（一行快照、一行它与上一发之差）；\n" +
         "         **整个 stdout 是 NDJSON（一行一份），要按行切，不能整份当单个 JSON 读**。--watch-count 到数就退，Ctrl+C 随时退。\n" +
         "         差只比身份与计数（编辑器按 HWND、表按 fingerprint＋第一个归属句柄、窗体按 类型＋站点名＋标题），不比几何；线程数与栈文本本来就会飘，别拿它当回归判据。\n" +
-        "  选项: --attach | --ui | --uia | --values | --referrers <类型名子串> | --dac <mscordacwks.dll>\n" +
+        "  选项: --attach | --ui | --uia [--uia-trim-offscreen] | --values | --referrers <类型名子串> | --dac <mscordacwks.dll>\n" +
+        "        --uia-trim-offscreen 只对**自身屏外**的那些节点生效：它们自己照报，但不下探其子树（其余节点照旧走）；**默认关**。\n" +
+        "        开了树就少一整批节点，Path 的 #序号与 ChildCount 跟着变，屏外的列头/菜单项不再在树里——裁了几棵每次写进 Warnings，\n" +
+        "        被裁的那些节点带 ChildrenTrimmed=true（那下面有几个节点给不出：没去走正是省掉的开销）。⚠ IsOffscreen 实测不可信，可能误裁看得见的子树\n" +
         "        --referrers 反查引用链：把该类对象是从哪个 GC 根、经哪些字段挂住的报出来（比值层还重，只追前 5 个目标）\n" +
         "        --values 读编辑器控件的值与网格背后的数据表（值在托管堆上，界面上未进编辑态的格子本来就没有值可读）\n" +
         "        --name 按进程名找活目标（可不带 .exe，大小写不敏感）；同名多实例时先按是否 .NET 进程、再按有无可见主窗过滤，仍不唯一则报错，请改用 --pid\n" +
@@ -185,6 +189,7 @@ internal static class Program
                 case "--list-all": a.List = true; a.ListAll = true; break;
                 case "--ui": a.Ui = true; break;
                 case "--uia": a.Uia = true; break;
+                case "--uia-trim-offscreen": a.UiaTrimOffscreen = true; break;
                 case "--values": a.Values = true; break;
                 case "--watch":
                 {
@@ -235,9 +240,9 @@ internal static class Program
             // 参数收了、什么也没做，调用方以为生效了就把结果外发了。
             if (a.Pid > 0 || a.ProcessName is not null || a.DumpPath is not null)
             { err = "--list 不接受目标参数——它就是用来找目标的"; return false; }
-            if (a.Ui || a.Uia || a.Values || a.Attach || a.DacPath is not null || a.Arch is not null || a.ReferrersOf is not null
+            if (a.Ui || a.Uia || a.UiaTrimOffscreen || a.Values || a.Attach || a.DacPath is not null || a.Arch is not null || a.ReferrersOf is not null
                 || a.WatchSeconds > 0 || a.WatchCount > 0)
-            { err = "--list 不接受 --ui/--uia/--values/--referrers/--attach/--dac/--arch/--watch/--watch-count（那是采集时的开关）"; return false; }
+            { err = "--list 不接受 --ui/--uia/--uia-trim-offscreen/--values/--referrers/--attach/--dac/--arch/--watch/--watch-count（那是采集时的开关）"; return false; }
             return true;
         }
 
@@ -248,6 +253,12 @@ internal static class Program
             err = "--pid、--name、--dump 三选一";
             return false;
         }
+        // 「收了参数却不做事」一律报错（与下面 --watch-count 那条同一纪律）：裁的就是 UIA 树，
+        // 没开 --uia 时它一句都不生效，调用方却会以为这份少节点的树是默认形状。
+        if (a.UiaTrimOffscreen && !a.Uia)
+        { err = "--uia-trim-offscreen 只在 --uia 下有意义（它裁的就是 UIA 树的子树）"; return false; }
+        if (a.UiaTrimOffscreen && hasDump)
+        { err = "--uia-trim-offscreen 用不了：dump 模式没有 UIA 树（UIA 需要活进程）"; return false; }
         // watch 的三条互斥都按"收了参数却不做事"来判：调用方以为生效了，就会把没有差的一份当差发出去。
         if (a.WatchSeconds == 0 && a.WatchCount > 0)
         { err = "--watch-count 只在 --watch <秒> 下有意义"; return false; }
@@ -274,11 +285,22 @@ internal static class Program
             CaptureReport r;
             try
             {
+                // D38 那道闸在 CLI 这一路同样生效（Core 内拒绝叠第二发 UIA 遍历）。慢靶实测：第一发 60 s 超时返回后
+                // worker 还在节点边界之间收手，第二拍 2 s 后就被拒，整场 watch 当场终止——而 --watch 的意义正是连续采，
+                // 慢 provider 恰恰是最容易撞闸的场合。所以这里先等前一发的 worker 真退出再采下一拍。
+                if (!WaitPreviousUiaDrain(tick)) return 1;
                 r = CaptureEngine.Capture(new CaptureOptions
                 {
                     Pid = a.Pid, ProcessName = a.ProcessName, DacPath = a.DacPath, Arch = a.Arch,
-                    Attach = a.Attach, Ui = a.Ui, Uia = a.Uia, Values = a.Values, RunId = "",
+                    Attach = a.Attach, Ui = a.Ui, Uia = a.Uia, UiaTrimOffscreen = a.UiaTrimOffscreen, Values = a.Values, RunId = "",
                 });
+            }
+            catch (InvalidOperationException e) when (e.Message.Contains("UIA 遍历仍在收手"))
+            {
+                // 等满上限还是没放手（provider 卡死）——这<b>不是</b>"目标退了"，所以不能走下面那个 0：
+                // 0 在调用方眼里等于"这一场 watch 正常跑完了"。
+                Trace.Error(Trace.Cli, "watch 第 {N} 拍被互斥闸挡下，到此为止：{Message}", tick + 1, e.Message);
+                return 1;
             }
             catch (Exception e)
             {
@@ -315,6 +337,28 @@ internal static class Program
         return 0;
     }
 
+    /// <summary>采下一拍之前，先等前一发的 UIA worker 真收手（D38 那道闸在 CLI 同进程这条路上同样会拒绝叠第二发）。
+    /// 慢靶实测两档：`--slow-uia 1500` 时 worker 1.4 s 就收手（等得到，第二拍照采）；`--slow-uia 5000` 时 30 s 都没退
+    /// ——在途那一次调用没回来就拦不住，这不是本刀能解决的事，所以等满就交回调用方按失败收场（退出码 1，
+    /// <b>不是</b>原来那个"目标退了"的 0）。没有 worker 在跑时这就是一次空判，普通目标的节奏一点不变。</summary>
+    private const int DrainWaitMs = 30_000;
+
+    private static bool WaitPreviousUiaDrain(int tick)
+    {
+        Thread? w = CaptureEngine.ActiveUiaWorker;
+        if (w is null || !w.IsAlive) return true;
+        Trace.Info(Trace.Cli, "watch 第 {N} 拍前先等上一发的 UIA worker 收手（最多 {S} s）", tick + 1, DrainWaitMs / 1000);
+        System.Diagnostics.Stopwatch sw = System.Diagnostics.Stopwatch.StartNew();
+        while (w.IsAlive && sw.ElapsedMilliseconds < DrainWaitMs) Thread.Sleep(200);
+        if (w.IsAlive)
+        {
+            Trace.Warn(Trace.Cli, "等满 {S} s 上一发的 UIA worker 仍没退出（provider 多半卡死）：这一拍不再试", DrainWaitMs / 1000);
+            return false;
+        }
+        Trace.Info(Trace.Cli, "worker 已收手（等了 {Ms} ms），继续采第 {N} 拍", sw.ElapsedMilliseconds, tick + 1);
+        return true;
+    }
+
     private sealed class Args
     {
         public int Pid;
@@ -325,6 +369,7 @@ internal static class Program
         public bool Attach;
         public bool Ui;
         public bool Uia;
+        public bool UiaTrimOffscreen;   // --uia-trim-offscreen：屏外节点自身照报、子树不下探（默认关，改了树就少节点）
         public bool Help;       // 只看用法：写 stdout、退出码 0，不采集
         public bool List;       // 发现模式：只列候选目标，不采集
         public bool ListAll;    // 连"无窗且非 .NET"的系统噪声一起列

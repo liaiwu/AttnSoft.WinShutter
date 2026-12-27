@@ -142,7 +142,8 @@ internal static class DataSourceResolver
                 //   与"字段在、值确实为空"折成同一个 IsNull，于是 2026-12-25 现网那一发
                 //   （fields.currencymanager=["(未命中)"]）被报成"currencyManager 也为空＝BindingContext 缺失"——
                 //   那是拿**没读到**当**确认为空**，正是本仓库四态纪律反复踩的那类坑。现在按三态各说各话。
-                //   todo(claude): 另一半没做——现网装的 DX 版本这个字段到底叫什么仍无活进程证据，别凭命名习惯猜候选名。
+                //   2026-12-27 现场真 4.8 活进程 FieldProbe 钉死：装的那版就声明在控制器类型上、名字正是候选名单第一条
+                //   `currencyManager`（旁边是 bindingContext／listSource）⇒ 不必再加候选名。纪律保留：别凭命名习惯猜。
                 ClrInstanceField? cmF = lay.Find(ClrLayout.Slot.CurrencyManager, ctl.Type);
                 string why = cmF is null
                     ? "控制器在、行集合为空；但 " + (ctl.Type?.Name ?? "(类型读不出)") +

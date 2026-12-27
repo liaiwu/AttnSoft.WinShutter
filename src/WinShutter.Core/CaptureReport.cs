@@ -74,10 +74,11 @@ public sealed class EditorInfo
     /// 曾经还有一档 nofield（类型链上没有值字段、只带框架自己的字段名）——那条判据随 `fieldName` 一起撤了，
     /// 现在认编辑器只认存值字段，没有值字段的对象根本不进 `editors`。</summary>
     /// <summary>界面路径：<c>顶层窗体标题/容器/本控件/</c>（尾部带 <c>/</c>）。段名依次取 顶端窗体标题 → 站点名 →
-    /// 框架自己的 <c>Control.Name</c> 字段 → 类型全名。⚠ <b>第三档在两档运行时都实测 <c>(未命中)</c></b>：
-    /// <c>Name</c> 在 .NET Framework 与 modern .NET 都收在 PropertyStore 属性袋里，没有明面字段
-    /// （旧：以为 4.8 存在明面 <c>nameValue</c> 上，2026-12-25 现网改判，见 <c>ClrLayout.Slot.CtlName</c> 注释），
-    /// 所以现网段名实际只剩 站点名 或 类型全名，带真名的定位走 <see cref="AutomationId"/>。走的是托管 <c>_parent</c> 链，
+    /// 框架自己的 <c>Control.Name</c> → 类型全名。<c>Control.Name</c> 两档都不是明面字段（<c>fields.ctlname</c>
+    /// 两档都 <c>(未命中)</c>；旧：以为 4.8 存在明面 <c>nameValue</c> 上，2026-12-25 现网改判），
+    /// <b>D40（2026-12-27）起改为从 PropertyStore 属性袋按 key 对号读</b>（<c>fields.bagnamekey</c>：modern
+    /// <c>s_namePropertyProperty</c>／4.8 <c>PropName</c>），读到了就进段名（如 <c>panel1/editA</c>）；
+    /// 没设 Name 的控件才退类型全名；带真名的定位仍可走 <see cref="AutomationId"/>。走的是托管 <c>_parent</c> 链，
     /// 分段约定与 <see cref="UiNode.Path"/>／<see cref="UiANode.Path"/> 同一条（<c>NodePath</c>），所以能**并列给人比对**——
     /// 工具自己不做互校，见 <see cref="PathCheckInfo"/>。
     /// <b>它给的是逻辑归属不是几何</b>：谁在谁里面它有，谁挨着谁要看界面树的 <see cref="UiNode.Rect"/>。</summary>
@@ -511,6 +512,11 @@ public sealed class UiANode
     public int NativeHwnd { get; set; }
     public string Rect { get; set; } = "";
     public int ChildCount { get; set; }
+    /// <summary>开了 <c>--uia-trim-offscreen</c> 且这个节点自身 <c>IsOffscreen=true</c> 时为 true：
+    /// 节点本身照报，但<b>它的子节点一个都没走过</b>。刻意与 <see cref="ChildCount"/>＝0 分开——
+    /// 后者是「确实没有子节点」，前者是「没去看」，两者长得一样就是把「没读到」报成「没有」。
+    /// 所以这一格是 <c>bool?</c>：不开裁剪时永远为 null（字段缺席），默认档的输出与裁剪前逐字节同。</summary>
+    public bool? ChildrenTrimmed { get; set; }
     public List<UiANode> Children { get; set; } = [];
 }
 

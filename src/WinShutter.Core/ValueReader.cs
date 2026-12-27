@@ -42,7 +42,7 @@ internal static class ValueReader
 
     public static void Collect(ClrRuntime rt, CaptureOptions o, CaptureReport r)
     {
-        ClrLayout lay = new();
+        ClrLayout lay = new(rt);
         ValuesMeta vm = new();
         Dictionary<ulong, string> tables = [];                 // DataTable 地址 → 表名
         Dictionary<ulong, HashSet<int>> records = [];          // DataTable 地址 → 堆上 DataRow 的 record 号
@@ -288,6 +288,14 @@ internal static class ValueReader
                 if (txtKnown) g.Texts.Add((obj.Address, txt)); else g.TextUnread++;   // 带地址：末尾要把虚拟根那条剔掉
             }
         }
+        // 排序键必须是**全序**，否则"两发值层逐字节等"这条判据只在键碰巧唯一的地方成立。
+        // 现网活进程实测（2026-12-27，真 4.8 进程）：29 条编辑器里 **11 条**在前四个键上全部并列
+        // （Hwnd=0＋无站点＋ValueType 空＋Value=null——就是"运行时创建、句柄没建、值为 null、各绑不同列"那一批），
+        // 而 `List.Sort` 不稳定，谁在前跟着堆枚举顺序走，GC 一动就漂；两发因此"集合相同、顺序不同"。
+        // 更要紧的是编辑器超上限截断时"留下哪一批"也跟着漂。靶上永远看不出来：那 7 条（含 --many 造的 2050 条）
+        // 恰好每条值都不同。补齐到 ValueState → Path（收集阶段就填好了）→ Type → BindingMember → BindingPath → ValueNote
+        // （覆盖排序时点的**全部**出网字段；只加前几级仍会给"列名同、来源表不同"或"值同、Note 不同"留并列），
+        // 剩下真并列的条目所有出网字段逐条全等，换序也看不出来。⚠ 同类排序一律照这条检查：键必须覆盖该时点所有会出网的字段。
         editors.Sort((a, b) =>
         {
             int c = a.Hwnd.CompareTo(b.Hwnd);
@@ -295,7 +303,20 @@ internal static class ValueReader
             c = string.CompareOrdinal(a.SiteName, b.SiteName);
             if (c != 0) return c;
             c = string.CompareOrdinal(a.ValueType, b.ValueType);
-            return c != 0 ? c : string.CompareOrdinal(a.Value, b.Value);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.Value, b.Value);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.ValueState, b.ValueState);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.Path, b.Path);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.Type, b.Type);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.BindingMember, b.BindingMember);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.BindingPath, b.BindingPath);
+            if (c != 0) return c;
+            return string.CompareOrdinal(a.ValueNote, b.ValueNote);
         });
         // 先排齐再截：截断如果发生在堆枚举里，"留下的是哪一批"就跟着枚举顺序走，
         // 同一进程两发可能各留一半，--watch 的 diff 会凭空多出删增。
@@ -326,7 +347,12 @@ internal static class ValueReader
             c = string.CompareOrdinal(a.Owner, b.Owner);
             if (c != 0) return c;
             c = a.OwnerHwnd.CompareTo(b.OwnerHwnd);
-            return c != 0 ? c : a.OwnerHasHandle.CompareTo(b.OwnerHasHandle);
+            if (c != 0) return c;
+            c = a.OwnerHasHandle.CompareTo(b.OwnerHasHandle);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(a.OwnerTitle, b.OwnerTitle);
+            if (c != 0) return c;
+            return string.CompareOrdinal(a.Type, b.Type);
         });
         foreach ((string label, ulong src, string path, string? note, int gridHwnd, string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle, string type, string? uiPath) in grids)
         {
@@ -365,7 +391,19 @@ internal static class ValueReader
                      .ThenBy(kv => kv.Key))
         {
             if (outTables.Count >= EngineLimits.MaxTables) { Cut(vm, $"表只报前 {EngineLimits.MaxTables} 张（堆上共 {tables.Count} 张）"); break; }
-            refs.Sort((x, y) => { int c = string.CompareOrdinal(x.Label, y.Label); return c != 0 ? c : x.Hwnd.CompareTo(y.Hwnd); });
+            refs.Sort((x, y) =>
+            {
+                int c = string.CompareOrdinal(x.Label, y.Label);
+                if (c != 0) return c;
+                c = x.Hwnd.CompareTo(y.Hwnd);
+                if (c != 0) return c;
+                c = string.CompareOrdinal(x.Owner, y.Owner);
+                if (c != 0) return c;
+                c = string.CompareOrdinal(x.OwnerTitle, y.OwnerTitle);
+                if (c != 0) return c;
+                c = x.OwnerHwnd.CompareTo(y.OwnerHwnd);
+                return c != 0 ? c : x.OwnerHasHandle.CompareTo(y.OwnerHasHandle);
+            });
             outTables.Add(BuildTable(lay, rt, addr, tables[addr], refs,
                                      records.GetValueOrDefault(addr, []), vm,
                                      vias.GetValueOrDefault(addr, "(未知路径)"),
@@ -480,7 +518,19 @@ internal static class ValueReader
             if (c != 0) return c;
             c = string.CompareOrdinal(x.SiteName, y.SiteName);
             if (c != 0) return c;
-            return x.Hwnd.CompareTo(y.Hwnd);
+            c = x.Hwnd.CompareTo(y.Hwnd);
+            if (c != 0) return c;
+            c = x.TopLevelNodes.CompareTo(y.TopLevelNodes);
+            if (c != 0) return c;
+            c = x.NodesOnHeap.CompareTo(y.NodesOnHeap);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.TextsTruncated, y.TextsTruncated);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(x.Note, y.Note);
+            if (c != 0) return c;
+            c = string.CompareOrdinal(JoinDict(x.NodeTypes), JoinDict(y.NodeTypes));
+            if (c != 0) return c;
+            return string.CompareOrdinal(JoinTexts(x.Texts), JoinTexts(y.Texts));
         });
         if (filled.Count > EngineLimits.MaxTreeViews)
         {
@@ -569,11 +619,18 @@ internal static class ValueReader
         return (chain.Count == 0 ? "(读不到父链)" : string.Join(" › ", chain), topText, topHwnd, topHwnd != 0);
     }
 
+    /// <summary>排序并列时才用：把树的两档出网集合拼成可比串（不并列就不调，没有额外开销）。</summary>
+    private static string JoinDict(SortedDictionary<string, int>? d) =>
+        d is null ? "\0" : string.Join("\u0001", d.Select(kv => kv.Key + "=" + kv.Value));
+
+    private static string JoinTexts(List<string>? t) =>
+        t is null ? "\0" : string.Join("\u0001", t);
+
     /// <summary>窗体/控件的标题，两条路按顺序：<b>活句柄先走系统侧</b> <see cref="Win32Ui.WindowTitle"/>
     /// （那才是标题栏上此刻显示的东西），拿不到再退<b>托管存文字段</b>（<see cref="ClrLayout.Slot.CtlText"/>）。
     /// 这条退路只在 <b>.NET Framework 4.8 上兑现</b>（字段 <c>text</c> 实存标题）；modern .NET 的 <c>_text</c>
-    /// 是空壳，标题在 PropertyStore 属性袋里没解出来，所以那侧关掉的窗体仍报不出标题——认命到 read-binding-member
-    /// 那台机器做完为止，别把"字段命中"当"读到了"。</summary>
+    /// 是空壳——D40 实测过它的 <c>PropertyStore</c> 里也**没有**标题条目（只有 Name／Size 等），所以 modern
+    /// 侧关掉的窗体仍报不出标题，不是漏解了哪个 key。别把字段命中当"读到了"，也别把"袋里没这条"编成候选名。</summary>
     private static string? TitleOf(ClrLayout lay, ClrObject o, ulong hwnd)
         => Win32Ui.WindowTitle(hwnd) ?? lay.ReadString(lay.Find(ClrLayout.Slot.CtlText, o.Type), o);
 
@@ -581,8 +638,8 @@ internal static class ValueReader
     /// 段内的 <c>/</c> 换成 <c>∕</c>，这样一条路径不会被拆成两段）。走的是与 <see cref="OwnerChain"/> 同一条
     /// <c>_parent</c> 链，只是把形状换成**能跟 UiNode.Path／UiANode.Path 并列给人比对**的那种。并列不等于互校：
     /// 工具不拿这两条串比对方，等长双链那层已按用户决定不做（依据与翻案触发器见 <see cref="PathCheckInfo"/>）。
-    /// 段名依次取：顶端窗体的窗口标题 → 站点名 → 框架自己的 Name 字段（⚠ 两档实测都是 `(未命中)`：Name 在
-    /// PropertyStore 属性袋里没有明面字段）→ 类型全名。上限 20 层；
+    /// 段名依次取：顶端窗体标题（活句柄走系统侧、没句柄退托管文字段）→ 站点名 → `Control.Name`（明面字段两档都
+    /// 未命中；D40 起从 PropertyStore 属性袋按 key 对号读）→ 类型全名。上限 20 层；
     /// 链上某层连类型都读不出就整条放弃（字段缺席），不给半条路径让人当完整的读。</summary>
     private static string? PathOf(ClrLayout lay, ClrObject control)
     {
@@ -593,9 +650,11 @@ internal static class ValueReader
             string? tn = cur.Type?.Name;
             if (tn is null) return null;
             string? title = lay.DerivesFrom(cur.Type, "System.Windows.Forms.Form")
-                ? Win32Ui.WindowTitle(lay.HandleOf(cur) ?? 0) : null;
+                ? TitleOf(lay, cur, lay.HandleOf(cur) ?? 0) : null;
             string? site = SiteOf(lay, cur, cur.Type);
             string? name = lay.ReadString(lay.Find(ClrLayout.Slot.CtlName, cur.Type), cur);
+            // Name 两档都不是明面字段（CtlName 的候选两档都未命中）：D40 起按属性袋 key 对号补上
+            if (string.IsNullOrEmpty(name)) name = lay.PropertyBagString(cur, ClrLayout.Slot.BagNameKey).Value;
             string pick = NonEmpty(title) ?? NonEmpty(site) ?? NonEmpty(name) ?? tn;
             seg.Add(NodePath.Seg(pick));
             if (lay.Find(ClrLayout.Slot.CtlParent, cur.Type) is not ClrInstanceField pf) break;

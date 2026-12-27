@@ -139,6 +139,14 @@ public static class SnapshotDiff
         Add(d, d.Counters, "Counters", "bindingBagsUnread", va.BindingBagsUnread, vb.BindingBagsUnread, "属性袋没解出来的编辑器数");
         Add(d, d.Counters, "Counters", "treeViewsFound", va.TreeViewsFound, vb.TreeViewsFound, "原生树棵数");
         Add(d, d.Counters, "Counters", "treeNodesSeen", va.TreeNodesSeen, vb.TreeNodesSeen, "堆上的 TreeNode 实例数");
+
+        // 回溯覆盖那三个数：实测中途把目标主窗最小化那一拍，差里只看得见 uiaNodes 142→87，
+        // 「1 条改走 FromHandle 才把回溯键补回来」完全隐形，而它正是本节注释所说的「覆盖率漂移最该看见」那一类。
+        // pathCheck 只在同时开了 --values 与 --uia 时才有：任一侧没开就报成 (缺席)，**不拿 0 冒充「这一发配上过 0 条」**
+        // （Add 对两侧都是 null 的情况本来就不落条目，所以没开的那两发在这里一条都不出）。
+        Add(d, d.Counters, "Counters", "anchored", va.PathCheck?.Anchored, vb.PathCheck?.Anchored, "跟着 UIA 树配到回溯键的条数");
+        Add(d, d.Counters, "Counters", "viaHandle", va.PathCheck?.ViaHandle, vb.PathCheck?.ViaHandle, "UIA 树里没有、改用 FromHandle 补上的条数");
+        Add(d, d.Counters, "Counters", "notInUia", va.PathCheck?.NotInUia, vb.PathCheck?.NotInUia, "有原生句柄却不在 UIA 树里的条数");
     }
 
     private static string TableKey(TableInfo t)

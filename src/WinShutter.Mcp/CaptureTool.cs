@@ -14,7 +14,7 @@ internal static class CaptureTool
     public const string Name = "capture";
 
     private static readonly HashSet<string> AllowedArgs =
-        new(["pid", "name", "dump", "arch", "dac", "attach", "ui", "uia", "values", "referrers"], StringComparer.Ordinal);
+        new(["pid", "name", "dump", "arch", "dac", "attach", "ui", "uia", "trimOffscreen", "values", "referrers"], StringComparer.Ordinal);
 
     /// <summary>工具共用的说明走 server instructions，不塞进工具描述里复述。</summary>
     public static readonly string ServerInstructions =
@@ -25,6 +25,7 @@ internal static class CaptureTool
         + "（dump 没有窗口树、没有句柄数），字段里的空串是\"取到了，确实是空\"。\n"
         + "快照会挂起目标几百毫秒，动生产进程前先取得现场同意。\n"
         + "一个 host 一次只接一发 capture：上一发没回来就直接拒（不排队），慢的是 UIA，等它或先不带 uia。\n"
+        + "UIA 超时返回后若 worker 还在收手，闸跟着 worker 走：它退出前新 capture 也直接拒（不排队）；provider 真卡死时需重启 host。\n"
         + "要看变化就连续 capture 几发再调 `diff`（默认比最近两发，也可按 _meta.runId 指定）；host 只留最近 " + SnapshotDiff.MaxRing + " 发，更早的比不了。\n"
         + "本工具抓到什么就报什么，不做任何掩码：结果里就是界面上的真实业务数据，写进文件、工单或对话外传之前由使用者自己摘。";
 
@@ -67,6 +68,7 @@ internal static class CaptureTool
         "attach":  { "type": "boolean", "description": "true=不挂起附加（栈可能不全），false=默认的一致性快照。" },
         "ui":    { "type": "boolean", "description": "采 Win32 窗口树。" },
         "uia":   { "type": "boolean", "description": "采 UIA 控件树。" },
+        "trimOffscreen": { "type": "boolean", "description": "只对 uia=true 生效：**自身屏外**的节点照报、不下探其子树（其余节点照旧）。**默认关**；默认档与不开时逐字节同。开了树会少一整批节点，Path 的 #序号与 ChildCount 跟着变，屏外的列头/菜单项不再在树里——裁了几棵每次写进 Warnings，被裁节点带 ChildrenTrimmed=true（那下面有几个节点给不出：没去走正是省掉的开销）。⚠ IsOffscreen 实测不可信（正常显示的状态栏也报屏外），可能误裁看得见的子树。" },
         "values":{ "type": "boolean", "description": "值层：读编辑器控件的值（托管侧存值字段，不是 UIA 显示文本）与网格背后的数据表（行×列，按网格自己的数据源认归属）。要扫一遍托管堆，跟线程共用同一份快照，不额外挂起目标。" },
         "referrers": { "type": "string", "description": "反查引用链：给**类型名子串**（大小写不敏感，如 OrderDialog），把这些对象是从哪个 GC 根、经哪些字段/数组元素挂住的一路报出来——判\"关不掉/放不走\"就靠它。要把所有 GC 根走一遍，比值层还重，只追前 5 个目标；结果里 rootsSwept=false 时**不能把「没报出来」读成「没有引用」**。" }
       },
@@ -91,7 +93,10 @@ internal static class CaptureTool
         return Run(request);
     }
 
-    /// <summary>host 内互斥：一次只接一发 capture。</summary>
+    /// <summary>host 内互斥：一次只接一发 capture。<b>闸的生命周期跟 UIA worker 走（D38）</b>：
+    /// 0＝空闲；1＝这一发 capture 正在跑；2＝capture 已返回（多半是超时拿了部分结果），但它的 UIA worker
+    /// 还在收手——这时新发直接拒，不排队，直到 worker 真退出才放闸。宁可 provider 卡死时让 host 一直拒到重启，
+    /// 也不叠第二发遍历压同一个 UI 线程。</summary>
     private static int inFlight;
 
     /// <summary>本 host 会话里的快照环，供 <c>diff</c> 用。不常驻是刻意的（一个目标一个 host、
@@ -105,9 +110,15 @@ internal static class CaptureTool
         // （targets 那条不挂起任何进程，走另一个分支，不受这道闸管。）
         if (Interlocked.CompareExchange(ref inFlight, 1, 0) != 0)
         {
-            Trace.Warn(Trace.Mcp, "上一发 capture 还没结束，这一发直接拒绝（host 内互斥）");
-            return Fail("上一发 capture 还在跑：本 host 一次只接一发，不排队。等它返回再发，或者先别带 uia——" +
-                        "UIA 慢的时候两发叠在同一个目标上会把界面压死，结果也对不上是哪个时刻的。");
+            bool draining = Volatile.Read(ref inFlight) == 2;
+            Trace.Warn(Trace.Mcp, draining
+                ? "上一发的 UIA worker 仍在收手，这一发 capture 直接拒绝（闸跟 worker 走，D38）"
+                : "上一发 capture 还没结束，这一发直接拒绝（host 内互斥）");
+            return Fail(draining
+                ? "上一发 capture 已超时返回，但它的 UIA 遍历 worker 还在收手（未退出）：本 host 在它退出前不接受新发 capture，不排队。" +
+                  "等它收手后再试；若是 provider 真卡死了，这个 host 会一直拒收，请重启 host。"
+                : "上一发 capture 还在跑：本 host 一次只接一发，不排队。等它返回再发，或者先别带 uia——" +
+                  "UIA 慢的时候两发叠在同一个目标上会把界面压死，结果也对不上是哪个时刻的。");
         }
         // 每次采集一个 run：既进结果 _meta 也进这次调用的每一行日志，事后能把"这份结果"和"这段日志"对上。
         string runId = Guid.NewGuid().ToString("N")[..8];
@@ -132,6 +143,7 @@ internal static class CaptureTool
                 Attach = ReadBool(request.Arguments, "attach"),
                 Ui = ReadBool(request.Arguments, "ui"),
                 Uia = ReadBool(request.Arguments, "uia"),
+                UiaTrimOffscreen = ReadBool(request.Arguments, "trimOffscreen"),
                 Values = ReadBool(request.Arguments, "values"),
                 ReferrersOf = ReadString(request.Arguments, "referrers"),
                 RunId = runId,
@@ -154,8 +166,31 @@ internal static class CaptureTool
         }
         finally
         {
-            Interlocked.Exchange(ref inFlight, 0);      // 放行下一发；这条不走就永远拒
+            ReleaseOrHoldForWorker();
         }
+    }
+
+    /// <summary>采完/异常后怎么放闸（D38）：没有仍在收手的 UIA worker 就立刻放；有就把闸交给它——
+    /// 主线程此时**不放**（置 2），后台等它 <see cref="Thread.Join()"/> 到真退出再放。那个 worker 可能还要
+    /// 几十毫秒、也可能永远卡在 provider 里：前者下一发稍等就通，后者 host 从此拒收直到重启——两样都比
+    /// 悄悄放行后两发叠在同一个 UI 线程上安全。</summary>
+    private static void ReleaseOrHoldForWorker()
+    {
+        Thread? w = CaptureEngine.ActiveUiaWorker;
+        if (w is null || !w.IsAlive)
+        {
+            Interlocked.Exchange(ref inFlight, 0);
+            return;
+        }
+        Volatile.Write(ref inFlight, 2);
+        new Thread(() =>
+        {
+            try { w.Join(); } catch { }
+            Interlocked.Exchange(ref inFlight, 0);
+            Trace.Info(Trace.Mcp, "上一发超时后留下的 UIA worker 已退出：互斥闸放开，下一发 capture 可进");
+        })
+        { IsBackground = true, Name = "winshutter-uia-drain" }.Start();
+        Trace.Warn(Trace.Mcp, "capture 已返回但 UIA worker 仍在收手：闸保持关闭直到它退出（期间新发直接拒绝，不排队）");
     }
 
     internal static CallToolResult Ok(string json) => new()

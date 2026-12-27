@@ -11,6 +11,14 @@ namespace AttnSoft.WinShutter.Core;
 /// </summary>
 internal static class UiaWalker
 {
+    /// <summary>最近一个还没退出的 UIA 遍历 worker（D38）。超时返回后它可能仍在节点边界之间收手；
+    /// MCP host 的互斥闸据此决定要不要继续关着——闸的生命周期跟 worker 走，不跟主线程那层 try/finally 走。
+    /// 正常收完/异常/取消退出都在 worker 的 finally 里清槽；同一进程不叠第二发：槽里还有活 worker 就直接拒。</summary>
+    private static Thread? _activeWorker;
+
+    /// <summary>当前仍在跑的 UIA worker；null＝没有。host 只看它：活的就继续关闸，退了就放。</summary>
+    public static Thread? ActiveWorker => Volatile.Read(ref _activeWorker);
+
     /// <summary>UIA 客户端要求 STA 线程；另加超时上限——目标 UI 线程不响应时 UIA 调用会阻塞，
     /// 而"界面卡死"正是最需要它的场合，不能让它把整个取证拖没。</summary>
     public static void Resolve(CaptureOptions o, CaptureReport r)
@@ -35,36 +43,65 @@ internal static class UiaWalker
         CancellationTokenSource stop = new();
         CancellationToken tok = stop.Token;
 
-        Thread worker = new(() =>
+        Thread? worker = null;
+        worker = new Thread(() =>
         {
             UiaStats st = new();
             List<UiANode> roots = [];
             void Publish() => Volatile.Write(ref slot[0], new WalkResult([.. roots], st.Clone(), null));
             try
             {
-                Walk(o.Pid, roots, st, tok, Publish);
-                // Walk 里那些循环是"看到标志就退出"，不会抛——所以从循环退出来的那一路必须在这里补一次检查：
-                // 不补就既没有下面那句日志，还会把**半棵树**当完整结果发布出去（2026-12-25 慢 provider 实测：
-                // 60 s 超时后 worker 确实停了手，但日志里一点痕迹都没有）。
-                tok.ThrowIfCancellationRequested();
-                result = new WalkResult(roots, st, null);
+                try
+                {
+                    Walk(o.Pid, o.UiaTrimOffscreen, roots, st, tok, Publish);
+                    // Walk 里那些循环是"看到标志就退出"，不会抛——所以从循环退出来的那一路必须在这里补一次检查：
+                    // 不补就既没有下面那句日志，还会把**半棵树**当完整结果发布出去（2026-12-25 慢 provider 实测：
+                    // 60 s 超时后 worker 确实停了手，但日志里一点痕迹都没有）。
+                    tok.ThrowIfCancellationRequested();
+                    result = new WalkResult(roots, st, null);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 主线程已经放弃这棵树并记了 unread：这里**不发布结果**，只把"走了多少"写进日志留证。
+                    // ⚠ 必须 Information 起：MCP host 的日志下限就是 Information，写 Debug 等于这条机制
+                    //   在唯一需要它的场合（host 长活、worker 还在压目标）一点痕迹都不留。
+                    Trace.Info(Trace.Uia, "UIA 遍历在节点边界收到停止标志：已走 {N} 个节点、属性失败 {E} 个、已采完顶层窗口 {W} 个，用时 {Ms} ms 后收手",
+                        st.Nodes, st.Errors, Volatile.Read(ref slot[0])?.Roots.Count ?? 0, sw.ElapsedMilliseconds);
+                }
+                catch (Exception e)
+                {
+                    result = new WalkResult([], st, e);
+                }
             }
-            catch (OperationCanceledException)
+            finally
             {
-                // 主线程已经放弃这棵树并记了 unread：这里**不发布结果**，只把"走了多少"写进日志留证。
-                // ⚠ 必须 Information 起：MCP host 的日志下限就是 Information，写 Debug 等于这条机制
-                //   在唯一需要它的场合（host 长活、worker 还在压目标）一点痕迹都不留。
-                Trace.Info(Trace.Uia, "UIA 遍历在节点边界收到停止标志：已走 {N} 个节点、属性失败 {E} 个、已采完顶层窗口 {W} 个，用时 {Ms} ms 后收手",
-                    st.Nodes, st.Errors, Volatile.Read(ref slot[0])?.Roots.Count ?? 0, sw.ElapsedMilliseconds);
-            }
-            catch (Exception e)
-            {
-                result = new WalkResult([], st, e);
+                // D38：不管收完、取消还是异常退出，都在这里清槽——host 的闸跟着这把槽走，清掉（=worker 真退）才放行下一发。
+                Interlocked.CompareExchange(ref _activeWorker, null, worker);
             }
         })
         { IsBackground = true };
-        worker.SetApartmentState(ApartmentState.STA);
-        worker.Start();
+        try
+        {
+            // 同一进程不叠第二发 UIA 遍历（D38）：槽里还有活 worker（上一发超时后没收手）就拒，不排队、不叠。
+            // 上一发已死但槽还没来得及清（差一个指令的窗口）就帮它清掉再抢。
+            while (true)
+            {
+                Thread? prev = Interlocked.CompareExchange(ref _activeWorker, worker, null);
+                if (prev is null) break;
+                if (prev.IsAlive)
+                    throw new InvalidOperationException(
+                        "上一发的 UIA 遍历仍在收手（超时返回后 worker 还没退出）：同一进程不叠第二发 UIA 遍历。" +
+                        "等它收手后再采；若是 provider 卡死，请重启前端进程。");
+                Interlocked.CompareExchange(ref _activeWorker, null, prev);
+            }
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Start();
+        }
+        catch
+        {
+            Interlocked.CompareExchange(ref _activeWorker, null, worker);
+            throw;
+        }
         bool finished = worker.Join(EngineLimits.UiaTimeoutMs);
 
         if (!finished)
@@ -89,7 +126,10 @@ internal static class UiaWalker
                            "这棵树不完整，**没走到的那些窗口里没有控件，不等于界面上没有那些控件**。" +
                            $"已走 {pst.Nodes} 个节点、属性读取失败 {pst.Errors} 次；用时 {sw.ElapsedMilliseconds} ms。" +
                            "线程/栈与 Win32 结果不受影响。已发停止标志，worker 会在下一个节点边界收手" +
-                           "（**在途的那一次请求要等它自己回**，provider 卡死时仍然拦不住）。");
+                           "（**在途的那一次请求要等它自己回**，provider 卡死时仍然拦不住）。" +
+                           // 部分树上"节点少"有两个来源（没走到的窗口 ＋ 裁掉的子树），两句得出在一处，
+                           // 否则使用者会把一个来源的账归到另一个头上。
+                           TrimTail(o, pst.TrimmedSubtrees));
             Trace.Unread(r, Trace.Uia, "uia.ui.partialWindows");
             LogTimings(pst, sw.ElapsedMilliseconds);
             return;
@@ -108,9 +148,22 @@ internal static class UiaWalker
         Trace.Warn(r.Warnings, Trace.Uia, $"UIA 树：节点 {st.Nodes} 个、真名 AutomationId {st.RealId} 个、数字型 id {st.NumericId} 个" +
                        "（WinForms 拿 HWND 顶上去的，不是真名，已按全数字判出来并标 IsRealName=false）、" +
                        $"带 Name {st.WithName} 个、屏外 {st.Offscreen} 个、属性读取失败 {st.Errors} 次；用时 {sw.ElapsedMilliseconds} ms。" +
-                       (st.Nodes >= EngineLimits.MaxNodes ? $" 已达节点上限 {EngineLimits.MaxNodes}，树不完整。" : ""));
+                       (st.Nodes >= EngineLimits.MaxNodes ? $" 已达节点上限 {EngineLimits.MaxNodes}，树不完整。" : "") +
+                       TrimTail(o, st.TrimmedSubtrees));
         LogTimings(st, sw.ElapsedMilliseconds);
     }
+
+    /// <summary>开了屏外子树裁剪时的自述（D36 硬要求：**不许静默少节点**）；没开时是空串，默认档一个字都不多，
+    /// 靶上那 142 节点与两前端 308 的同构数因此都不动。
+    /// "裁掉了几个节点"这句**给不出真数**：没去导航就数不到那下面有几个，而省掉的恰好就是这一段——
+    /// 所以这句话把"不知道"本身写进去，宁可少报一个数，也不报一个造出来的数。</summary>
+    private static string TrimTail(CaptureOptions o, int subtrees) => !o.UiaTrimOffscreen ? "" : subtrees == 0
+        ? " **已开屏外子树裁剪**：这一发没有节点命中「自身屏外」，形状与不开裁剪时相同。"
+        : $" **已开屏外子树裁剪**：{subtrees} 个节点自身 IsOffscreen=true，其子节点一律没下探——" +
+          "那下面本来有几个节点**给不出**（没去导航就数不到，省掉的正是这一段），别读成「那些子树本来就是空的」；" +
+          "被裁的那些节点都带 ChildrenTrimmed=true。于是这棵树比不开裁剪时少节点，Path 的 #序号与 ChildCount 跟着变，" +
+          "落在被裁子树里的控件只能改走 FromHandle 补回溯键（ViaHandle／NotInUia **可能**升，等式仍闭合；靶上这一发没升，因为值层那些控件都不在被裁子树里）。" +
+          "⚠ IsOffscreen 在现网实测不可信（状态栏各格正常显示却全报屏外），这一刀可能连界面上真看得见的子树一起裁了。";
 
     /// <summary>把整棵树的耗时拆成 顶层 FindAll／导航／缓存属性读／节点内其余，再加一发**单次往返基线**。
     /// 有了这几段才答得上"慢在属性个数还是慢在元素个数"（现网 46~74 ms/节点、靶 2.4 ms/节点，两个数放一起说明不了任何事）。
@@ -142,7 +195,7 @@ internal static class UiaWalker
         return cr;
     }
 
-    private static void Walk(int pid, List<UiANode> roots, UiaStats st, CancellationToken tok, Action publish)
+    private static void Walk(int pid, bool trimOffscreen, List<UiANode> roots, UiaStats st, CancellationToken tok, Action publish)
     {
         CacheRequest cr = NewRequest();
         // 顶层窗口这一发 FindAll 用同一份请求：托管的 FindAll 没有 cache 形参，但会取**线程当前**推上去的那一份。
@@ -158,7 +211,7 @@ internal static class UiaWalker
             {
                 tok.ThrowIfCancellationRequested();
                 if (st.Nodes >= EngineLimits.MaxNodes) break;
-                roots.Add(Build(w, "", roots.Count, 0, st, tok, cr));
+                roots.Add(Build(w, "", roots.Count, 0, st, tok, cr, trimOffscreen));
                 publish();   // 这一根连同它之前的都齐了：换一次引用，超时那一路才拿得到"每根都完整、只是不全"的树
             }
             // 单次往返基线：一次真跨进程调用值多少钱。没有它，"每节点 X ms"这个数拆不开——
@@ -186,7 +239,7 @@ internal static class UiaWalker
     }
 
     private static UiANode Build(AutomationElement e, string parentPath, int ordinal, int depth, UiaStats st,
-                                 CancellationToken tok, CacheRequest cr)
+                                 CancellationToken tok, CacheRequest cr, bool trimOffscreen)
     {
         // 停止标志只在**节点边界**判：这是这张网里唯一还能收手的地方（在途请求与卡死的 provider 拦不住）
         tok.ThrowIfCancellationRequested();
@@ -229,13 +282,19 @@ internal static class UiaWalker
         string path = NodePath.Join(parentPath, NodePath.Seg(rawSeg));
 
         List<UiANode> kids = [];
-        if (st.Nodes < EngineLimits.MaxNodes)
+        // 屏外子树裁剪（默认关，见 CaptureOptions.UiaTrimOffscreen）：**节点自身照报**，只是不再往它的子节点导航。
+        // 省的是导航那一段（跨进程次数＝导航次数），代价是这棵树少一整批节点——所以被裁的那些必须带
+        // ChildrenTrimmed=true，ChildCount=0 与"没去看"绝不能长得一样。
+        // ⚠ 判据不可信这条已随开关自述（IsOffscreen 现网实测会把正常显示的状态栏报成屏外），风险由开开关的人担。
+        bool cutSubtree = trimOffscreen && offscreen;
+        if (cutSubtree) st.TrimmedSubtrees++;
+        else if (st.Nodes < EngineLimits.MaxNodes)
         {
             // 带 request 的重载是关键：导航这一发把子元素的六项一起带回来，读属性就不再跨进程（FlaUI 的 UIA2 路线同一做法）
             AutomationElement? child = Safe(() => TreeWalker.ControlViewWalker.GetFirstChild(e, cr), st);
             while (child is not null && st.Nodes < EngineLimits.MaxNodes && !tok.IsCancellationRequested)
             {
-                kids.Add(Build(child, path, kids.Count, depth + 1, st, tok, cr));
+                kids.Add(Build(child, path, kids.Count, depth + 1, st, tok, cr, trimOffscreen));
                 AutomationElement cur = child;
                 child = Safe(() => TreeWalker.ControlViewWalker.GetNextSibling(cur, cr), st);
             }
@@ -253,6 +312,7 @@ internal static class UiaWalker
             NativeHwnd = hwnd,
             Rect = rect,
             ChildCount = kids.Count,
+            ChildrenTrimmed = cutSubtree ? true : null,
             Children = kids,
         };
     }
@@ -270,6 +330,10 @@ internal static class UiaWalker
     private sealed class UiaStats
     {
         public int Nodes, RealId, NumericId, WithName, Offscreen, Errors;
+        /// <summary>开了裁剪时"自身屏外、子节点没下探"的节点数（＝裁掉的子树<b>棵</b>数）。
+        /// 只有棵数：<b>那下面有几个节点给不出</b>——没去导航就数不到，而省掉的正是这一段，
+        /// 拿"整棵树少掉的节点数"冒充它就得先不裁再走一遍。这句自述在 <see cref="TrimTail"/>。</summary>
+        public int TrimmedSubtrees;
         /// <summary>顶层 FindAll 回来几个窗口。超时那一路要说清"几个里还有几个根本没走到"，
         /// 否则"树里没有这个窗口"会被读成"这个进程没有这个窗口"。</summary>
         public int WindowsSeen;
@@ -286,6 +350,7 @@ internal static class UiaWalker
         {
             Nodes = Nodes, RealId = RealId, NumericId = NumericId, WithName = WithName,
             Offscreen = Offscreen, Errors = Errors, WindowsSeen = WindowsSeen, NavCalls = NavCalls,
+            TrimmedSubtrees = TrimmedSubtrees,
             RootFindTicks = RootFindTicks, NavTicks = NavTicks, PropTicks = PropTicks, RoundtripTicks = RoundtripTicks,
             RtControlTicks = RtControlTicks,
         };

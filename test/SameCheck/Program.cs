@@ -96,8 +96,13 @@ foreach (string line in stream.Split('\n'))
 {
     string l = line.Trim();
     if (l.Length == 0 || !l.StartsWith('{')) continue;
-    foreach (string p in Flatten(l)) cli.Add(p);
-    if (IsDiffDoc(l)) diffCli = true;
+    // 差分文档里**有元素才存在的键**（Counters[].Key 这类）不参与比对：两条流各自独立采两拍，一侧恰好
+    // 无变化、另一侧恰好线程数漂一个，差集就不是形状问题（实测三遍里两遍 318/314，多出的正是 Counters[].* 那 4 条）。
+    // 数组本身（X[]）照比——"这一档在不在"那层的形状差仍然抓得到；而差分文档由同一份
+    // SerializeDiff(Compare(...)) 产出，两个前端都不二次加工，元素级形状本来不可能有两样。
+    bool isDiff = IsDiffDoc(l);
+    foreach (string p in Flatten(l)) { if (!(isDiff && ElementShape(p))) cli.Add(p); }
+    if (isDiff) diffCli = true;
 }
 if (stream.Length == 0) problems.Add("CLI watch+diff 没输出（--watch/--watch-count 没实现或 --watch-count 没生效）");
 
@@ -106,8 +111,9 @@ foreach ((string name, string json) in RunMcp(mcpPath, pidA,
      ("watch:diff", "diff", "{}")]))
 {
     if (json.Length == 0) { problems.Add($"MCP {name} 没内容"); continue; }
-    foreach (string p in Flatten(json)) mcp.Add(p);
-    if (name == "watch:diff" && IsDiffDoc(json)) diffMcp = true;
+    bool isDiff = name == "watch:diff" && IsDiffDoc(json);
+    foreach (string p in Flatten(json)) { if (!(isDiff && ElementShape(p))) mcp.Add(p); }
+    if (isDiff) diffMcp = true;
 }
 
 List<string> onlyCli = [.. cli.Except(mcp)];
@@ -139,6 +145,10 @@ static bool IsDiffDoc(string json)
     }
     catch (JsonException) { return false; }
 }
+
+/// <summary>这个键路径是不是"只有数组元素里才有"的（<c>Counters[].Key</c>）。差分文档里这类键随内容出现与消失，
+/// 所以不参与两前端比对（判据见上面差分那一段）；<c>X[]</c> 本身（这一档在不在）不受影响。</summary>
+static bool ElementShape(string path) => path.Contains("[].", StringComparison.Ordinal);
 
 static string RunCli(string exe, string[] a)
 {

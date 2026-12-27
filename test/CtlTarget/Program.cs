@@ -79,19 +79,20 @@
 //          dxListOwn：dataAdapter 为空（软失败）＋ items 有 3 个手工项 → objectList「读到 3 条」
 //          dxListNull：dataAdapter 在、listSource 空（硬失败）、items 为空 → nullListSource，
 //          **不许被空的 items 报成「确实 0 条」**（dump 里的 DX 列表框正是这个形状）
-//     ⑥ 界面路径（2026-12-25 新加：`editors[].path` 与 `_meta.values.unresolved[].path`）：
-//       形状 `顶层窗体标题/容器/本控件/`，段名依次取 站点名 → 框架自己的 Name 字段 → 类型全名，顶端优先窗口标题
-//       net10 靶实测（modern .NET 的 Control.Name 埋在 PropertyStore，没站点那段只能出类型全名）：
+//     ⑥ 界面路径（2026-12-25 新加；**2026-12-27 D40 后段名多出真名**）：`editors[].path` 与 `_meta.values.unresolved[].path`
+//       形状 `顶层窗体标题/容器/本控件/`，段名依次取 顶层标题 → 站点名 → `Control.Name` → 类型全名
+//       net10 靶实测（D40：Control.Name 从 PropertyStore 属性袋按 key 对号读出来之后）：
 //         editSited → 对照窗体/editSited/                                      ← 站点名那一段对上了
-//         editA     → 对照窗体/System.Windows.Forms.Panel/<FakeEdit 的编译改名>/ ← 没站点就退类型全名
-//         comboPath → 对照窗体/pnlSited/System.Windows.Forms.ComboBox/          ← 容器有站点、控件没有
-//         comboEmpty→ 对照窗体/comboEmpty/，且 kind=objectList「读到 0 条」
+//         editA     → 对照窗体/panel1/editA/                                   ← 两段都是属性袋里的 Name（旧：Panel / 编译器改名类）
+//         editBound → 对照窗体/editBound/                                      ← Name 由 ⑭ 的绑定形状一起给出
+//         comboPath → 对照窗体/pnlSited/System.Windows.Forms.ComboBox/          ← 容器有站点；该控件没设 Name，仍退类型全名
+//         comboEmpty→ 对照窗体/comboEmpty/，且 kind=objectList「读到 0 条」    ← 设了 Name，所以出真名
 //       ⚠ 那几个假网格不挂任何窗体 ⇒ 整条路径只有它自己一段（`dxListNull/`）。**这等于说它不在界面上**，
 //          别把它读成"有个窗体叫 dxListNull"；链顶不是 Form 时就是这个形状。
-//       ⚠ `fields.ctlname` **两档都必须是 ["(未命中)"]**：net10 靶与现网 4.8 活进程各实测一次，都是未命中——
-//          Control.Name 在两档都收在 PropertyStore 属性袋里，没有明面字段可挖（旧：以为 4.8 的 nameValue 是明面字段、
-//          那档段名会出 "panel1"/"comboPath"，2026-12-25 现网改判）。所以段名实际只剩 站点名 / 类型全名，
-//          **带真名的定位只认 UIA 的 AutomationId**（下面回溯键那一段）；要挖袋子里的 Name 见 Todo read-binding-member
+//       ⚠ `fields.ctlname` **两档都必须是 ["(未命中)"]**：那说的是明面字段不存在（net10 靶与现网 4.8 活进程各实测过，
+//          旧：以为 4.8 的 nameValue 是明面字段，2026-12-25 现网改判）——**不代表 Name 读不到**：D40 走属性袋，
+//          命中回显在 `fields.bagnamekey`（modern `s_namePropertyProperty`／4.8 `PropName`）与 Bag* 那几档，期望见 **⑰**。
+//          没设 Name 的控件才退类型全名；带真名的定位仍可走 UIA 的 AutomationId（下面回溯键那一段）
 //       回溯键（同批，`--values`＋`--uia` 同开时）：`editors[].uiaPath`／`unresolved[].uiaPath` ＋ `.automationId`，
 //         由 UIA 树算：段=AutomationId，同父撞车才加 [i]，没 id 的段用 `Name#ControlType[i]`
 //           editA   → ctlTargetForm/panel1/editA        comboOwn → ctlTargetForm/comboOwn
@@ -224,6 +225,39 @@
 //       以及"单次往返基线到底有没有真跨进程"。实测判据：`--slow-uia 40` → 256 节点、导航单均 **≈45 ms**（＝sleep ＋ 往返）而缓存属性读 **≈3 ms**、
 //       基线 **0.87 ms**／对照（读已缓存的 `Name`）**0.0008 ms**；`--slow-uia 900` → 60 s 超时走 `partialWindows`。⚠ 那 72 个控件**只为抬高每元素单价存在**，
 //       别拿它们当界面形状或数进任何期望表。
+//     ⑰ 属性袋按 key 对号读 `Control.Name`（2026-12-27 D40；**关窗标题那半被实测否掉**）：
+//       `fields.ctlname` 仍是 `["(未命中)"]`（明面字段两档都没有），但 Name 现在从袋里读得出了——
+//       键号码取**目标进程自己的** Control 静态 readonly int（不写死号码）：net10 `s_namePropertyProperty`、
+//       4.8 `PropName`，命中哪档回显在 `fields.bagnamekey`。
+//       net10 的袋：`_values`(Dictionary<int,Value>)→`_entries`(Entry[]：`hashCode`/`key`/`value`)→`value._object`；
+//         合法条目的 `key` 可以是 **0**（主窗体 Name="ctlTargetForm" 就在 key=0 那条），删过的条目 `hashCode` 为负，
+//         只看 `_count` 以内，所以 `fields` 相应命中 `bagdictcount`/`bagdictentryhash`/`bagdictentrykey`/
+//         `bagdictentryvalue`/`bagvalueobject`；4.8 是 `propertyStore`(内联结构)→`objEntries`(ObjectEntry.Key Int16 /
+//         Value1 Object)，命中 `bagobjentries`/`bagobjkey`/`bagobjvalue`，`bagvalues` 那几档在 4.8 如实 `(未命中)`。
+//       期望（net10 靶实测）：`fields.bagnamekey=["s_namePropertyProperty"]`、`ctlbag=["<Properties>k__BackingField"]`、
+//         `bagvalues=["_values"]`、`bagdictentries=["_entries"]`、`bagdictcount=["_count"]`、`bagdictentryhash=["hashCode"]`、
+//         `bagdictentrykey=["key"]`、`bagdictentryvalue=["value"]`、`bagvalueobject=["_object"]`；`fields.ctlname` 仍 `(未命中)`；
+//         路径见 ⑥（editA→`对照窗体/panel1/editA/`、editBound→`对照窗体/editBound/`、comboPath 无 Name 仍类型全名）。
+//         取不到/结构不符 → 该控件 path 的那一段退回类型全名，**绝不报空串**。
+//       ⚠ **关窗标题不在袋里**（D40 实测）：两档 Control/Form 都没有 text 的静态 key 字段；net10 已关窗体
+//         （PickForm/GhostHeldForm）的属性袋逐条只有 Size/整数条目、没有任何字符串标题，`_text` 在句柄关闭后为空
+//         ⇒ net10 关窗标题仍缺席（`forms[].Text` 空）是事实；4.8 由 `text` 字段兑现，不靠袋。4.8 侧 D40 只有
+//         元数据级证据（MetaProbe：PropName/propertyStore/objEntries/Key/Value1），本轮未跑 4.8 活进程。
+//         ⚠ 键号码按**控件自己类型的 AppDomain** 读（静态字段按域各存一份；类型问不出域才退运行时首域）——多域未实测。
+//         4.8 活进程已兑现（2026-12-27 现网一发）：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、
+//         `bagobjentries/bagobjkey/bagobjvalue` 命中、`bagvalues` 与 `ctlname` 如实未命中；15 个无站点控件的 Name 与
+//         UIA AutomationId 逐条全等（0 处不一致）⇒ 独立第二来源证实按 key 没拿错条目。
+//     ⑱ 屏外子树裁剪（2026-12-27 D36；**默认关**）：CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`——
+//       节点**自身** `IsOffscreen=true` 时照常报出，但不再向它的子节点导航；被裁节点带 `ChildrenTrimmed=true`
+//       （`bool?`，不开裁剪时字段缺席 ⇒ 默认档输出逐字节不变），`ChildCount=0` 与「确实没子节点」靠这一格分开。
+//       `Warnings` 每次自述裁了几棵，并写明「那下面有几个节点给不出」（没导航就数不到，不编数）。
+//       net10 靶实测（本路复跑）：默认 `--uia` **143 节点**（屏外 53、零 `ChildrenTrimmed`、无裁剪句）→
+//         `--uia --uia-trim-offscreen` **125 节点**（35 个 `ChildrenTrimmed`，全部自身屏外、`ChildCount=0`、无 children；
+//         被裁的含表头 `PRICE/QTY/FLAG/TS/UID` 与 DataItem 单元格）；`--values --ui --uia` 两档
+//         `WithKey 15／Anchored 15／ViaHandle 0／NotInUia 0／HandleFailed 0／NoHandle 10` 完全一致
+//         ⇒ ViaHandle／NotInUia 在靶上**没升**（「可能升」不是必然）。
+//       ⚠ 开了裁剪后屏外的列头／菜单项**不在树里** ⇒ README「能看到菜单与列头」只在默认档成立。
+//       `--uia-trim-offscreen` 没配 `--uia`、或出现在 `--list`／`--dump` 下 ⇒ 退出码 2（收了参数却不做事）。
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -241,7 +275,7 @@
 //       "速查表" 2 行 × 2 列；"缓存表" 0 行 × 1 列（0 行要读成"确实是空表"，不是没读到）
 //
 // 刻意设计：装箱 DateTime 与装箱 int 是不同读法；`editSited` 的 `Control.Name` 为空、只有站点名，
-// 用来验「先站点名、再框架自己的 Name 字段」那条取名顺序（第三档两档运行时都读不到，见上面 `fields.ctlname` 那条）；
+// 用来验「先站点名、再框架自己的 Name」那条取名顺序（第三档明面字段两档都未命中，D40 起从属性袋按 key 对号读；见上面 ⑥ 与 ⑰）；
 // `editNull` 验 null 不抛；`editA` 的日期值用来复现"UIA 的 Value 是显示文本、托管 EditValue 才是准的"那条差异。
 // 网格那侧：decimal 与 DateTime 在 storage 里是**带类型数组的内联结构**、bool 存成字节、
 // 空单元格是 DBNull（必须跟"没读到"长得不一样）；Guid 那一列故意留成值层没解的一档，
@@ -475,10 +509,9 @@ components.Add(dxListNull, "dxListNull");
 
 // ==== 界面路径（Path）====
 // 一个**有站点**的容器里放一个**运行时创建、无站点**的下拉框：段名要把"站点名对得上"与"对不上就退类型全名"
-// 两种样子同时摆出来。comboPath 这一段**在两档运行时都只能出类型全名**：Control.Name 在 .NET Framework 与 modern .NET
-// 都埋在 PropertyStore 属性袋里（4.8 现网 2026-12-25 实测 `fields.ctlname=["(未命中)"]`，与 net10 一致）。
-// 另注意这个下拉框**压根没设 Name**（只有变量名叫 comboPath）——所以就算哪天解袋做成，这一段的期望仍是类型全名，
-// 别把它当"解袋之后就会出 comboPath"的靶形来改。
+// 两种样子同时摆出来。comboPath 这一段出类型全名是因为它**压根没设 Name**（只有变量名叫 comboPath）——
+// D40 解袋之后也仍如此，别把它当"解袋之后就会出 comboPath"的靶形来改；真正验 Name 段的是 editA（经 panel1）与
+// editBound／comboEmpty 那几个设了 Name 的控件。
 Panel pnlSited = new() { Dock = DockStyle.Right, Width = 140 };
 components.Add(pnlSited, "pnlSited");
 ComboBox comboPath = new() { Dock = DockStyle.Top };

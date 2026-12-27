@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- net48 单目标工程默认 LangVersion 是 C# 7.3（Launcher 那档同一条，也同这么写）：
+         不加这行，nullable 与 target-typed new 全过不了。 -->
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>CtlTarget48</AssemblyName>
+    <!-- ⚠ 这行不能省：.NET Framework 的 AnyCPU 默认 Prefer32Bit=true，64 位系统上会跑成 32 位进程，
+         于是这个靶只能被 x86 那档工具读到——x64 产物打它就是"位数不匹配、跳过托管层"，
+         而这靶要常驻验的正是托管那几档读法。launcher 那档同日踩过同一条。 -->
+    <Prefer32Bit>false</Prefer32Bit>
+  </PropertyGroup>
+
+</Project>

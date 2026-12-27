@@ -10,6 +10,11 @@ namespace AttnSoft.WinShutter.Core;
 /// </summary>
 public static class CaptureEngine
 {
+    /// <summary>仍活着的 UIA 遍历 worker（D38：超时返回后它可能还在节点边界之间收手）。null 或已退出＝没有。
+    /// 前端（MCP host）的互斥闸据此决定要不要继续关着——闸的生命周期跟 worker 走，Core 自己不做前端闸；
+    /// 同时 Core 内的 <see cref="UiaWalker"/> 会拒绝在旧 worker 未退时再起第二发（直接调 Core 的人也不会叠）。</summary>
+    public static Thread? ActiveUiaWorker => UiaWalker.ActiveWorker;
+
     /// <summary>采一次。返回的 <see cref="CaptureReport"/> 已补好 <c>_meta</c>（覆盖率、用时）并按需脱敏；
     /// 位数不匹配不抛异常——返回只含句柄数与控件树的报告（Warnings 与 _meta.unread 自述）；
     /// dac 取不到、进程不存在这类才抛异常，由前端决定退出码或 MCP 错误。</summary>
@@ -32,6 +37,9 @@ public static class CaptureEngine
 
         DataTarget? dt = null;
         Stopwatch swAll = Stopwatch.StartNew();
+        // dac 加载失败那句必须带上"目标是哪个构建"——D39 只认与目标同构建的 dac，不给这个数，hint 等于让人猜。
+        // r 声明在 try 里面、catch 够不着，所以只把这一小段运行时身份提前接出来，不为一句报错去挪整个报告对象。
+        string? targetRuntime = null;
         try
         {
             if (procName is not null) ResolveProcessName(procName, o);
@@ -88,6 +96,8 @@ public static class CaptureEngine
 
             foreach (ClrInfo c in dt.ClrVersions)
                 r.Runtimes.Add(new RuntimeInfo { Version = c.Version.ToString(), Flavor = c.Flavor.ToString() });
+            // 全列而不是只列 [0]：一个进程里可能同时有 4.x 与 Core 两档（SSR），dac 失败时报清是哪几档要匹配
+            targetRuntime = string.Join(" / ", dt.ClrVersions.Select(c => $"{c.Flavor} {c.Version}"));
 
             ClrInfo first = dt.ClrVersions[0];
             r.Meta.Flavor = first.Flavor.ToString();
@@ -210,11 +220,16 @@ public static class CaptureEngine
         catch (Exception e)
         {
             Trace.Fatal(Trace.Core, e, "WinShutter 失败: {Type}", e.GetType().Name);
+            // ClrMD 那句原文是 "Failure loading DAC: CreateDacInstance failed 0x…"（本机 dll 里核过），含 DAC ⇒ 这条判定真会走到。
+            // D39：只认同构建 dac，刻意不开 ignoreMismatch——硬读不匹配的 dac 会**静默读错**，比读不到更坏。
+            // 所以这句话必须给出目标的确切构建号（要的就是那一个）、该找哪个文件名、以及怎么把手上的 dac 递进来。
             if (e.Message.Contains("dac", StringComparison.OrdinalIgnoreCase))
-                Trace.Warn(Trace.Core, 
-                    "ClrMD 需要与目标版本匹配的 dac。Framework 4.x 本机通常有 " +
-                    @"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\mscordacwks.dll（x86 目标用 Framework\ 目录下的那份）；" +
-                    "内网机器无外网时可预置该文件——ClrMD 默认会去微软公共符号服务器找 dac。");
+                Trace.Warn(Trace.Core,
+                    $"dac 加载失败：ClrMD 只能用**与目标同构建**的 dac（本工具不开 ignoreMismatch：不匹配的 dac 会静默读错，比读不到更坏）。" +
+                    $"目标这份运行时是 {(targetRuntime ?? "没认出来（失败发生在枚举运行时之前，只能按下面的路径自己找）")}——要的就是这个构建的 dac。" +
+                    @"Framework 4.x 的文件叫 mscordacwks.dll，本机在 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\（x86 目标用 Framework\ 目录那份）；" +
+                    "modern .NET 叫 mscordaccore.dll（按构建分文件的那份在 dotnet 目录下，形如 mscordaccore_amd64_amd64_<版本>.dll）。" +
+                    "手上有了就用 `--dac <路径>` 指过来；不给 --dac 时 ClrMD 自己上微软公共符号服务器找，内网机器到不了那条。");
             throw;
         }
         finally
