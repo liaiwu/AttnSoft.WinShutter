@@ -206,13 +206,14 @@
 - 日志里把文本改结构化属性时，Serilog 的 `{Message}` 会给字符串**加引号**，整行被引号包住；要 `:l` 才按字面量渲染。这一发只在日志侧，结果 JSON 不受影响。
 
 ## 下次会话交接
-> 覆盖重写。写于 2026-12-27（我这边的现网四发＋D47，与另一路的 read-from-dump 都交完之后）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3` 现取，别信本文档。
-1. **现状**：`values-gap-closeout` 在跑，Todo **48 完成 / 2 未完成**：`ui-portrait` 已缩成 `editors[].windowThread` 一格、**等另一路的形状文档**（D42 二次改判），`uia-walk-subprocess` 转 **dormant**（两条可证伪的触发线写在那条 Todo 上）。两条都不是现在能动手的。**工作区未提交，且两路的改动混在同一批文件里**（另一路：`CaptureEngine.cs`／Cli／Mcp／`tools/make-dump.cs`／README 与三件套；我：`ClrLayout.cs`／`DataSourceResolver.cs`／`test/CtlTarget48/` 与三件套）——要不要提交、怎么分批，等 Law 说。
-2. **只剩一件要 Law 拍**：提交授权与分批。**另一路交回来的 `--arch` 已裁并做完（D48）**：dump 的位数由工具自己从 minidump 头读，不给 `--arch` 也通（实测 x64 与 x86 两份 dump 都对），给了就以它为准并在 `Warnings` 记一句与头不一致。⚠ 顺带把它那条"x86 的 4.8 dump 本轮没重验"也钉死了，钉出来是**一条死路**：头记的是**写手视角**，64 位写手给 32 位进程造的 dump 读不动（`--arch`／`--dac` 都救不回来，`0x80131c30`），正路是 `dotnet run tools\make-dump.cs -a x86`——`make-dump.cs` 已加自检。细节与实测数据见 `findings.md`〈位数与框架〉、`progress.md`（续 8）。
-3. **我这边本轮收的**：`entries` 那格现网第一发就撞上（**原判据的键名是我写错的**，条目数组归 `fields.listitems`）＋ 抓到并修 **D47**：未绑定原生列表框把 `entries` 数组的**容量**当条数（现网真 3522 报成 4096）；靶形进 4.8 靶 **⑤**（真 30／容量 256，只放 7 条抓不到）。
-4. **现值**：9 工程／**12 产物**；同构 **314/314、差集 0/0**（两路改动合在一起的联合状态实测）；net10 靶 33/14/16 与三条回溯键等式、`WithKey 15` 一字不动；4.8 靶 ①②③④⑤ 全对。
-5. **两路并行**：一条新坑——另一路的在途编辑会把整解决方案编断（缺一行 using 的 error 长得像全局回归）⇒ 编不过先看 `git status` 与文件时间戳分清是谁的笔。**它报告里两处与磁盘不符的口径我已补掉**：README 其实没登记 `make-dump.cs`（只在 `test/README.md`）、路线图还写"崩溃转储对齐（进行中）"⇒ 两处都已改。**它的 #5 我也独立复跑验实**（自己起靶造 dump 再读：活体与 dump 两侧都报 30 条、`notApplicable` 三项齐全）；4.8 靶那条 ListBox 的归属它自己在续 6 重写时已改口，磁盘上靶头只有 **⑤**。
-6. **仍挂着的未验**：多域进程的 AppDomain（D40 那处，要两域靶才有判据）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支（靶上不可达）、x86 的 4.8 dump。
-7. **跑法**：全在 `test/README.md`；4.8 靶的期望在它自己的靶头；慢靶 `CtlTarget --slow-uia [毫秒]` 专供超时／归因／撞闸；造 dump 用 `dotnet run tools\make-dump.cs -- <pid> <out.dmp>`（不进解决方案，产物仍 12）。
-8. **不应继续做**：不擅自提交／推送；未经同意不打现网；不动 `uia-walk-subprocess`；不给 `diff` 加未裁的新形状；不在仓库里放任何内部协作件、现场标识或本机落点（本轮现网四发的采集件全在临时盘）。
-9. **dormant 那条已把触发条件自己造了一遍：造不出来**（`progress.md` 续 9 有三发实录与复跑配方）。最狠的可造形状（慢靶每次 `WM_GETOBJECT` 睡 600 s）下 worker 也在 +120 s 自己收手、互斥闸自动放开、host 不重启即继续采 ⇒ 这一刀要开只能等真实现场证据，**别再为它建靶形**。
+> 覆盖重写。写于 2026-12-27 收工（D47／D48、dump 位数、dormant 取证、六处文案统一都落完并推平之后）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3`、`git log origin/main..HEAD --oneline` 现取，别信本文档。
+1. **仓库状态**：`values-gap-closeout` 在跑；本轮改动**已按"代码一笔／文档一笔"提交并推送**，工作树只剩 3 个未跟踪文件等 Law 裁——`claude.md`、`doc/external-tools.md`、`doc/uia-walk-cost.md`（后两份与 `findings.md` 的〈三条采集路〉〈位数与框架〉有内容重叠，入库要先定"哪一行归它"）。
+2. **Todo 48／2，两条都不是现在能动手的**：`ui-portrait` 已缩成只剩 `editors[].windowThread` 一格（D42 二次改判；身份/值/矩形/三棵树同一份结果里都有，再拼一份画像只翻倍体积），**形状文档在另一路手上**——那两个硬前提我写进了 `findings.md`〈待决问题〉：dump 档**必须显式闸**（dump 里 `Hwnd` 是读得出的真句柄值，拿它问今天的系统会安静报错一个 tid），以及 tid 在 `Threads[]` 里对不上时要配自述计数。
+3. **dormant 那条别再为它建靶形**：触发线①我造过一遍，**造不出来**——最狠的可造形状（慢靶每次 `WM_GETOBJECT` 睡 600 s，worker 卡在第一次调用上）下，worker 自报 **120138／120132 ms** 后在节点边界收手、互斥闸自动放开、host 不重启即继续采。这一刀要开只能等真实现场证据；三发实录与复跑配方在 `progress.md`（续 9）。
+4. **UIA 超时后的口径有六个落点，改要一起改**：`UiaWalker` 的超时 `Warnings` 两句（**这两句进结果 JSON，属契约文本**）、Core 抛的 `InvalidOperationException`、`CaptureTool` 的 `ServerInstructions` 与 host 拒收 `Fail`、CLI `WaitPreviousUiaDrain`。统一说法：worker 约 120 s 自退、期间新发被拒而不排队、**不用重启前端**，超过约 2 分钟仍不放行再重启。⚠ 这条**不外推**：形状是睡在 WndProc 里，死锁在内核对象／RPC 挂住没测。
+5. **dump 位数（D48）**：引擎自己从 minidump 头读，`--arch` 可省；给了就以它为准并在 `Warnings` 记一句与头不一致。⚠ **64 位写手造的 32 位进程 dump 是验实的死路**——`--arch x86`、`--dac` 指对 x86 那份都救不回来（dac 照头校验，`0x80131c30`），跨位数造全量 dump 还会撞 `ERROR_PARTIAL_COPY(299)` ⇒ 正路是 `dotnet run tools\make-dump.cs -a x86 -- <pid> <out>`（该文件已加位数自检，不匹配先告警再照写）。
+6. **现值**：9 工程／**12 产物、0 警告**；同构 **314/314、差集 0/0**；net10 靶 33/14/16·editors 7·`WithKey 15`·树 5+1+2==8；4.8 靶 ①–⑤（⑤＝未绑定原生 ListBox，**真 30／容量 256**，是 D47 那条"条数不是容量"的常驻判据，另配 UIA 侧 `ChildCount 31＝1 滚动条＋30 ListItem` 交叉核）；`--watch` 的 30 s 等待上限**短于** ~120 s 自愈是有意的（别当 bug 改，D44 那条有注）。
+7. **仍挂着的未验**：多域进程的 AppDomain（D40 那处，要两域靶才有判据）、`--uia-trim-offscreen`"开了但一棵没裁"那句分支（靶上不可达）、`--attach` 仍只在 net10 跑过。
+8. **跑法**：全在 `test/README.md`；4.8 靶的期望在它自己的靶头；慢靶 `CtlTarget --slow-uia [毫秒]` 专供超时／归因／撞闸；造 dump 见第 5 条。
+9. **坑**：〈遇到的错误与阻塞〉仍是唯一出处。本轮新增三条同族：两路并行时**另一路的在途编辑会把整解决方案编断**（缺 using 的 error 长得像全局回归 ⇒ 编不过先看 `git status` 与文件时间戳分清是谁的笔；停靶一律按 PID，别碰哨兵）；`SameCheck` 撞上 host 互斥拒收时是**崩栈**而不是报"这一发没跑到"（起靶后多等几秒再跑）；**PII 扫描漏 `-z`** 则中文文件名整批被跳过、"0 命中"是假的。
+10. **不应继续做**：不擅自提交／推送；未经同意不打现网；不动 dormant 那条；不给 `diff`、画像加未裁的形状；**别把现场类名、私有协作件名、本机落点写进仓库**——本轮我在 `plan.md` 里写了一次私有工具名，被自己的扫描抓回来（教训已写进阻塞清单：写完带"现网"字样的段落，先扫一遍再交）。
