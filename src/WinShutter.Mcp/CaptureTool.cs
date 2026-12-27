@@ -27,7 +27,7 @@ internal static class CaptureTool
         + "一个 host 一次只接一发 capture：上一发没回来就直接拒（不排队），慢的是 UIA，等它或先不带 uia。\n"
         + "UIA 超时返回后若 worker 还在收手，闸跟着 worker 走：它退出前新 capture 也直接拒（不排队）。"
         + "实测最狠的慢 provider 形状下约 120 s 自动放闸，**不用重启 host**；超过约 2 分钟仍在拒才重启。\n"
-        + "要看变化就连续 capture 几发再调 `diff`（默认比最近两发，也可按 _meta.runId 指定）；host 只留最近 " + SnapshotDiff.MaxRing + " 发，更早的比不了。\n"
+        + "要看变化就连续 capture 几发再调 `diff`（默认比最近两发，也可按 _meta.RunId 指定）；host 只留最近 " + SnapshotDiff.MaxRing + " 发，更早的比不了。\n"
         + "本工具抓到什么就报什么，不做任何掩码：结果里就是界面上的真实业务数据，写进文件、工单或对话外传之前由使用者自己摘。";
 
     private static readonly Tool Definition = new()

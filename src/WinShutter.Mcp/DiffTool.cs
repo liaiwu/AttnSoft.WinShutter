@@ -19,7 +19,7 @@ internal static class DiffTool
         Title = "比两发快照",
         Description =
             "比 host 会话里已经采过的两发 capture，返回一份 diff JSON（不是再采一次，不打扰目标）。\n"
-            + "不给参数＝比最近两发。给 prev/cur 就按它们的 runId 指定，runId 在每份结果的 _meta.runId 里；\n"
+            + "不给参数＝比最近两发。给 prev/cur 就按它们的 runId 指定，runId 在每份结果的 _meta.RunId 里（**PascalCase**，按 camel 去取会取到空）；\n"
             + "会话的环只留最近 " + SnapshotDiff.MaxRing + " 发，被挤出的比不了，这时会把现在有哪几发摊出来。\n"
             + "比的是身份与计数：编辑器按 HWND 配对报值变，表按 fingerprint＋第一个归属句柄报行数变，窗体按 类型＋站点名＋标题报增删，"
             + "另有 GDI/USER 句柄、窗体数、编辑器数、表数、节点数这些计数的增减。\n"
@@ -40,7 +40,7 @@ internal static class DiffTool
     {
       "type": "object",
       "properties": {
-        "prev": { "type": "string", "description": "基准那发的 runId（_meta.runId）。省略＝cur 的前一发。" },
+        "prev": { "type": "string", "description": "基准那发的 runId（在结果的 _meta.RunId 里，PascalCase）。省略＝cur 的前一发。" },
         "cur":  { "type": "string", "description": "对比那发的 runId。省略＝最近一发。" }
       },
       "additionalProperties": false
