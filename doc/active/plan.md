@@ -12,7 +12,7 @@
 
 ## 当前任务
 - **Slug:** values-gap-closeout
-- **状态:** 在跑。Law 2026-12-27 把复核后挂着的四项**全部点头，且都办完并实测**：建 4.8 常驻靶（D46）、SameCheck 差分档数法（D45）、`--watch` 撞闸语义定案（D44）、现网再扫 `--referrers`。Todo **45 完成 / 4 未完成**，剩的全不靠本地：`entries` 现网命中（等现场画面）、`read-from-dump` 收尾（缺同构建 4.8 dac，D39 不开 `ignoreMismatch`）、`ui-portrait`（D42 暂排后）、`uia-walk-subprocess`（不动）。**工作区未提交**——已推送的是 `9c6dca9`、`9c08055`，tip 一律现取
+- **状态:** 在跑。Law 2026-12-27 把复核后挂着的四项**全部点头，且都办完并实测**：建 4.8 常驻靶（D46）、SameCheck 差分档数法（D45）、`--watch` 撞闸语义定案（D44）、现网再扫 `--referrers`。Todo **48 完成 / 2 未完成**：`read-from-dump`（#5）由另一路办完并实测（本机同构建 dac 那关根本不是拦路石，见 `progress.md` 续 6）；`entries` 那格现网第一发就撞上（原判据的键名写错，见续 7），并顺带抓到一条真缺陷——**未绑定原生列表框把条目数组的容量当条数**，已修（D47）；`ui-portrait`（D42 暂排后）与 `uia-walk-subprocess`（不动）两条都不是本地能推的。**工作区未提交**（tip 一律现取，本文件不再抄哈希——抄过两轮都漂了）
 - **上一任务:** `wire-list-controls` —— 用户 2026-12-25 裁定 **complete**（按技能规矩落成 **complete with warnings**，两条 warning 见 `archive/2026-12-25-wire-list-controls/归档.md`）；**已归档并推送**
 
 ## 目标
@@ -31,7 +31,8 @@
 - [x] find-referrers —— complete｜ 见 `archive/2026-12-24-find-referrers/归档.md`（含取目标的嵌套类型口径与另一条复核线的 5 处修复）
 - [x] read-form-caption ＋ 结果 JSON 去转义 —— complete（已提交）｜ 窗体标题按两档读（4.8 兑现、modern .NET 的 `_text` 是空壳）；中文不再转义成 `\uXXXX`
 - [x] **wire-list-controls** —— complete with warnings（用户 2026-12-25 裁定 complete，同日归档）｜ 见 `archive/2026-12-25-wire-list-controls/归档.md`（蒸馏）与同目录 `流水.md`（原文）｜ 两条 warning：`entries` 现网从未命中（已挪下面待办）、「≥N」分支按 D5 不造靶永久未验
-- [ ] **`entries` 一档的现网命中**（从 wire-list-controls 挪出来，别把整件任务吊着）：判据写死可证伪——现网某一发 `_meta.values.fields.entries` 给出 `["_entries"]` 或 `["entries"]` 才算过；只出现 `["(未命中)"]` 不算。等一个有未绑定原生 ListBox 的画面，或 `TreeListLookUpEdit` 展开后下拉宿主里那棵真 TreeList ｜ 状态: 排队（要用户同意才挂现网）
+- [x] **`entries` 一档的现网命中**（从 wire-list-controls 挪出来）—— **判过（2026-12-27 现网三发之第一发就撞上）**，但**原判据的键名是我写错的**：`fields.entries` 这个键从来不存在，条目数组那格叫 `fields.listitems`。按实质判据 `fields.listitems ∋ {"_entries","entries"}` 已命中，链是 `itemsCollection→ListBox+ObjectCollection→ItemArray.entries`；同一发还当场抓到下一条那个真缺陷 ｜ 状态: 完成（措辞与三路证据见 `progress.md` 2026-12-27（续 7））
+- [x] **未绑定原生列表框把条目数组的容量当条数（2026-12-27 现网抓到并修）** —— `Slot.ListSize` 原只收 `_size`/`size`，4.8 的 `ListBox+ItemArray` 计数在 **`count`** ⇒ 第二步落空、降到 `entries` 后按数组长度报，**现网真 3522 条报成 4096**。补候选名 `count`（排最后，不惊动已有档）；三路独立对上 3522（改后复采＝同发 UIA 那个 List 枚举出 3522 个 ListItem＝同进程另一棵树的表节点数）。靶形进 4.8 常驻靶 **⑤**：加 130 删最前 100 ⇒ **真 30、容量 256**，改前 256／改后 30 同实例 A/B；net10 靶基线 33/14/16 与三等式、`WithKey 15`、同构 314/314 全不动 ｜ 状态: 完成（未提交）
 - [x] **`nullListSource` 被自有条目档盖掉**（复核改动带出来的假 0 路）—— 已修（2026-12-25，复核方就地改 `DataSourceResolver.cs`）：控制器失败分软/硬两类，只有「载体字段本身为空」的软失败才让 OwnItems 说话；`nullListSource` 与「基类链上没有 listSource」这两类硬失败优先返回。靶补 `DevExpress.XtraEditors.BaseListBoxControl` 假类一正一反（`dxListOwn`→3 条；`dxListNull`→`nullListSource`），net10 实测通过
 - [x] **gridNotes 换成结构化 `unresolved[]`**（现网实测暴露，2026-12-25 已实施）：每条带 `Type`／`SiteName`／`Hwnd`／`Owner`／`OwnerHasHandle`／`Kind`／`Via`／`Note`，与 `tables[]` 同一套身份口径，能按 Hwnd 落回 UIA/Win32 树——现在三条注记前缀全同、两条逐字节相同，指认不了任何一个。连带：判据 `GridsUnresolved==len(Unresolved)==len(GridNotes)`、靶补了"容器有站点、控件无站点"的 `comboPath`、两前端同构键数 72→**81 对齐**（CLI/MCP 差集为空）。契约加键但**不跳号**（未发布、无旧消费方） ｜ 状态: 完成，已提交 `d325434`
 - [x] **界面位置给两条串（用户口径）** —— 落地为「人读的 `path`（`_parent` 链，段名 顶端窗体标题→站点名→`Slot.CtlName`→类型全名；第三档**两档运行时都 `(未命中)`**）＋机走的 `uiaPath`/`automationId`（UIA 树算）」；与上一条 `unresolved[]` 并成一件事做完。**等长双链按用户决定不做**——`pathCheck` 实测 `DuplicatePaths=0`/`DuplicateIds=0`，一条串已唯一；两条串之间**也没有互校**（旧口径：句柄链＋名字链等长、空段 `?` 占位、逐层互校、对不上停在第几层，2026-12-25 改判，原文见 `findings.md`〈输出契约〉那条括注） ｜ 状态: 完成（已提交 `d325434`），现网三发实测 `DuplicatePaths=0` / `DuplicateIds=0`
@@ -50,7 +51,7 @@
 - [x] **table-column-fingerprint（含多网格归属）** —— complete（2026-12-25，靶 31/31、两前端同构 282/282）｜`tables[].Fingerprint`＝表名＋列名（**schema 键，不是实例键**——第一发只喂列名，靶上七张单列都叫 `K` 的表撞成一个键）＋ `tables[].Owners[]` 按控件各带一份归属 ｜ 见 `findings.md`〈窗体归属与标题〉与 `progress.md` 同日节
 - [x] **差分没报回溯键那三个数（D35）** —— **完成（2026-12-27，未提交）**：`SnapshotDiff.DiffCounters` 加 `anchored`／`viaHandle`／`notInUia` 三数，标签写明含义；`pathCheck` 只在同时开 `--values` 与 `--uia` 时有 ⇒ 任一侧没开时两侧都是 null、**不落条目、不拿 0 冒充**。改完同构仍 **314/314 差集 0/0**（不进矩阵：默认档 pathCheck 缺席）
 - [x] **`dual-bitness-release`（#4）** —— complete（代码 12-26、golden 回归 12-27）：`Properties/PublishProfiles/win-{x86,x64}.pubxml`（self-contained、**目录**产物）＋ `src/WinShutter.Launcher/`（net48：问位数→原样转发，输出**字节直拷**）＋ `tools\publish-both.cmd` ｜ 实测：`publish\` 三件套成型；x64 靶→x64、`SysWOW64` 起的 32 位进程→x86（`ToolBitness` 两向都对）；与直跑的差异只有实时字段（`UserObjects`、靶线程数、UIA 用时）｜ **golden 回归已跑（2026-12-27）**：`tools\publish-both.cmd` 重出后，同一活靶上 直跑／`publish\x64`／launcher 三份**键路径 264/264、双向差集 0**，值层抹掉耗时字段后**逐字节等**；x86 那一路第一次拿**真 32 位托管进程**（WoW64 powershell）复跑：launcher 自选 x86（`ToolBitness=x86`、16 线程读得到）、`publish\x86` 同数、`publish\x64` 打它 **exit 4** ｜ complete（跑法在 `tools\publish-both.cmd` 与 `test/README.md`，逐条数据在 `progress.md` 2026-12-27 节）｜ 旧：同一天早些时候那份用的是**自建 net48 `PlatformTarget=x86` 临时靶**（`publish\x86` 与 launcher 41/41、x64 打它 exit 4），那靶在仓库外、已不在盘上，**同一批判据本轮换 WoW64 powershell 重跑过**
-- [ ] read-from-dump（#5）: 值层接到 dump ｜ 状态: 排队 → **这一刀的拦路石已钉住（2026-12-27）**：真 4.8 x86 全量 dump 里 runtime 认得出，**DAC 过不去**（本机那份 `mscordacwks.dll` 与 dump 里的 4.8.10008.0 构建不匹配，`CreateDacInstance 0x80131c30`）⇒ 要么拿到同构建 dac、要么开 `ignoreMismatch` 硬读——**已裁（D39）：不开**，只认同构建 dac（`--dac` 指定或符号服务器拿到对应 mscordacwks）；拿不到就如实报错。另一条现场事实：`comsvcs.dll MiniDump` 造的 dump ACL 只给 SYSTEM/Administrators，工具读不了 ⇒ 造 dump 得用 dbghelp 自己那条路。值层在 net10 dump 上首跑本来就读得出来（editors 4／tables 12／树 2 棵 8 节点，与活体同数），UIA 那两个回溯键给不了、位数靠 `--arch` 告知
+- [x] read-from-dump（#5）: 值层接到 dump —— **完成并实测（2026-12-27，本地 4.8 x64 dump）**：本机 `4.8.10008.0` 同机造的 dump 与 `Framework64\v4.0.30319\mscordacwks.dll` 天然同构建——`--dac` 显式或 `auto` 都读通（`Desktop 4.8.10008.0 → Framework`）；活体 vs 同一靶 dump 逐字段对账值层全等（`editors 4`／`forms 4`／`closedButAliveTopForms 3`／`treeViews 1`（4 节点）／`unresolved 1`），不一致只有 UIA 派生的 `uiaPath`/`automationId`/`pathCheck`、Win32/GDI 与 run 级字段（清单与原因见 `progress.md` 2026-12-27（续 6））；dump 自述：`notApplicable` 标 3 项、Warnings 3 句、`ui`/`uia`/`UiNodes`/`GdiObjects` 缺席不报 0。net10 与 net48 两份产物读同一 dump 只差耗时/RunId。造 dump 收成 `tools/make-dump.cs`（单文件，`dotnet run` 跑，不进解决方案）。顺手修：`--attach`+dump 不再打「attach 模式没停住目标」假警告（CLI/MCP 也拒 `--arch`+活目标与 `--attach`+dump）；缺文件/坏 dump 改一句可操作报错（不再甩堆栈与本机源码路径）。**未做/待裁**：`--arch` 那句「ClrMD 拿不到位数」被推翻（`DataReader.Architecture` 拿得到），改成可省/可校验影响面见 `findings.md`〈位数与框架〉，等 Law 点头；x86 4.8 dump 本轮未重验（x86 工具产物没起）
 - [ ] ui-portrait（#6）: 单 JSON 画像 ｜ 状态: **已裁（D42）：暂排后**（排在剩余待办之后）；将来开工主键用 **HWND**（与 `editors[].Hwnd`／`Owners[].Hwnd`／`UiNode.Hwnd` 同一把钥匙），装哪些子系统到开工时再定
 - [x] **`add-net48-target`** —— Core 与 Cli 都是 `net10.0-windows;net48` ｜ 状态: 完成｜ net48 侧手写 `WindowsBase`/`UIAutomationClient`/`UIAutomationTypes` ＋ `System.Text.Json`（10.0.16：下界被 ClrMD→Azure.Core 顶到 10.0.3，而那发带两条 NU1903）；缺的 BCL 成员补在 `Polyfills/Downlevel.cs`（**只补同名同语义的**），改调用点的只有 6 处。**实测**：net48 产物打 net10 活靶三路全通（`UiaNodes 139`、`pathCheck` 三等式闭合、值层账与 net10 逐项相同）⇒ "4.8 的托管 UIA 客户端可能没有带 `CacheRequest` 的导航重载"这句担心被证伪。**仍未验**：它打真 4.8 活进程
 - [x] **`unify-log-emit`** —— 新增 `Core/Logging/Trace.cs`：Core 46 处 `Log.*` ＋ 24 处 `Warnings.Add` ＋ Unread/Truncated 全改走一处；`StderrSink` 多一个 `[sub]` 段 ｜ 状态: 完成｜ **前提**：结果里的 `Warnings`/`gridNotes` 文本一个字节不动（那是靶头与 README 的 oracle），子系统段只加在日志侧。实测落点 `[values] 18 [core] 7 [uia] 2 [path] 1 [cli] 1`。⚠ 中途把文本改结构化属性时用了 `{Message}`，Serilog 给字符串加引号 ⇒ 整行被引号包住，改 `{Message:l}` 才对
@@ -87,12 +88,13 @@
 - [x] MUST（待确认）：**UIA 属性打包不得改变输出形状**——树、`Path` 的 `#序号`、`ChildCount`、四态与属性失败计数都按"打包前"那份走 —— **靶上实测过**（139/139 逐字段全等）；**现网已验（2026-12-27 真 4.8 一发）**：`Anchored=16／ViaHandle=0／HandleFailed=0`（16 条靠缓存 `NativeWindowHandle` 配进树；provider 忽略缓存则读回 0 一条都配不上）、属性失败 0、带 Name 205/253
 - [x] MUST（待确认）：**UIA 超时后不许继续压目标，且收手要看得见** —— **实测过**（MCP host ＋ 只在 `WM_GETOBJECT` 上磨 400 ms 的慢靶）：主线程 60.9 s 返回、worker 64.0 s 留一句 `Information` 日志收手（该靶整树约 70 分钟 ⇒ 省掉约 69 分钟），同 host 第二发 0.5 s 被拒。⚠ 在途那一次与卡死的 provider 仍拦不住（托管路线根本没有连接／事务超时，只有原生 COM 的 `IUIAutomation2` 有）
 - [x] MUST（待确认）：树这一路在 **.NET Framework 4.8 活进程**上至少命中一次 —— **命中了**（2026-12-25 现网：`treeViews` 1 棵 6 节点，`treeviewroot`/`treenodetext` 都算命中）。⚠ 但**读错了**：`topLevelNodes=0`、6 条 text 全空串 ⇒ 这条只能算"字段名对上了"，读数不合格，另立 `net48-tree-toplevel` 收尾（我原先推的"认不出 `_root` 就退 `parent==0`、`Texts` 混进虚拟根"被现场**推翻**——现场 `root` 是命中的）
+- [ ] MUST（待确认）：**列表类控件报的条数必须是条数，不是条目数组的容量**——未绑定原生 ListBox 在 4.8 靶上真 30 条必须报 30（容量 256）；现网那一发改前 4096、改后 3522，且 3522 要能与同发 UIA 树里那个 List 的子节点数对上 —— **实测过**（靶 A/B 同实例、现网 A/B 同目标；数据见 `progress.md` 续 7）；失效于 `ClrLayout.cs` 的 `Slot.ListSize` ＋ 4.8 靶 ⑤
 - [x] SHOULD（待确认）：**文本四态各长得不一样**——真文本／空串（确实没有）／空集合（确实没有节点）／字段缺席（那档没认出来），差额写进 `note` —— **实测过**：靶 `treeEmpty` 给 `[]`、`treeNative` 给 5 条 Ordinal
 - [x] MAY（待确认）：`MaxTreeViews`/`MaxTreeTexts` 两道截断 —— **仓库靶 `--gates` 可复跑**（41 棵→40、250 条 text→200，逐树 `TextsTruncated` 与 `_meta` 两处都写；期望写死在靶头 ⑩）。⚠ 截断那发同时暴露等式不同域（`288+41+1=330 ≠ 335`），见 `findings.md`〈界面上的树〉——这条不是新缺陷，但"等式每发都成立"那句话要加前提"树没被截"
 
 ## 阶段（当前任务）
 
-**当前阶段:** Phase 1–5 已提交推送；本地这一批（D35／D36／D38／D40／D43／D44／D45／D46 ＋ 现网两扫）**全部完成、判据全过、未提交**。本任务在本地已经没有可开工的项了——剩 4 条 Todo 全挂现网或缺件。
+**当前阶段:** Phase 1–5 已提交推送；本地这一批（D35／D36／D38／D40／D43／D44／D45／D46／D47 ＋ 现网四扫 ＋ 另一路的 dump 那一刀）**全部完成、判据全过、未提交**。剩 2 条 Todo 都不靠本地写代码（`ui-portrait` 已裁暂排后、`uia-walk-subprocess` 不动），要往前推只剩两件：**Law 授权提交**，以及**裁另一路交回来的 `--arch` 那一句**（"dump 的位数 ClrMD 拿不到"已被实测推翻，改成可省／可校验的影响面在 `findings.md`〈位数与框架〉）。
 
 ### Phase 0: 先查现成答案（本任务硬门槛）
 - [x] 查本仓另一侧 → `TreeNode` 归组照抄 `ValueReader.cs` 的 `DataRow`（堆枚举 + 按字段归组，不要求树先被扫到）；`DerivesFrom` 已现成带缓存
@@ -174,6 +176,8 @@
 
 - D44：`--watch` 撞上互斥闸时**等而不终止**——每拍前等上一发 UIA worker 真退（≤30 s），等到继续采、等不到按失败退 **1**（否的是"撞闸就结束整场 watch 却返回 0"：慢 provider 恰恰是最需要连续采的场合，而 0 在脚本眼里等于跑完了；也否掉"跳过一拍"——那要在 CLI 里再发明一套节拍语义。实测两档：`--slow-uia 1500` 等 1.4 s 后第 2 拍照常采；`--slow-uia 5000` 等满 30 s 退 1）
 - D45：`SameCheck` 对**差分文档不比元素级键**（否的是"所有键路径一视同仁"——两条流各自独立采两拍，一侧恰好无变化、另一侧恰好漂一个计数器，差集就不是形状问题；数组本身在不在照比，"某一档整个没了"仍抓得住）
+- D47：**条数不许按条目数组的长度报，计数候选名要收全**——`Slot.ListSize` 补 `count`（4.8 `ItemArray` 的计数字段），且新名排在 `_size`/`size` 之后（否的是"降到集合本体后按数组长度数就够了"——那一格是**容量**，现网真 3522 报成 4096；也否掉"为 4.8 这一档单开一个特例槽位"：候选名列表本就是干这个的）。代价：`count` 是个常见字段名，只在"已经认定它是集合"的对象上生效，靠 net10/4.8 两靶基线＋现网 A/B 兜住没有抢错
+- D48：**dump 的位数由工具自己读，`--arch` 降为"可省的断言"**（否的是"继续要调用方告知位数"——minidump 头里就有，2026-12-27 实测；也否掉我自己第一版的"与头对不上就报错停下"——那条流记的是**造 dump 那一侧**的视角，WoW64 场景里人给的比头准，报错等于把对的一方拦在门外，改成以 `--arch` 为准并在 `Warnings` 记一句不一致）。代价两条：这一步必须走在位数闸**之前**（不挪就会把"拿错产物"报成"缺 dac"）；而**跨位数写手造的 dump 仍读不动**（dac 照头校验），所以文档里"可省"必须带这个前提
 - D46：**建 4.8 常驻靶**（否的是"4.8 那几档靠现网正好开着碰运气"——现网一关就没，而现网采集件本就不该当常驻判据；代价：产物 11→12、多一个靶要维护，且它只有 `Prefer32Bit=false` 才有意义）
 
 ## 遇到的错误与阻塞
@@ -192,6 +196,7 @@
 - **`.cmd` 里不能写 UTF-8 中文注释**：cmd.exe 按 OEM 代码页读文件，中文吃成乱码并**连后面的命令一起吞掉**（三条 dotnet 一条没跑）。批处理里只放 ASCII，说明放回 `.pubxml`/README。
 - **`.pubxml` 注释里出现 `--` 会让 MSBuild 直接拒载**（MSB4024）——我写的是 `--dac`。这类"配置写好了但整条不生效"的形状，跟空 `.slnx` 是同一族。
 - **`.NET Framework` 的 AnyCPU 可执行文件默认 `Prefer32Bit=true`**（64 位系统上跑成 32 位）：net48 那份不显式关掉，就静默变成"只能读 x86 目标"的工具，正好是它要解决的问题的反面。
+- **两路并行改同一个工作树：另一路的在途编辑会把整解决方案编断**（2026-12-27 一次，`CaptureEngine.cs` 少一行 using，`error CS0103` 看起来像全局回归）⇒ 编不过先 `git status --porcelain` ＋ 看文件时间戳分清是谁的笔，别按自己的改动去查；跨路的靶更要紧的是**别碰哨兵**（一次 `stop.flag` 放倒当时所有活实例，会连对方正在跑的靶一起放倒），停自己的一律按 PID。
 - **NuGet 审计默认只查直接引用**：`System.Text.Json` 一直是 ClrMD 的传递依赖所以没人响，我把它升成 `PackageReference` 立刻冒出两条高危 NU1903（10.0.3）。版本下界不是自己定的——ClrMD→Azure.Identity→Azure.Core 顶到 ≥10.0.3，只能在同一条 10.0.x 上取已修的那发。
 - ⚠ **我把现场内部类名／文件名／行号写进了仓库注释**（靶与 `ValueReader` 各一处），被对方抓回后才清——这类红线**不该靠别人提醒**：凡是现网看到的具体符号名，进仓库前先换成中性描述（"派生节点类名不含 `TreeNode`"这种），原始名只留在会话与记忆。以后写完带"现网"字样的注释，先 `grep` 一遍现场标识再交。
 - **同一案里我连着两次推错成因**：先推"`_root` 认不出→退 `parent==0`"（被现场否），后拿**旧构建**的读数反推"遮蔽没咬到"（也被否——遮蔽是真的，只是它的后果在新构建才显形）。教训：错位可能多个源头并存，**用旧版本的数字去否定新机制的怀疑，本身就是一种没验的推断**。
@@ -200,12 +205,12 @@
 - 日志里把文本改结构化属性时，Serilog 的 `{Message}` 会给字符串**加引号**，整行被引号包住；要 `:l` 才按字面量渲染。这一发只在日志侧，结果 JSON 不受影响。
 
 ## 下次会话交接
-> 覆盖重写。写于 2026-12-27（Law 点头四项办完之后）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3` 现取，别信本文档。
-1. **现状**：`values-gap-closeout` 在跑，Todo **45 完成 / 4 未完成**，且这 4 条本地都推不动（见下）。**工作区未提交**，改动横跨 src／test／doc——要不要提交、怎么分批，等 Law 说。
-2. **本地已无可开工项**：`entries`（等现场开一个有未绑定原生 ListBox 或 `TreeListLookUpEdit` 展开的画面）、`read-from-dump` 收尾（缺与目标同构建的 4.8 dac，D39 不开 `ignoreMismatch`）、`ui-portrait`（D42 暂排后）、`uia-walk-subprocess`（不动）。真要往前推，只有两条：等现网窗口，或等 Law 授权提交。
-3. **本轮新增的现值**：产物 **12**、工程 **9**（`test/CtlTarget48/` 是 4.8 常驻靶，`Prefer32Bit=false` 才能被 x64 工具读到）；同构 **314/314 连跑 5 遍**（差分档不比元素级键，D45 ⇒ 这个数不再随目标内容漂）；`net48` 产物打真 4.8 活进程**已验穿**。
-4. **现网账**（措辞已中性进 findings，现场类名一律不进仓库）：D40 的 4.8 侧活进程兑现并由常驻靶接管；`uia-cached-onsite-verify` 结案（按句柄锚上 UIA 树 16 条 ⇒ 缓存里的 `NativeWindowHandle` 生效）；`currencymanager` 结案（候选名第一条就对，`todo(claude)` 已销）；`--referrers` 实证见〈反查引用链〉。
-5. **仍挂着的三件未验**：多域进程的 AppDomain（我修的 D40 那处——要一个两域靶才有判据）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支（靶上不可达）、`--dump`／`--attach` 仍只在 net10 跑过。
-6. **跑法**：全在 `test/README.md`；4.8 靶的期望在它自己的靶头。慢靶 `CtlTarget --slow-uia [毫秒]` 专供超时／归因／撞闸三件复跑。
-7. **坑**：〈遇到的错误与阻塞〉仍是唯一出处。本轮又添三条同族（都写进 `progress.md` 续 5）：比对两档产物时**先重启了靶** ⇒ 差异全是句柄；比对域里放了 `Threads` ⇒ 拿时刻漂移当两档差异；**PII 扫描少写 `-z` ⇒ 中文文件名全被跳过、零命中是假的**。
-8. **不应继续做**：不擅自提交／推送（授权只到 `9c08055`）；未经同意不打现网；不动 `uia-walk-subprocess`；不给 `diff` 加未裁的新形状；不在仓库里放任何内部协作件、现场标识或本机落点。
+> 覆盖重写。写于 2026-12-27（我这边的现网四发＋D47，与另一路的 read-from-dump 都交完之后）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3` 现取，别信本文档。
+1. **现状**：`values-gap-closeout` 在跑，Todo **48 完成 / 2 未完成**（`ui-portrait` D42 暂排后、`uia-walk-subprocess` 不动），两条都不是本地写代码能推的。**工作区未提交，且两路的改动混在同一批文件里**（另一路：`CaptureEngine.cs`／Cli／Mcp／`tools/make-dump.cs`／README 与三件套；我：`ClrLayout.cs`／`DataSourceResolver.cs`／`test/CtlTarget48/` 与三件套）——要不要提交、怎么分批，等 Law 说。
+2. **只剩一件要 Law 拍**：提交授权与分批。**另一路交回来的 `--arch` 已裁并做完（D48）**：dump 的位数由工具自己从 minidump 头读，不给 `--arch` 也通（实测 x64 与 x86 两份 dump 都对），给了就以它为准并在 `Warnings` 记一句与头不一致。⚠ 顺带把它那条"x86 的 4.8 dump 本轮没重验"也钉死了，钉出来是**一条死路**：头记的是**写手视角**，64 位写手给 32 位进程造的 dump 读不动（`--arch`／`--dac` 都救不回来，`0x80131c30`），正路是 `dotnet run tools\make-dump.cs -a x86`——`make-dump.cs` 已加自检。细节与实测数据见 `findings.md`〈位数与框架〉、`progress.md`（续 8）。
+3. **我这边本轮收的**：`entries` 那格现网第一发就撞上（**原判据的键名是我写错的**，条目数组归 `fields.listitems`）＋ 抓到并修 **D47**：未绑定原生列表框把 `entries` 数组的**容量**当条数（现网真 3522 报成 4096）；靶形进 4.8 靶 **⑤**（真 30／容量 256，只放 7 条抓不到）。
+4. **现值**：9 工程／**12 产物**；同构 **314/314、差集 0/0**（两路改动合在一起的联合状态实测）；net10 靶 33/14/16 与三条回溯键等式、`WithKey 15` 一字不动；4.8 靶 ①②③④⑤ 全对。
+5. **两路并行**：一条新坑——另一路的在途编辑会把整解决方案编断（缺一行 using 的 error 长得像全局回归）⇒ 编不过先看 `git status` 与文件时间戳分清是谁的笔。**它报告里两处与磁盘不符的口径我已补掉**：README 其实没登记 `make-dump.cs`（只在 `test/README.md`）、路线图还写"崩溃转储对齐（进行中）"⇒ 两处都已改。**它的 #5 我也独立复跑验实**（自己起靶造 dump 再读：活体与 dump 两侧都报 30 条、`notApplicable` 三项齐全）；4.8 靶那条 ListBox 的归属它自己在续 6 重写时已改口，磁盘上靶头只有 **⑤**。
+6. **仍挂着的未验**：多域进程的 AppDomain（D40 那处，要两域靶才有判据）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支（靶上不可达）、x86 的 4.8 dump。
+7. **跑法**：全在 `test/README.md`；4.8 靶的期望在它自己的靶头；慢靶 `CtlTarget --slow-uia [毫秒]` 专供超时／归因／撞闸；造 dump 用 `dotnet run tools\make-dump.cs -- <pid> <out.dmp>`（不进解决方案，产物仍 12）。
+8. **不应继续做**：不擅自提交／推送；未经同意不打现网；不动 `uia-walk-subprocess`；不给 `diff` 加未裁的新形状；不在仓库里放任何内部协作件、现场标识或本机落点（本轮现网四发的采集件全在临时盘）。

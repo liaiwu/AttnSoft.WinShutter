@@ -3,7 +3,7 @@
 ## 仍然成立（当前值 · 上次核对 2026-12-27）
 - **9 工程 / 12 产物**（2026-12-27 起多一个 4.8 常驻靶 `test/CtlTarget48/`，它必须 `Prefer32Bit=false` 才跑在 x64；（2026-12-26 起：Core 与 Cli 都是 `net10.0-windows;net48` 双目标，又多了 `test/MetaProbe/` 与 `src/WinShutter.Launcher/`）`dotnet build -c Release` 必须 0 警告 0 错误；解决方案是手写 `.slnx`——SDK 11 的 `dotnet sln add` 会写出空文件而构建仍报成功，**构建绿了要核对真编了几个工程**（数法：`dotnet build -c Release --nologo -v m 2>&1 | grep -cE ' -> .*[.](dll|exe)'`——⚠ 双目标之后只数 `.dll` 会漏掉 net48 那两份 exe）。⚠ 靶/探针进程活着会锁住自己的 exe，编译只报 MSB3021/MSB3027 而**代码其实过了**——先停进程再判"编译失败"；操作顺序因此固定 **`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**，停靶只用哨兵、不用 kill
 - 值层已落地并实测：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 7 个编辑器（装箱 DateTime/String/Int32 ＋ 确认空 null ＋ 绑定列名那三条形状，见靶头 ⑭）与假网格逐格对写死数据。**原生 `TreeView` 单列一根 `_meta.values.treeViews`**（节点不是表，所以不进 `tables`／`unresolved`／`GridsFound`）：堆上枚举 `TreeNode` 按 `_treeView` 归组，判据等式 `sum(NodesOnHeap)+TreeNodesUnowned+TreeNodesInternal == TreeNodesSeen`（靶 5+1+2==8）；⚠ 现代 WinForms 每棵树垫一个**普通 TreeNode 的虚拟根**（`TreeView._root` 指着它，按类型名筛不掉），顶层判据因此两档不同（modern `parent==_root`／4.8 `parent==0`），`NodesOnHeap` 还只是下限（`VirtualMode` 与未 Databind 的层没有实例）。详见 `findings.md`〈界面上的树〉。**2026-12-26 这一路的判据重做过**（现网一棵业务树把三处错位同时暴露了）：分组只认 `DerivesFrom(TreeNode)`——原来那道 `Contains("TreeNode")` 预筛把三千多条类名不含 "TreeNode" 的派生节点整批漏掉，而留下来的恰好是条数只差 1 的占位节点，**看数字根本发现不了**；`root`／`owner`／`parent`／`text` 四个槽位改走 `ClrLayout.FindDeclaredOn` 锁 BCL 声明层（现场有派生类声明同名私有 `root` 遮蔽基类，编译器不报 CS0108）；`treeViews[].nodeTypes`＝按类型的节点账，是"归进来的不是同一批"唯一的当场证据；`texts` 排序改成**空文本排最后**（否则条数上限被"确实没有文本"那批占满——现场那 200 条全空就是这么来的）
-- 数据源解析**只有 `DataSourceResolver.Resolve` 一个入口**：6 类数据承载控件（网格＋列表类＋树之外全都在这条链上）共用它，**控件类型只决定从哪一栏进、不决定解析规则**；数不出来的每种结局都有名字，没有一种被报成"表是空的"（假空种类清单在 `findings.md`〈通用解析层〉）。**ADO 那几类现在认派生类**（typed DataSet 的派生表/行/集/视图；六处判点口径收在 `ClrLayout.AdoOf` 一处，**不按名字里含 `DataTable` 蒙**）⇒ 靶基线 2026-12-25 起是 **33 → 14 出表 ＋ 16 unresolved**（旧 28/12/15 → 认派生后 32/14/16 → 归属那一刀给靶加一个共表控件后 33/14/16），`TablesSeen 17`、`RowsSeen 34`、`ValueItems 22`、`NoHandle 10`（**键名一律 PascalCase**，按 `valueItems` 去取会取到空）。已归档的 `wire-list-controls` 的现值（四条缺口、现网 4.8 三发命中账）在 `archive/2026-12-25-wire-list-controls/`——本块只留两件还会咬人的：**`entries` 至今没命中过**（待办），以及"字段名对≠语义对"这条纪律（`_itemsCount` 名字像条数、4 条读回 0，故意不收，D15；**4.8 现场那棵树刚又栽过一次**，见待办 `net48-tree-toplevel`）
+- 数据源解析**只有 `DataSourceResolver.Resolve` 一个入口**：6 类数据承载控件（网格＋列表类＋树之外全都在这条链上）共用它，**控件类型只决定从哪一栏进、不决定解析规则**；数不出来的每种结局都有名字，没有一种被报成"表是空的"（假空种类清单在 `findings.md`〈通用解析层〉）。**ADO 那几类现在认派生类**（typed DataSet 的派生表/行/集/视图；六处判点口径收在 `ClrLayout.AdoOf` 一处，**不按名字里含 `DataTable` 蒙**）⇒ 靶基线 2026-12-25 起是 **33 → 14 出表 ＋ 16 unresolved**（旧 28/12/15 → 认派生后 32/14/16 → 归属那一刀给靶加一个共表控件后 33/14/16），`TablesSeen 17`、`RowsSeen 34`、`ValueItems 22`、`NoHandle 10`（**键名一律 PascalCase**，按 `valueItems` 去取会取到空）。已归档的 `wire-list-controls` 的现值（四条缺口、现网 4.8 三发命中账）在 `archive/2026-12-25-wire-list-controls/`——本块只留两件还会咬人的：**`entries` 那一档 2026-12-27 现网已命中**（旧口径"`entries` 至今没命中过"作废：那条 Todo 的判据写的键名 `fields.entries` 从不存在，条目数组归 `fields.listitems`，链是 `itemsCollection→ListBox+ObjectCollection→ItemArray.entries`），以及"字段名对≠语义对"这条纪律（`_itemsCount` 名字像条数、4 条读回 0，故意不收，D15；**同族的反向一格 2026-12-27 补上**：4.8 的 `ItemArray` 计数叫 `count`，候选名没收它就把 `entries` 数组的**容量**当条数报——现网真 3522 条报成 4096，`Slot.ListSize` 补 `count` 后报 3522，常驻判据在 4.8 靶 **⑤**（真 30、容量 256，两个数故意不同）；**4.8 现场那棵树刚又栽过一次**，见待办 `net48-tree-toplevel`）
 - 私有字段名按 **(Flavor, 版本) 两维**选档，且两档都在活进程上实测过（4.8 与 net10）；命中情况回显在 `_meta.values.fields`（槽位→字段名数组，`["(未命中)"]` 才是证伪过的）
 - 空单元格两副面孔：引用类型看元素本身，值类型列的真空在 `DataStorage._dbNullBits` 位图；**位图字宽按数组元素类型定**（4.8 是 `Int32[]` 32 位一字，net10 是 `Byte[]` 8 位一字），漏读就把 NULL 报成 0
 - 值 ↔ 界面树的连接键是 HWND（Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算）；值层每个控件带两条：**人读定位** `path`（`顶层窗体标题/容器/本控件/`，走 `_parent` 链，段名 站点名→`Control.Name`→类型全名；⚠ `fields.ctlname` **两档都 `(未命中)`**（明面字段确实没有；"4.8 有明面 `nameValue`"那句是我猜错的），但 **D40（2026-12-27）起 Name 从属性袋按 key 对号读出来**（`fields.bagnamekey`：modern `s_namePropertyProperty`／4.8 `PropName`；key 号码按**控件自己类型的 AppDomain** 读目标静态字段——静态字段按域各存一份；多域未实测），设了 Name 的控件段名出真名（如 `对照窗体/panel1/editA/`）、没设才退类型全名；带真名的定位仍可走 UIA `AutomationId`）＋**机走回溯键** `uiaPath`／`automationId`（UIA 树算，段=AutomationId，同父撞车加 `[i]`，无 id 用 `Name#ControlType[i]`）。唯一性看 `_meta.values.pathCheck` 的 `DuplicatePaths`/`DuplicateIds`（靶实测均 0）。**两条路拿键**：跟 UIA 树走 ＋ 树里没有的按 `FromHandle` 补——现网实测 25 条窗口"句柄有效但被未激活停靠页挡住（真可见=false）"，只走树会整批发 `Anchored=0`。**纯数字 AutomationId 不算真名**（WinForms 拿 HWND 顶的，跨启动就变）。**没原生句柄两个键都字段缺席——回溯不了，不是没读到**（dump 全如此）。**两条只管逻辑归属不管几何；`path` 顶段是窗体标题、`uiaPath` 顶段是 AutomationId，是同一条链的两个视图。⚠ 第二条路的触发条件**已钉住：目标主窗被最小化**（2026-12-27 同一靶实例 `ShowWindow(SW_MINIMIZE)` 前后各采一发 `--values --ui --uia`：`Anchored 15→14`、`ViaHandle 0→1`、`NotInUia 0→1`、`HandleFailed 0`、`WithKey` 仍 **15**，UIA 节点 143→**87**、Win32 47→**38**；掉的是无站点运行时创建的 `comboPath`）⇒ 这是**结构漏接**（根那一层不再枚举被最小化窗口的子窗口），不是"被判非控件"、也不是遮挡；旧归因"前台/可见性"2026-12-25 已被否并收回，期望进靶头 **⑮**，读法见 `findings.md`〈输出契约〉那条；旧口径"靶上 ViaHandle/NotInUia 必须都是 0"作废 ⇒ 靶上只钉**等式**：`Anchored+ViaHandle+HandleFailed+NoHandle == ValueItems`、`WithKey == Anchored+ViaHandle`、`NotInUia == ViaHandle+HandleFailed`（28 发里全成立）
@@ -15,8 +15,8 @@
 - `--referrers` 现语义：`hops` 只列对象之间的边（**0 跳合法**＝根直接持有）、`rootsSwept` 在超时／抛异常／每个目标取满链三种情形都为 false、取目标按 本体→嵌套→编译器生成 排完再截、数组目标不报 `size`；**改判前的采集件跳数一律 −1 读**
 - 两前端同构（CLI vs MCP 键路径）：**已钉死**（2026-12-25）——固定 **8 发矩阵**（threads／ui／uia／values／values+ui+uia／attach+values／referrers ＋ 一发"隐藏窗体"专靶）→ **2026-12-27 起矩阵多了"差分一轮"（CLI `--watch --watch-count 2`／MCP capture×2＋`diff`，两边都真跑到才算数），数法已换，现值 CLI 314（**差分档只比到 `X[]` 这一层**，元素级键不参与——改后这个绝对数不再随目标内容漂，D45）／MCP 314、差集 0/0（D40 给 `fields` 添了 6 个槽位键）**，`PathCheck.Notes` 与差分文档两侧都在（逐轮数字的唯一出处是 `test/README.md` 的 `SameCheck` 那行，本块不复述）。同一天里 282→283（`closedButAliveTopForms`）→285（`treeViews[].nodeTypes`，字典的键是类型名，所以绝对数**跟靶形里有几种节点类型绑住**）⇒ ⚠ 主判据只能是差集 0/0，绝对数只跟同一套靶形的历史比；再往前 279/279 差的是归属那一刀的净增 3 条键路径；`--dump` 那一发单独比也是 139/139。⚠ **这 282 是仓库里的 `test/SameCheck/` 第一次真跑出来的**：它先前有两处自己把检查卡死的毛病（CLI 腿把 pid 当裸参数传、`Start()` 里同步 `ReadToEnd()` 抽 stderr 于是 MCP 腿起进程就挂 25 分钟），2026-12-25 都修了；**昨天的 279/279 出自仓库外的临时件，不是这个工具**。**数法换了就不可比**：旧数 217/216（差 `Notes` 一条）、96/96、81/81 各是当时那套矩阵，只跟同矩阵的历史比，否则每次都在跟自己的口径打架（旧：217/216 差 `Notes[]` 一条没钉死，因 MCP 侧 14 发都没撞上触发条件，2026-12-25 用隐藏窗体把触发手段钉死后补上）
 - 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）。**自述只走 `Trace` 一处**（2026-12-26）：`Trace.Warn(清单, 子系统, 句子)`／`Trace.Unread(r, …)` 一次同写"结果里的那串句子"与日志，日志行由此多了子系统段（`[core] [target] [clr] [win32] [uia] [values] [resolver] [referrer] [path] [cli] [mcp]`），而**结果里的 `Warnings`／`gridNotes` 文本一个字节没动**——那是靶头注释与 README 的回归 oracle，加前缀等于重排整套期望。只写日志的那批走 Info/Debug；`Debug` 在 MCP host 里等于不存在（下限是 Information）——UIA 计时归因因此由 D41 提级到 `Information`（已落地，每发一行、不进契约）
-- 位数：`tools\publish-both.cmd` 一条命令出 `publish\`＝位数 launcher ＋ `x86\`/`x64\` 两份 self-contained（net10 档；⚠ 目录产物，不是单文件——ClrMD 找 dac 在解开临时目录后没验过，未验的形态不当结论），2026-12-27 又重出一次（含差分与属性袋这两刀的源码），旧的 `bin/…/win-x86/publish/` 作废。launcher 两向都对：x64 靶→x64，`SysWOW64` 起的 32 位进程→x86（`ToolBitness` 实测）；stdout **字节直拷**，与直跑唯一差异是实时字段（`UserObjects`、靶线程数、UIA 用时）。判不出位数（`--help`、同名多实例、dump 没给 `--arch`）一律退 x64，"我不认"由引擎说，launcher 不替工具拿主意
-- 未验范围（2026-12-27 再收窄；细节见 `findings.md`〈位数与框架〉〈三条采集路〉〈界面上的树〉）：装箱枚举只给底层整数、`listsize` 在 4.8 未命中；`--dump`／`--attach` 只在 net10 跑过；**原生树**与 **4.8 绑定链（属性袋）**都已进常驻靶 `test/CtlTarget48/` 实测（此前只有 net10 靶＋4.8 元数据级证据）（**D40 的 4.8 活进程已兑现**：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、15 条袋 Name 与 UIA `AutomationId` 逐条全等；`net48` 产物打真 4.8 活进程也已验穿（同一实例两个产物各打一发，值层＋两棵树掩掉句柄/矩形/耗时后全等），且从此有常驻靶可复跑）；**UIA 属性打包现网已验**（`Anchored 16／ViaHandle 0／HandleFailed 0` 证缓存里的 `NativeWindowHandle` 生效、属性失败 0、带 Name 205/253）。`.NET Framework` 的 `LockCount` 已结案（报持有数；CoreCLR 给 −1）。⚠ 多域 AppDomain（D40 按域取 key 的路径）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支、`--slow-uia` 不进同构矩阵——三样未验/不在矩阵。
+- 位数：`tools\publish-both.cmd` 一条命令出 `publish\`＝位数 launcher ＋ `x86\`/`x64\` 两份 self-contained（net10 档；⚠ 目录产物，不是单文件——ClrMD 找 dac 在解开临时目录后没验过，未验的形态不当结论），2026-12-27 又重出一次（含差分与属性袋这两刀的源码），旧的 `bin/…/win-x86/publish/` 作废。launcher 两向都对：x64 靶→x64，`SysWOW64` 起的 32 位进程→x86（`ToolBitness` 实测）；stdout **字节直拷**，与直跑唯一差异是实时字段（`UserObjects`、靶线程数、UIA 用时）。判不出位数（`--help`、同名多实例）一律退 x64，"我不认"由引擎说，launcher 不替工具拿主意。**dump 的位数现在不用告知**（D48）：ClrMD 从 minidump 头的 SystemInfo 流给得出（`DataReader.Architecture`），不给 `--arch` 也读通（`TargetBitness` 对、`ArchitectureMatch=true`）；给了 `--arch` **以它为准**并在 `Warnings` 里记一句它与头不一致。⚠ **但那条流记的是"造 dump 那一侧"的视角**——64 位写手给 32 位进程造的 dump 头里写 x64，这种**读不动**：`--arch x86` 与 `--dac` 指对 x86 那份都救不回来（dac 照头校验，报 `0x80131c30`），64 位写手跨位数造全量 dump 还会撞 `ERROR_PARTIAL_COPY(299)` ⇒ **32 位目标要用同位数写手**：`dotnet run tools\make-dump.cs -a x86 -- <pid> <out>`（该文件已加自检，位数不匹配会先告警再照写，因为 WinDbg 还读得动）
+- 未验范围（2026-12-27 再收窄；细节见 `findings.md`〈位数与框架〉〈三条采集路〉〈界面上的树〉）：装箱枚举只给底层整数（`listsize` 在 4.8 未命中这句**已作废**——D47 补 `count` 后 4.8 命中，见上条与本文件续 7）；`--dump` 已在 4.8 与 net10 两边跑通（另一路＋我各验一发），**`--attach` 仍只在 net10 跑过**；**64 位写手造的 32 位进程 dump 这一格是读不动的死路**（见上条，不是没验，是验出来不行）；**原生树**与 **4.8 绑定链（属性袋）**都已进常驻靶 `test/CtlTarget48/` 实测（此前只有 net10 靶＋4.8 元数据级证据）（**D40 的 4.8 活进程已兑现**：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、15 条袋 Name 与 UIA `AutomationId` 逐条全等；`net48` 产物打真 4.8 活进程也已验穿（同一实例两个产物各打一发，值层＋两棵树掩掉句柄/矩形/耗时后全等），且从此有常驻靶可复跑）；**UIA 属性打包现网已验**（`Anchored 16／ViaHandle 0／HandleFailed 0` 证缓存里的 `NativeWindowHandle` 生效、属性失败 0、带 Name 205/253）。`.NET Framework` 的 `LockCount` 已结案（报持有数；CoreCLR 给 −1）。⚠ 多域 AppDomain（D40 按域取 key 的路径）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支、`--slow-uia` 不进同构矩阵——三样未验/不在矩阵。
 - **两发之差已落地并实测（2026-12-27）**：比较器只有 Core 的 `SnapshotDiff.Compare` 一份，CLI `--watch <秒> [--watch-count n]`（**stdout 变 NDJSON**：第一行快照，之后每拍"快照＋差"）与 MCP 第三个工具 `diff`（host 会话环 10 发，可按 `_meta.runId` 指定）都调它，`DiffReport` 是**独立文档、不进 `CaptureReport`**。配对键全是身份：编辑器 `Hwnd`／表 `Fingerprint`@第一个 `Owners[].Hwnd`／窗体 **类型＋站点名＋标题**（标题必须在键里，否则"又关了一个"被吞）；不比几何；**不是回归判据**（静态靶两拍之间 `threads 7→8`）。每档封顶 200 并写 `truncated`，表身份键撞车也如实报（默认靶每次 **2 处**，这是真的信息损失）；跨进程那对 runId 一律拒（`--watch` 第一拍后锁 pid；MCP 同名不同 pid 也拒），实测四条拒收路径全部 `isError`。细节见 `findings.md`〈两发之差怎么配对〉。`counters` 已含 `pathCheck` 三数 `anchored`／`viaHandle`／`notInUia`（D35，缺 `pathCheck` 时两侧 null 不发、不造数）；CLI `--watch` 每拍前等上一发 UIA worker 真退（≤30 s，等不到退 **1** 不是 0）——D38 在 CLI 的落点；⚠ `SameCheck` 差分轮会偶发假失败（某条会漂的 counter 在 MCP 两发间变了一条 ⇒ 多出 `Counters[].Cur/Key/Label/Prev` 四个键，重跑即恢复；见 `findings.md`〈待决问题〉）
 - 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻；已完成任务的现值与流水在 `doc/archive/2026-12-24-*/`（`归档.md` 蒸馏、`流水.md` 原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
 - **UIA 屏外子树裁剪（D36，2026-12-27，默认关）**：CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`——自身 `IsOffscreen=true` 的节点照报、不再下探其子树；被裁节点带 `ChildrenTrimmed=true`（不开裁剪时字段缺席，默认档逐字节不变）、`Warnings` 自述裁了几棵（下面节点数给不出）。靶实测默认 **143 节点**（屏外 53）→ 裁剪 **125 节点**（35 个 trimmed，全部自身屏外且 `ChildCount=0`）；被裁含表头与 DataItem 单元格 ⇒ **README「能看到菜单与列头」只在默认档成立**；`--values --ui --uia` 两档 `WithKey 15／Anchored 15／ViaHandle 0／NotInUia 0` 不变（不符合「会升」的预期）。`--uia-trim-offscreen` 没配 `--uia` 或用在 `--list`/`--dump` 下 ⇒ 退 2。**现网一发**：253 节点里屏外仅 **22（8.7%）**（靶 37%，另发 92%）⇒ 这刀省多少随画面剧烈变化；69 个有句柄节点 `IsOffscreen` 与 Win32 真可见性 **0 矛盾**，但 184 个无句柄（自绘单元格/列头）查不了 ⇒ 误裁风险既未证伪也未证实；同发 33.8 ms/节点
@@ -470,3 +470,87 @@ D37 进靶：`CtlTarget.exe --slow-uia [毫秒]`（默认 200、默认关、**�
 ### 留给下一步
 - `entries` 仍挂现网；多域 AppDomain 未验；`--uia-trim-offscreen`「一棵没裁」那句分支在靶上不可达。
 - 未提交任何东西；12 产物这条现值已进块，三件套之外没建新文件。
+
+# 2026-12-27（续 6）read-from-dump：4.8 dump 读通、活体对账值层零不等、`--arch` 那句被推翻
+
+### A｜4.8 dump 读通 + 活体对账（主判据）
+- 靶 `CtlTarget48`（本机 4.8 x64 `4.8.10008.0`）活着时造全量 dump，工具 `--dump <dmp> --arch x64 --values --ui --uia` 读通：`Flavor Desktop 4.8.10008.0 → 读取档 Framework`；`--dac <本机 Framework64\v4.0.30319\mscordacwks.dll>` 与**不指 `--dac`（auto）**都通（同机造的 dump 与本机 dac 天然同构建；上次 `CreateDacInstance 0x80131c30` 是**外来 dump** 配本机 dac，不是 4.8 dump 读不了）。
+- **同一靶活体一发 vs 它的 dump 一发**（`--values --ui --uia`；JSON 逐字段 diff 共 38 处不同，全部可归四类，其余逐字段相等）：
+  - **值层本体全等**：`Editors` 4 条（`Hwnd`/`Type`/`SiteName`/`Path`/`ValueState`/`ValueType`/`Value`）、`Forms` 4 条（含 `Text` 与 `Hwnd`；`closedButAliveTopForms=3`）、`TreeViews` 1 棵（`TopLevelNodes 2／NodesOnHeap 3／NodeTypes{TreeNode:4}／Texts[子一,根一,根二]`）、`Unresolved` 1 条（ListBox `objectList`）、`Fields`、`GridNotes`、`RepeatedForms`、各计数。
+  - **只差 UIA 派生**（19 处）：`editors[]`/`treeViews[]`/`unresolved[]` 的 `uiaPath`/`automationId`（字段缺席）、`_meta.values.pathCheck`（缺席）、`Ui`/`UiA` 树（缺席）、`_meta.UiMs/UiaMs/UiNodes/UiaNodes/Walker`（缺席）。原因：dump 没有活界面，UIA 走不了。
+  - **只差 Win32/GDI**（4 处）：`GdiObjects/GdiObjectsPeak/UserObjects/UserObjectsPeak` 缺席（`GetGuiResources` 要活进程句柄）。
+  - **run 级字段**：`Mode`、`ProcessId=0`、`ProcessName`（取 dump 文件名）、`Dac`、`ElapsedMs`、`RunId`、`Warnings` 文本、`NotApplicable`/`Unread` 长度。
+  - `Threads[4..5].Stack[0].Ip` 两处不同：栈顶是时刻（线程/栈按 D34 不当对账域）。另：活体第一发 4 线程、dump 6 线程、活体第二发 6 线程且 OS tid 与 dump 逐个相同 ⇒ 线程差是靶刚起线程池没长全，不是 dump 读法差。
+- **B｜dump 自述站得住**：`_meta.notApplicable = [win32.ui, uia.ui, gdi.handle]`；`Warnings` 有三句「未采集：…dump 模式拿不到」＋线程汇总；`_meta.unread = [values.pathCheck]`；`ui`/`uia` 键与 `UiNodes`/`UiaNodes`/`GdiObjects*` 全部**缺席而不是 0**；`--dump --values` 依然给得出值层全部根（只差上面三类）。
+- **本轮修的三处**（`CaptureEngine`／CLI／MCP）：
+  1. dump 不存在／坏文件：原先甩 ClrMD 堆栈（含本机源码路径与行号）；改成 `TargetLookupException` 一句话（`dump 文件不存在：…`／`读不了这份 dump（不是合法的 minidump、文件不完整，或没有读权限）：…`），CLI 退 1、MCP `isError`，无堆栈。
+  2. `--dump --attach`：原先 Mode 是 dump，却照样打「attach 模式没停住目标：值层…／引用链…」假警告；改 `attachLive = o.Attach && o.DumpPath is null` 门住三处。
+  3. `--arch` 配 `--pid/--name` 与 `--attach` 配 `--dump` 原先静默忽略（收了参数不做事）：CLI 退 2 并说明、MCP `isError`。
+- **C｜`--arch` 那句被推翻（只报不改，等 Law 裁）**：`DataTarget.LoadDump(path).DataReader.Architecture` 给得出（本机 4.8 x64 dump 实测 `X64`；minidump SystemInfo 流里本来就有）——旧写「dump 的位数 ClrMD 拿不到，只能由调用方告知」是错的。不给 `--arch` 能读通；**给错 `--arch` 反而被本工具自己的 `ArchitectureMatch=false` 拦成「位数不匹配」并退 4**。改判（`--arch` 改可省／可校验）的影响面见 `findings.md`〈位数与框架〉第一条；本轮未动契约、未动 launcher。
+- **D｜造 dump 收成动作**：新增 `tools/make-dump.cs`（单文件 .NET 应用，`dotnet run tools\make-dump.cs -- <pid> <out.dmp>`，dbghelp `MiniDumpWriteDump` 全量；不走 comsvcs 因 ACL、不走 CoreCLR createdump 因不收 pid）；**不在 `.slnx` 里、不算工程**（产物仍 12）；实测造的 371 MB dump 可被工具读出 `editors 4`；说明写在文件头（ASCII）＋`test/README.md`。
+
+### 验证表（net10 双靶 + 4.8 靶 + 4.8 dump）
+| 项 | 结果 |
+|---|---|
+| 编译 | **12 产物、0 警告 0 错误** |
+| 4.8 dump × net10 产物 | rc 0；`editors 4／forms 4／treeViews 1／unresolved 1`，与活体同数 |
+| 4.8 dump × **net48** 产物 | rc 0；与 net10 产物逐字段比只差 5 处：`RunId`/`ElapsedMs`/`UiMs`/`UiaMs`/`Values.ElapsedMs`（全是耗时/run 级） |
+| 同构 | SameCheck **314/314、差集 0/0、rc 0** |
+| 缺文件／坏 dump | 各 rc 1（CLI 一句话、无堆栈）；MCP `isError` |
+| `--pid … --arch` ／ `--dump … --attach` | 各 rc 2（CLI）／`isError`（MCP），文案说明该开关只在哪种目标形态下有意义 |
+| `--dump <4.8 dump> --arch x86`（错位数） | 被自家拦成「位数不匹配」、rc 4、无托管层（见 C，待裁） |
+
+### 未验 / 留给下一步
+- `--arch` 改“可省／可校验”（C）等 Law 点头；本轮只写结论不动代码/契约/launcher。
+- **x86 的 4.8 dump 本轮没重验**（x86 工具产物没起；x64 这一路已通）。
+- 现网那份 4.8 dump（外来构建）仍要同构建 dac（D39 口径不变）。
+
+# 2026-12-27（续 7）现网三发：`entries` 判据的键名写错了、未绑定列表框把条目数组的容量当条数（已修）
+
+### 办了什么
+- 应 Law 授权打现网三发（同一 x64 托管目标，`--values --ui --uia`，都 exit 0）：第一发撞出**未绑定的原生 ListBox/ComboBox**，第二、三发在同一画面上复采做 A/B。
+- **`entries` 那条 Todo 的判据写错了键名**：`fields.entries` 这个键从来不存在，条目数组的槽位是 `listitems`。按实质判据它**命中了**（`fields.listitems=["_items","entries","items"]`，链 `itemsCollection→ListBox+ObjectCollection→ItemArray.entries`）。
+- **抓到一条真缺陷**：未绑定原生列表框的条数**按 `entries` 数组长度报，那格是容量**。机制钉死——4.8 `ListBox+ItemArray` 是 `{int count; Entry[] entries; int version;}`，而 `Slot.ListSize` 只收 `_size`/`size` ⇒ `CountOf` 第二步落空、降到 `entries` 后第一步只会取数组长度。修法一行：候选名补 `count`，排在 `_size`/`size` 之后。
+- 靶形收进 4.8 常驻靶 **⑤**：`listOwn` 加 130 条再删最前 100 条 ⇒ **真 30、容量 256**，两个数不同才抓得住（只放 7 条时数组刚好 7，靶就是假靶）。
+- 现场源码交叉确认（仓库外，不进仓库）：那个列表框是"取回全部表名逐条 `Items.Add`"灌进去的，`BeginUpdate`＋bulk add 正是数组倍增扩容出 4096 那一格；同一画面上的下拉框是"每个已存连接一条"，工具报 5 条——**对的那一格也留下来了**。
+
+### 验证表（跑法在 `test/README.md`）
+| 项 | 结果 | 判据 ｜ 失效于：本轮工作区源码（`ClrLayout.cs`＋`DataSourceResolver.cs`）＋该版产物 |
+|---|---|---|
+| 4.8 靶 A/B（同一实例，没重启） | 过 | 改前报 **256**、改后报 **30**；`fields.listsize` 由 `(未命中)` 变 `["count"]`；其余四项期望（数据控件 1／编辑器 4／树 4 节点／窗体 4 关掉 3）一字不动 |
+| net10 靶基线没被动 | 过 | 33/14/16、`TablesSeen 17`、`RowsSeen 34`、editors 7、树等式 5+1+2==8、三条回溯键等式全 True、`WithKey 15`、`DuplicatePaths/Ids 0/0`；`listsize` 回显仍只有 `_size`（modern 抢不到 `count`） |
+| 现网 A/B（同一目标） | 过 | 4096 → **3522**；其余逐项相同（编辑器 46、数据控件 11、表 5、行 642、树 7090 节点、`WithKey 14／ViaHandle 11／DuplicateIds 6`） |
+| 3522 这个数对不对 | 过（三路独立） | 同一发 UIA 树里那个 List 节点枚举出 **3523 个子节点＝1 滚动条＋3522 个 ListItem**；同进程另一棵数据库树里表节点类型也正好 3522 |
+| 两前端同构 | 过 | **314/314、差集 0/0、rc=0**（键路径数没变——`listsize` 这个键本来就在，只是值从"未命中"变命中） |
+
+### 留给下一步
+- ⚠ 与另一路（`read-from-dump`）的时序对上了：它那轮活体 vs dump 对账跑在 12:07（我往 4.8 靶加 `listOwn`）之后、12:11（我补 `ListSize` 的 `count`）之前 ⇒ **它那"值层零不等"的结论不受影响**（两侧同错所以相等），但它当时看到的条数是 256，现在同一格两边都报 **30**（我随后自己起靶复跑它的 dump 那一刀验过，见下条）。
+- ⚠ 两路并行的一条新坑：**另一路的在途编辑会把整解决方案编断**（这次是 `CaptureEngine.cs` 缺一行 using，报错看起来像全局回归）。⇒ 编不过先 `git status --porcelain` ＋ 看文件时间戳，分清是谁的笔，别按自己的改动去查。
+- 现网这几发的采集件只在临时盘，**不进仓库**；`_meta.values.fields` 的键名一律 PascalCase，按文档里那些 camelCase 行文去取会取到空（本轮我又取空过一次）。
+- ✅ **另一路的 #5 交付物由我独立复跑验实**（同一 4.8 靶实例：起靶 → `dotnet run tools\make-dump.cs -- <pid> out.dmp` 造 384 MB 全量 dump → `--dump … --arch x64 --values --ui --uia` 读通）：`Flavor Desktop/Framework`、`Dac=auto` 通；**活体与 dump 两侧都报 30 条、`fields.listsize=["count"]` 一致**，编辑器 4／数据控件 1／树 1／窗体 4（3 无句柄）逐项同数；dump 侧 `notApplicable=[win32.ui,uia.ui,gdi.handle]`、`unread=[values.pathCheck]`、`Ui`/`UiA`/`GdiObjects` **缺席而不是 0** ⇒ D47 这一路流到 dump 没有问题，`make-dump.cs` 也确实能用（R: 临时盘这边可写，它报"只读"是它自己那路的环境，不影响本机）。
+- ⚠ **它交回来的报告里两处口径与磁盘不符**，已由我改掉：①"另在 README.md 登记 make-dump.cs"当时只落到 `test/README.md`，README 整份没动 ⇒ 现在 README〈快速开始〉补了 `dotnet run tools\make-dump.cs` 一行；②README〈路线图〉还写着"**崩溃转储对齐（进行中）**"，而 #5 已实测通过 ⇒ 改成"已通"并注明界面上那两层本来就不在 dump 里。另一处（"本轮给 4.8 靶补了属性袋 Name 与未绑定 ListBox，靶头 ⑥⑦"）**它自己重写续 6 时已经拿掉**——磁盘上靶头只有 ⑤、那条 `listOwn` 是我 12:07 加的，属性袋那几档 D46 建靶那天就在（靶头 ①），我没有再动它。
+
+# 2026-12-27（续 8）D48：dump 的位数自己读——`--arch` 降成可省，顺带把 x86 dump 钉成一条死路
+
+### 办了什么
+- 按 Law 授权把另一路交回的 `--arch` 那案落地：**dump 的位数由工具自己从 minidump 头读**（`DataTarget.DataReader.Architecture`，按枚举名字比、不引那个类型），并给 `--arch` 换新语义——**给了就以它为准**，与文件头不一致时在 `Warnings` 里如实记一句（否掉我自己第一版"对不上就报错停下"：那条流记的是**写手视角**，WoW64 场景里人给的比头准，拦下报的一方是错的）。
+- 这一步必须走在位数闸**之前**；不挪的话拿 32 位产物读 64 位 dump 会一路走到 dac 才炸，报成 `Could not find matching DAC`（看着像缺 dac，其实是拿错产物）——这条是实测出来的，不是推的。
+- 顺带把另一路留的"x86 的 4.8 dump 本轮没重验"钉死：**64 位写手给 32 位进程造的 dump 读不动**。`--arch x86` 试过、`--dac` 指到 `Framework\` 那份 x86 dac 也试过，两边都 `CreateDacInstance 0x80131c30`（dac 自己也照那条头校验）；再试还撞出 `MiniDumpWriteDump` 报 `ERROR_PARTIAL_COPY(299)`。**唯一正路是同位数写手**：`dotnet run tools\make-dump.cs -a x86 -- <pid> <out>` 造同一进程的 dump，x86 产物**不给 `--arch` 直接读通**（`TargetBitness=x86`、`match=true`、9 条托管线程带真栈）。
+- 为此给 `tools/make-dump.cs` 加了位数自检（`IsWow64Process`）：目标 32 位而写手 64 位时**先告警再照写**（不 abort——WinDbg 还读得动那种 dump，不替人决定丢文件），文件头注释同批补上机制。
+- 位数闸与 dac 失败那两句提示各加一段 dump 专用口径，免得把人指到"换 x64 产物／补 64 位 dac"这种完全相反的方向上去。
+
+### 验证表（跑法在 `test/README.md`；失效于：本轮工作区源码＋该版双位数产物）
+| 项 | 结果 | 判据 |
+|---|---|---|
+| 整树编译 | 过 | **12 产物、0 警告 0 错误**（中途出过 CS8602/CS8604 各一发，是把 dump/活路拆成两个 `if` 后编译器不再追属性判空所致，用 `dt is null` 接力消掉，没用 `!` 抑制） |
+| 不给 `--arch` 读 x64 dump | 过 | exit 0、`target=x64`、`match=true`、4 条线程；与给 `--arch x64` 那发同数 |
+| 故意给错 `--arch x86` | 过 | exit 4 ＋ `Warnings` 里两句都在：先"按你给的 --arch 走，不是按 dump 头"，再位数闸那句（含重造指引） |
+| 不给 `--arch` 读**同位数写手造的** x86 dump | 过 | exit 0、`target=x86`、`match=true`、9 线程带真栈、`dac=auto` |
+| 坏头（64 位写手造的）x86 dump | 过（钉死是死路） | exit 1、`0x80131c30`；`--arch x86` 与 `--dac` 指对都不救 |
+| `make-dump.cs` 自检 | 过 | 64 位写手打 32 位靶：先把 WARNING 打到 stderr，再照写 |
+| 活目标没被动 | 过 | net10 靶 33/14/16、editors 7、`WithKey 15`、`ViaHandle 0`、`Duplicate 0/0`、树 5+1+2==8；4.8 靶 1/0/1、editors 4、树 3+0+1==4、条数 30 |
+| 两前端同构 | 过 | SameCheck **314/314、差集 0/0、rc 0**（改的是文案与判位数，键路径没动） |
+
+### 留给下一步
+- 文档里凡写"`--arch` 可省"都带着"32 位目标要用同位数写手造 dump"这个前提；README、`test/README.md`、CLI 用法、MCP schema 与 `ServerInstructions`、`findings.md`〈位数与框架〉、块第 18/19 条都已同批改齐，别在任一处单独放宽。
+- `--attach` 仍只在 net10 跑过（这一路没碰）。

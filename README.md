@@ -29,7 +29,7 @@ WinShutter 明确**不是调试器**：ClrMD 是*诊断* API，不是调试 API�
 | 两发之差 | `--watch` / MCP `diff`（同一份 `Core` 比较器） | 编辑器值变、表行数变、窗体与各类计数的增减；只比身份与计数，不比几何 |
 | 转储 | `--dump <dmp>` | 同一套进程透视，离线从保存下来的崩溃转储读 |
 
-双位数：发布 **x86 与 x64** 两份产物，因为透视 .NET 进程的工具位数必须与目标一致——x64 读不了 x86 进程。一条命令摆好整套：`tools\publish-both.cmd` 出 `publish\`，里面是位数 launcher（`WinShutter.exe`）加 `x86\`、`x64\` 两份自包含产物；launcher 只看目标进程是 32 位还是 64 位，然后**原样转发**参数与输出，所以现场只记一个名字。判不出位数（`--help`、同名多实例、dump 没给 `--arch`）一律走 x64 那份，"我不认"这句话始终由真正干活的引擎说。
+双位数：发布 **x86 与 x64** 两份产物，因为透视 .NET 进程的工具位数必须与目标一致——x64 读不了 x86 进程。一条命令摆好整套：`tools\publish-both.cmd` 出 `publish\`，里面是位数 launcher（`WinShutter.exe`）加 `x86\`、`x64\` 两份自包含产物；launcher 只看目标进程是 32 位还是 64 位，然后**原样转发**参数与输出，所以现场只记一个名字。判不出位数（`--help`、同名多实例）一律走 x64 那份，"我不认"这句话始终由真正干活的引擎说。dump 的位数引擎自己从文件头读（不用告知），但 **launcher 挑不了**——它不引 ClrMD、读不到那条流，所以经 launcher 走 dump 时位数还是得你给。⚠ 更要紧的是：32 位进程跑在 64 位系统上（WoW64）时那份头里记的是**宿主**架构（实测 32 位进程的 dump 读出来是 x64），**这种 dump 无论走不走 launcher 都要显式 `--arch x86`**，否则会被位数闸拦下或被引到 64 位的 dac 上去；给了 `--arch` 就以它为准，与头不一致时结果里如实记一句。
 
 引擎另有 **net48** 一档（`net10.0-windows` 与 `net48` 双目标）：现场机器装的是 .NET Framework 4.8（随 Windows 就有），丢一份过去不用先装运行时，UIA 客户端也直接用系统里那份。
 
@@ -57,8 +57,15 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --ui --uia
 # 按进程名找活目标（可不带 .exe；同名多实例时先按"是否 .NET 进程"、再按"有无可见主窗"各筛一层，仍不唯一就报错要求改用 --pid）
 dotnet run --project src/WinShutter.Cli -- --name MyApp --ui
 
-# 离线，从崩溃转储读
-dotnet run --project src/WinShutter.Cli -- --dump crash.dmp --arch x64
+# 离线，从崩溃转储读（位数一般从 dump 头里读，不用告知）
+dotnet run --project src/WinShutter.Cli -- --dump crash.dmp
+# 32 位进程的 dump 要**用 32 位写手造**（见下一行加 -a x86）：dump 头记的是写手那一侧的视角，
+# 64 位写手造出来的头里写 x64，那种读不动（--arch 与 --dac 都救不回来）
+
+# 手上没有 dmp？给一个活进程造一份全量 minidump（开发用件，不进产品构建）
+dotnet run tools\make-dump.cs -- <pid> out.dmp
+#   目标是 32 位进程就加 -a x86（dump 头里的位数跟着写手走）：
+dotnet run tools\make-dump.cs -a x86 -- <pid> out.dmp
 
 # 不知道目标叫什么？先发现：列候选目标的 pid / 位数 / 是否 .NET / 窗口标题 / 工作集（不碰任何进程）
 dotnet run --project src/WinShutter.Cli -- --list          # --list-all 连系统噪声一起列
@@ -145,7 +152,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 
 ## 路线图
 
-读取引擎 → 共享 `Core` ＋ CLI 与 MCP 两个前端（MCP 暴露 `targets`／`capture`／`diff` 三个工具）→ 控件取值（含"绑的是哪一列"）→ 多次快照对比（`--watch` / MCP `diff`）→ **崩溃转储对齐（进行中）** → **然后**才是可审计的界面驱动层。
+读取引擎 → 共享 `Core` ＋ CLI 与 MCP 两个前端（MCP 暴露 `targets`／`capture`／`diff` 三个工具）→ 控件取值（含"绑的是哪一列"）→ 多次快照对比（`--watch` / MCP `diff`）→ **崩溃转储对齐（已通：4.8 与 net10 的 dump 都能读到同一份值层，界面上那两层本来就不在 dump 里）** → **然后**才是可审计的界面驱动层。
 
 ## 许可证
 
