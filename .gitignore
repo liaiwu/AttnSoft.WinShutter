@@ -9,6 +9,12 @@ obj/
 artifacts/
 publish/
 
+## Skill-local binaries (~18 MB of exe+dll copies under the skill folder).
+## Only the skill text is published; the binaries are rebuilt from this repo —
+## see AttnSoft.WinShutter.Skill/SKILL.md. (Line 5's `bin/` used to cover these
+## when the folder was named bin/; the folder is now scripts/, which does not match.)
+AttnSoft.WinShutter.Skill/scripts/
+
 ## Test / capture output (may contain live-process data — never commit)
 *.shutter.json
 out/
