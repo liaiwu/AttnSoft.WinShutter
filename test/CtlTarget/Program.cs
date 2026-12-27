@@ -217,6 +217,13 @@
 //       对照实测：正常实例一条不掉（Anchored 15、ViaHandle 0、HandleFailed 0），最小化实例必掉 1 条
 //       （Anchored 14、ViaHandle 1、HandleFailed 0），三条等式仍闭合；主窗最小化时这条是**确定**的。
 //       复现法不进仓库（临时探针最小化窗口）；按 D5 不为它加靶形（⑦ 的 `comboPath` 是运行时突发，不要当确定触发）。
+//     ⑯ 慢 provider（2026-12-27 收进靶，D37）：`CtlTarget.exe --slow-uia [毫秒]`（默认 200）另起 **6 窗 × 12 个 `SlowControl`**
+//       （基类是 `Label`，在自己的 `WM_GETOBJECT` 上睡 N ms）。**默认关着 ⇒ 上面所有基线数字一个都不动**，也**不进 SameCheck 矩阵**
+//       （它只改耗时、不改形状，进去只会让每轮矩阵多等一分钟）。存在的理由是让三件事能反复复跑：超时后**只输出已采完的顶层窗口**
+//       （`unread` 记 `uia.ui.partialWindows`；一个窗口都没睡完时退化成整次作废、记 `uia.ui`）、**UIA 计时归因**那行（`Information` 级），
+//       以及"单次往返基线到底有没有真跨进程"。实测判据：`--slow-uia 40` → 256 节点、导航单均 **≈45 ms**（＝sleep ＋ 往返）而缓存属性读 **≈3 ms**、
+//       基线 **0.87 ms**／对照（读已缓存的 `Name`）**0.0008 ms**；`--slow-uia 900` → 60 s 超时走 `partialWindows`。⚠ 那 72 个控件**只为抬高每元素单价存在**，
+//       别拿它们当界面形状或数进任何期望表。
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -700,6 +707,29 @@ if (args.Length > 0 && args[0] == "--custom-tree")
     roots.Add(new object[] { treeA, rootA, treeB, rootB, treeC });
 }
 
+// ---- 可选：`--slow-uia [毫秒]` 造"provider 慢"的形状（2026-12-27：D37）----
+// 收进靶的理由与 `--hidden` 同一句：仓库外的裸探针是一次性证据（上一轮那发已经随临时目录蒸发过），
+// 而超时那一刀的**部分树**、UIA **计时归因**、以及"往返基线到底有没有真跨进程"这三件事都要能反复复跑。
+// WinForms 控件都是 HWND 级的：UIA 走到哪个子窗口就要发一次 `WM_GETOBJECT`，所以在控件自己的 WndProc 里睡
+// 就等于把"每元素单价"人为抬高（现网 DevExpress 的慢就是这个形状，靶默认 2.4 ms/节点量不到）。
+// 默认关着 ⇒ 33/14/16 与 139 节点那套基线一个数都不动；它也**不进 SameCheck 矩阵**（矩阵比的是键路径，
+// 这一档只改耗时不改形状，进去只会让每轮矩阵多等一分钟）。期望见靶头 **⑯**。
+if (args.Length > 0 && args[0] == "--slow-uia")
+{
+    int slowMs = args.Length > 1 && int.TryParse(args[1], out int sm) && sm > 0 ? sm : 200;
+    for (int w = 0; w < 6; w++)
+    {
+        Form sf = new() { Text = $"慢窗 {w}", StartPosition = FormStartPosition.Manual,
+                          Location = new Point(760, 30 + 26 * w), Size = new Size(330, 230) };
+        for (int c = 0; c < 12; c++)
+            sf.Controls.Add(new SlowControl(slowMs) { Name = $"slow{w}_{c}",
+                Bounds = new Rectangle(10 + 50 * (c % 6), 12 + 62 * (c / 6), 40, 40) });
+        sf.Show();
+        roots.Add(sf);
+    }
+    Console.WriteLine($"CtlTarget 慢 provider 已开：6 窗 × 12 个控件，每次 WM_GETOBJECT 睡 {slowMs} ms");
+}
+
 // 收尾：exe 同目录出现 stop.flag 就关窗退出——与 ThreadTarget 同一个约定，回归脚本不必 kill 进程。
 // 判据是"写入时间晚于本进程启动"且不删哨兵：删了就只能放倒第一个轮询到的实例（实测）。
 // Path/File 写全限定：TFM 带 -windows 后 System.IO 不在隐式 using 里。
@@ -864,6 +894,19 @@ record PocoRow(string Code, int Qty);
 /// 这里**故意没有** "字段名" 那种属性：原先照抄过自家控件库一个编辑器基类接口的 `FieldName`，但那一档不是数据绑定
 /// 的来源（界面上是 DataBindings 绑的，值多半空着），报出去会被误读成"这控件绑的是这一列"，2026-12-24 撤掉。
 /// 认编辑器从此只有 `fEditValue` 一条判据——所以本类如果哪天连 fEditValue 都不被认出来，值层的编辑器那条路就全断了。</summary>
+/// <summary>`--slow-uia` 的载体：在自己的 <c>WM_GETOBJECT</c> 上睡固定毫秒。
+/// 用 Label 当基类是刻意的——它照常进 UIA 树（`ControlType=Text`、有 HWND、属性读得出），
+/// 所以这一档**只改耗时、不改形状**，才能专门拿来量"每元素单价"与超时后剩多少。</summary>
+file sealed class SlowControl(int sleepMs) : Label
+{
+    const int WM_GETOBJECT = 0x003D;
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_GETOBJECT) System.Threading.Thread.Sleep(sleepMs);
+        base.WndProc(ref m);
+    }
+}
+
 file class FakeEdit : TextBox
 {
     protected object? fEditValue;

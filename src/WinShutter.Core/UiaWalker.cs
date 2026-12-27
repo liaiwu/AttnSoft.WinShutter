@@ -114,16 +114,18 @@ internal static class UiaWalker
 
     /// <summary>把整棵树的耗时拆成 顶层 FindAll／导航／缓存属性读／节点内其余，再加一发**单次往返基线**。
     /// 有了这几段才答得上"慢在属性个数还是慢在元素个数"（现网 46~74 ms/节点、靶 2.4 ms/节点，两个数放一起说明不了任何事）。
-    /// ⚠ 只写 Debug、不进契约：一次采集多一个键就要两前端与靶头跟着改，而这几个数只在人查性能时要看。
-    /// 代价是本仓库那条老账——**MCP host 的日志下限是 Information**，所以走 host 采集时这几行看不到（CLI 加 --verbose 才有）。</summary>
+    /// 不进契约：一次采集多一个键就要两前端与靶头跟着改，而这几个数只在人查性能时要看。
+    /// **级别是 Information（2026-12-27 提级）**：MCP host 的日志下限就是 Information，写 Debug 等于在最需要
+    /// 这几个数的场合（现网一发几十秒、要判断慢在哪一段）一点痕迹都不留——与取消收手那句同一个先例。
+    /// 代价：默认级别下每发 `--uia` 多一行；`--quiet`（Warn 起）仍然没有它。</summary>
     private static void LogTimings(UiaStats st, long totalMs)
     {
         static double Ms(long ticks) => ticks * 1000.0 / Stopwatch.Frequency;
         double nav = Ms(st.NavTicks), prop = Ms(st.PropTicks), root = Ms(st.RootFindTicks);
-        Trace.Debug(Trace.Uia, "UIA 计时归因：整棵 {Total} ms ＝ 顶层 FindAll {Root} ms ＋ 导航 {Nav} ms（{Calls} 次，单均 {Per} ms）＋ 缓存属性读 {Prop} ms" +
-                  " ＋ 节点内其余 {Other} ms；单次往返基线 GetRuntimeId {Rt} ms；{N} 个节点，均摊 {PerNode} ms/节点",
+        Trace.Info(Trace.Uia, "UIA 计时归因：整棵 {Total} ms ＝ 顶层 FindAll {Root} ms ＋ 导航 {Nav} ms（{Calls} 次，单均 {Per} ms）＋ 缓存属性读 {Prop} ms" +
+                  " ＋ 节点内其余 {Other} ms；单次往返基线（读没打包的 IsEnabled）{Rt} ms、对照（读缓存里的 Name）{Ctrl} ms；{N} 个节点，均摊 {PerNode} ms/节点",
                   totalMs, root, nav, st.NavCalls, st.NavCalls > 0 ? nav / st.NavCalls : 0, prop,
-                  Math.Max(0, totalMs - root - nav - prop), Ms(st.RoundtripTicks), st.Nodes,
+                  Math.Max(0, totalMs - root - nav - prop), Ms(st.RoundtripTicks), Ms(st.RtControlTicks), st.Nodes,
                   st.Nodes > 0 ? (double)totalMs / st.Nodes : 0);
     }
 
@@ -161,15 +163,22 @@ internal static class UiaWalker
             }
             // 单次往返基线：一次真跨进程调用值多少钱。没有它，"每节点 X ms"这个数拆不开——
             // 到底是每次导航的往返贵，还是每个元素 provider 那边固定要花时间，两种结论指向完全不同的改法。
-            // GetRuntimeId 不在打包清单里，必然走真往返。放在整树走完**之后**：它不吃超时预算，
-            // 超时那一发根本走不到这里，不会给已经放弃的目标再加一发。
+            // 放在整树走完**之后**：它不吃超时预算，超时那一发根本走不到这里，不会给已经放弃的目标再加一发。
+            // 探针读的是 **IsEnabled——刻意不在 NewRequest() 的打包清单里**，所以这一发必须回 provider 拿。
+            // 旧写法读 `GetRuntimeId()`：那是元素身份，UIA 客户端**一定**缓存它，实测在慢靶上读回 0 ms，
+            // 于是"单次往返值多少钱"这件事被一个假 0 冒充成了答案（0=白拿）。
+            // 紧跟一发**对照**：同一个元素读打包在缓存里的 Name——这一发应当≈0，两个数并排才说明
+            // "上面那一发真的出了进程"，而不是"客户端整体就便宜"。（靶 `--slow-uia 900` 上验：探针≥百毫秒量级、对照≈0。）
             if (roots.Count > 0 && !tok.IsCancellationRequested)
             {
                 try
                 {
                     long t1 = Stopwatch.GetTimestamp();
-                    wins[0].GetRuntimeId();
-                    st.RoundtripTicks = Stopwatch.GetTimestamp() - t1;
+                    wins[0].GetCurrentPropertyValue(AutomationElement.IsEnabledProperty);
+                    long t2 = Stopwatch.GetTimestamp();
+                    _ = wins[0].Cached.Name;
+                    st.RoundtripTicks = t2 - t1;
+                    st.RtControlTicks = Stopwatch.GetTimestamp() - t2;
                 }
                 catch (Exception e) { Trace.Debug(Trace.Uia, "UIA 往返基线探针失败：{Type}: {Message}", e.GetType().Name, e.Message); }
             }
@@ -264,8 +273,12 @@ internal static class UiaWalker
         /// <summary>顶层 FindAll 回来几个窗口。超时那一路要说清"几个里还有几个根本没走到"，
         /// 否则"树里没有这个窗口"会被读成"这个进程没有这个窗口"。</summary>
         public int WindowsSeen;
-        // 归因用的四段耗时（Stopwatch ticks，只在 --verbose 日志里出，不进契约）
+        // 归因用的四段耗时（Stopwatch ticks，只在日志里出，不进契约）
         public long RootFindTicks, NavTicks, PropTicks, RoundtripTicks;
+        /// <summary>基线那一发的**对照组**：同一个元素上读一个**已经打包在缓存里**的属性。
+        /// 没有它，"基线 3 ms"这句话分不清是"往返真便宜"还是"这一发根本没出进程"——
+        /// 上一轮就是拿 <c>GetRuntimeId</c> 量出 0 ms 当往返成本，其实那是客户端必缓存的身份字段。</summary>
+        public long RtControlTicks;
         public int NavCalls;
 
         /// <summary>给"已采完"那一份用的快照：超时后 worker 还在改原对象，主线程只能读拷出来的数。</summary>
@@ -274,6 +287,7 @@ internal static class UiaWalker
             Nodes = Nodes, RealId = RealId, NumericId = NumericId, WithName = WithName,
             Offscreen = Offscreen, Errors = Errors, WindowsSeen = WindowsSeen, NavCalls = NavCalls,
             RootFindTicks = RootFindTicks, NavTicks = NavTicks, PropTicks = PropTicks, RoundtripTicks = RoundtripTicks,
+            RtControlTicks = RtControlTicks,
         };
     }
 }
