@@ -43,6 +43,9 @@ internal static class ValueReader
     public static void Collect(ClrRuntime rt, CaptureOptions o, CaptureReport r)
     {
         ClrLayout lay = new(rt);
+        // dump 里读出的句柄是**当年快照的数值**：不能拿去问今天的系统（会被回收给别人的窗口，安静答一个毫不相干的值）。
+        // windowThread 整档闸掉；标题这条同理——只走托管文字段，不碰 Win32Ui.WindowTitle。
+        bool live = o.DumpPath is null;
         ValuesMeta vm = new();
         Dictionary<ulong, string> tables = [];                 // DataTable 地址 → 表名
         Dictionary<ulong, HashSet<int>> records = [];          // DataTable 地址 → 堆上 DataRow 的 record 号
@@ -55,6 +58,10 @@ internal static class ValueReader
         List<(string Label, ulong Source, string Path, string? Note, int GridHwnd, string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle, string Type, string? UiPath)> grids = [];
         Dictionary<string, int> formTypes = new(StringComparer.Ordinal);   // 顶层窗体类型 → 活实例数（泄漏线索，不是结论）
         List<EditorInfo> editors = [];
+        // 窗口归属线程（editors[].windowThread）要问的是**哪个句柄**：自己有句柄问自己，没有就问最近一个
+        // 有句柄的祖先。这里只把"该问谁"记下来（键是条目引用），真正出进程问系统放在排序之前——
+        // tid 也是出网字段，排序键必须覆盖它（D43），排在排序之后就给"其余字段全等、只有线程不同"留下随机截断。
+        Dictionary<EditorInfo, ulong> askHwnd = [];
         // 原生 TreeView：这一本收"哪棵树"（地址＋身份），另一本按节点自己的 owner 地址归组，末尾才配对——
         // 与 tables/records 同一套做法：归组不要求树先被扫到，所以仍然只需一趟堆枚举。
         List<(ulong Addr, ulong Root, TreeViewInfo Info)> trees = [];
@@ -88,7 +95,9 @@ internal static class ValueReader
                         Type = ft, SiteName = SiteOf(lay, obj, t), Hwnd = (int)fh,
                         // 标题：活句柄走系统侧（界面上显示的就是它），没句柄退托管存文字段——关了或没显示过的
                         // 窗体也能报出它最后一次设定的标题；判"还在不在/活着没"看 Hwnd，不靠标题缺席。
-                        Text = TitleOf(lay, obj, fh),
+                        // ⚠ dump 档不碰系统侧（`live`＝false，理由与顺序都写在 TitleOf 上）：dump 里带句柄的窗体
+                        // 只剩托管文字段可认，4.8 那档在"句柄建过"的窗体上给不出东西 ⇒ 这一格缺席是预期。
+                        Text = TitleOf(lay, obj, fh, live),
                     });
                 }
 
@@ -108,7 +117,7 @@ internal static class ValueReader
                     }
                     trees.Add((obj.Address, root, new TreeViewInfo
                     {
-                        Type = tn, SiteName = SiteOf(lay, obj, t), Hwnd = (int)tvh, Path = PathOf(lay, obj),
+                        Type = tn, SiteName = SiteOf(lay, obj, t), Hwnd = (int)tvh, Path = PathOf(lay, obj, live),
                     }));
                 }
 
@@ -121,9 +130,9 @@ internal static class ValueReader
                     DataSourceResolver.Resolution res = DataSourceResolver.Resolve(lay, obj);
                     string label = SiteLabel(lay, obj, t);
                     ulong gh = lay.HandleOf(obj) ?? 0;
-                    (string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle) = OwnerChain(lay, obj);
+                    (string owner, string? ownerTitle, int ownerHwnd, bool ownerHasHandle) = OwnerChain(lay, obj, live);
                     if (res.HasTable(lay))
-                        grids.Add((label, res.Table.Address, res.Via, res.Note, (int)gh, owner, ownerTitle, ownerHwnd, ownerHasHandle, tn, PathOf(lay, obj)));
+                        grids.Add((label, res.Table.Address, res.Via, res.Note, (int)gh, owner, ownerTitle, ownerHwnd, ownerHasHandle, tn, PathOf(lay, obj, live)));
                     else
                     {
                         // 身份给全：类型、站点名、自己的句柄、界面路径。文本视图最后由这根统一生成——
@@ -131,7 +140,7 @@ internal static class ValueReader
                         vm.Unresolved.Add(new UnresolvedInfo
                         {
                             Type = tn, SiteName = SiteOf(lay, obj, t), Hwnd = (int)gh,
-                            Path = PathOf(lay, obj), Kind = res.Kind, Via = res.Via, Note = res.Note,
+                            Path = PathOf(lay, obj, live), Kind = res.Kind, Via = res.Via, Note = res.Note,
                         });
                     }
                 }
@@ -145,7 +154,7 @@ internal static class ValueReader
                 {
                     Type = tn,
                     SiteName = SiteOf(lay, obj, t),
-                    Path = PathOf(lay, obj),   // 界面路径：编辑器也多的是"运行时创建、没站点"的，光靠站点名认不出
+                    Path = PathOf(lay, obj, live),   // 界面路径：编辑器也多的是"运行时创建、没站点"的，光靠站点名认不出
                 };
                 ulong? h = lay.HandleOf(obj);
                 if (h is null)
@@ -160,9 +169,14 @@ internal static class ValueReader
                 }
                 else { e.Hwnd = (int)h.Value; if (h.Value == 0) vm.EditorsNoHandle++; }
 
-                // todo(claude): 这里只拿到"值"，拿不到"这个编辑器绑的是哪一列"。那一档在 DataBindings 里
-                //   PropertyName=="EditValue" 那条的 BindingMemberInfo.BindingField，Framework 与 Core 都把绑定
-                //   收在 PropertyStore 属性袋里，得先解那个袋子（已列进 Todo：read-binding-member）。
+                // 该问哪个句柄：自己没句柄的控件**没有自己的窗口**，只能问承载它的那个（最近一个有句柄的祖先）。
+                // h is null＝这套 BCL 布局里连句柄字段都没认出来，连"问谁"都定不了，一律不问（上面已 warn）。
+                if (h is not null)
+                {
+                    ulong ask = h.Value != 0 ? h.Value : AncestorHandleOf(lay, obj);
+                    if (ask != 0) askHwnd[e] = ask;
+                }
+
                 try
                 {
                     (string? Text, string Type, string State, string? Note) sv = lay.ShowValue(evF.ReadObject(obj.Address, false));
@@ -288,6 +302,11 @@ internal static class ValueReader
                 if (txtKnown) g.Texts.Add((obj.Address, txt)); else g.TextUnread++;   // 带地址：末尾要把虚拟根那条剔掉
             }
         }
+        // 窗口归属线程这一档：dump 里读出的 Hwnd 是**当年那份快照的数值**，拿它问今天的系统会安静报回一个
+        // 毫不相干的 tid，所以整档闸掉并明标 notApplicable，不给"看起来能用"的形状。
+        if (r.Mode == "dump") r.Meta.NotApplicable.Add("values.windowThread");
+        else FillWindowThreads(r, editors, askHwnd, vm);
+
         // 排序键必须是**全序**，否则"两发值层逐字节等"这条判据只在键碰巧唯一的地方成立。
         // 现网活进程实测（2026-12-27，真 4.8 进程）：29 条编辑器里 **11 条**在前四个键上全部并列
         // （Hwnd=0＋无站点＋ValueType 空＋Value=null——就是"运行时创建、句柄没建、值为 null、各绑不同列"那一批），
@@ -299,6 +318,10 @@ internal static class ValueReader
         editors.Sort((a, b) =>
         {
             int c = a.Hwnd.CompareTo(b.Hwnd);
+            if (c != 0) return c;
+            // 同一个句柄必同一个线程，不同句柄可能同线程，所以这一级只在"并列往后走"时咬合；
+            // 不进键就给"其余字段全等、只有归属线程不同"那批留下随机截断（D43 那条：键要覆盖全部出网字段）。
+            c = a.WindowThread.GetValueOrDefault().CompareTo(b.WindowThread.GetValueOrDefault());
             if (c != 0) return c;
             c = string.CompareOrdinal(a.SiteName, b.SiteName);
             if (c != 0) return c;
@@ -594,9 +617,49 @@ internal static class ValueReader
         public int TextUnread;
     }
 
+    /// <summary>沿 <c>_parent</c> 往上找第一个有句柄的祖先（≤20 层，与 <see cref="PathOf"/> 同一个界），
+    /// 找不到返回 0。存在的理由只有一条：<b>自己没句柄的控件根本没有窗口</b>，"这条窗口归谁"只能问承载它的那个窗口。</summary>
+    private static ulong AncestorHandleOf(ClrLayout lay, ClrObject control)
+    {
+        ClrObject cur = control;
+        for (int i = 0; i < 20; i++)
+        {
+            if (cur.Type is null) return 0;
+            if (lay.Find(ClrLayout.Slot.CtlParent, cur.Type) is not ClrInstanceField pf) return 0;
+            ClrObject p;
+            try { p = pf.ReadObject(cur.Address, false); } catch { return 0; }
+            if (p.IsNull) return 0;
+            ulong? ph = lay.HandleOf(p);
+            if (ph is > 0) return ph.Value;
+            cur = p;
+        }
+        return 0;
+    }
+
+    /// <summary>给报得出的编辑器补 <see cref="EditorInfo.WindowThread"/>（窗口归属线程）。
+    /// 按<b>去重后的句柄</b>问，一个窗口一次调用；两个自述计数同时落在这里，语义见 <see cref="ValuesMeta"/>。
+    /// ⚠ 调用方负责别在 dump 上走这条路（那里 <c>Hwnd</c> 是当年快照的数值，问出来的是别人家的窗口）。</summary>
+    private static void FillWindowThreads(CaptureReport r, List<EditorInfo> editors, Dictionary<EditorInfo, ulong> askHwnd, ValuesMeta vm)
+    {
+        HashSet<uint> osTids = [.. r.Threads.Select(t => t.OsThreadId)];
+        uint targetPid = r.ProcessId > 0 ? (uint)r.ProcessId : 0;   // 凭据：答回别的进程 ⇒ 句柄值已被回收给别人
+        Dictionary<ulong, uint> asked = [];
+        vm.WindowThreadViaAncestor = 0;
+        vm.WindowThreadUnmatched = 0;
+        foreach (EditorInfo e in editors)
+        {
+            if (!askHwnd.TryGetValue(e, out ulong hwnd)) continue;
+            if (!asked.TryGetValue(hwnd, out uint tid)) asked[hwnd] = tid = Win32Ui.WindowThreadId(hwnd, targetPid);
+            if (tid == 0) continue;      // 问不出来（句柄已销毁）：字段缺席，不拿 0 冒充一条线程号
+            e.WindowThread = tid;
+            if (e.Hwnd == 0) vm.WindowThreadViaAncestor++;
+            if (!osTids.Contains(tid)) vm.WindowThreadUnmatched++;
+        }
+    }
+
     /// <summary>沿 parent 链往上走（≤20 层），返回"顶层 › … › 本控件"的可读链、顶层的句柄与是否有句柄。
     /// 链上只有类型名与站点名（都是结构、不是业务文本）。</summary>
-    private static (string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle) OwnerChain(ClrLayout lay, ClrObject control)
+    private static (string Owner, string? OwnerTitle, int OwnerHwnd, bool OwnerHasHandle) OwnerChain(ClrLayout lay, ClrObject control, bool live)
     {
         List<string> chain = [];
         ClrObject cur = control, top = control;
@@ -615,7 +678,7 @@ internal static class ValueReader
         }
         chain.Reverse();
         int topHwnd = (int)(lay.HandleOf(top) ?? 0);
-        string? topText = TitleOf(lay, top, (ulong)topHwnd);   // 同上：没句柄的窗体退托管存文字段
+        string? topText = TitleOf(lay, top, (ulong)topHwnd, live);   // 同上：没句柄的窗体退托管存文字段
         return (chain.Count == 0 ? "(读不到父链)" : string.Join(" › ", chain), topText, topHwnd, topHwnd != 0);
     }
 
@@ -630,18 +693,23 @@ internal static class ValueReader
     /// （那才是标题栏上此刻显示的东西），拿不到再退<b>托管存文字段</b>（<see cref="ClrLayout.Slot.CtlText"/>）。
     /// 这条退路只在 <b>.NET Framework 4.8 上兑现</b>（字段 <c>text</c> 实存标题）；modern .NET 的 <c>_text</c>
     /// 是空壳——D40 实测过它的 <c>PropertyStore</c> 里也**没有**标题条目（只有 Name／Size 等），所以 modern
-    /// 侧关掉的窗体仍报不出标题，不是漏解了哪个 key。别把字段命中当"读到了"，也别把"袋里没这条"编成候选名。</summary>
-    private static string? TitleOf(ClrLayout lay, ClrObject o, ulong hwnd)
-        => Win32Ui.WindowTitle(hwnd) ?? lay.ReadString(lay.Find(ClrLayout.Slot.CtlText, o.Type), o);
+    /// 侧关掉的窗体仍报不出标题，不是漏解了哪个 key。别把字段命中当"读到了"，也别把"袋里没这条"编成候选名。
+    /// ⚠ <b>dump 档（<paramref name="live"/>=false）不碰系统侧</b>：dump 里的句柄值是当年快照的数值，
+    /// 拿它问今天的系统会问到恰好占着同一句柄值的那扇窗（回收复用），回来一个毫不相干的窗口标题还长得完全正常——
+    /// 与 <see cref="EditorInfo.WindowThread"/> 整档闸掉是同一条理由；dump 下只认托管文字段（4.8 的 <c>text</c> 兑现，
+    /// modern 的 <c>_text</c> 空壳 ⇒ 缺席）。</summary>
+    private static string? TitleOf(ClrLayout lay, ClrObject o, ulong hwnd, bool live)
+        => (live ? Win32Ui.WindowTitle(hwnd) : null) ?? lay.ReadString(lay.Find(ClrLayout.Slot.CtlText, o.Type), o);
 
     /// <summary>控件的界面路径：<c>顶层窗体标题/容器/本控件/</c>（尾带 <c>/</c>，分段约定同 <see cref="NodePath"/>，
     /// 段内的 <c>/</c> 换成 <c>∕</c>，这样一条路径不会被拆成两段）。走的是与 <see cref="OwnerChain"/> 同一条
     /// <c>_parent</c> 链，只是把形状换成**能跟 UiNode.Path／UiANode.Path 并列给人比对**的那种。并列不等于互校：
     /// 工具不拿这两条串比对方，等长双链那层已按用户决定不做（依据与翻案触发器见 <see cref="PathCheckInfo"/>）。
-    /// 段名依次取：顶端窗体标题（活句柄走系统侧、没句柄退托管文字段）→ 站点名 → `Control.Name`（明面字段两档都
+    /// 段名依次取：顶端窗体标题（见 <see cref="TitleOf"/>：活句柄走系统侧、没句柄退托管文字段；
+    /// **dump 档不碰系统侧**，只认托管文字段 ⇒ 4.8 上带句柄主窗的标题会退成下一档 `Control.Name`）→ 站点名 → `Control.Name`（明面字段两档都
     /// 未命中；D40 起从 PropertyStore 属性袋按 key 对号读）→ 类型全名。上限 20 层；
     /// 链上某层连类型都读不出就整条放弃（字段缺席），不给半条路径让人当完整的读。</summary>
-    private static string? PathOf(ClrLayout lay, ClrObject control)
+    private static string? PathOf(ClrLayout lay, ClrObject control, bool live)
     {
         List<string> seg = [];
         ClrObject cur = control;
@@ -650,7 +718,7 @@ internal static class ValueReader
             string? tn = cur.Type?.Name;
             if (tn is null) return null;
             string? title = lay.DerivesFrom(cur.Type, "System.Windows.Forms.Form")
-                ? TitleOf(lay, cur, lay.HandleOf(cur) ?? 0) : null;
+                ? TitleOf(lay, cur, lay.HandleOf(cur) ?? 0, live) : null;
             string? site = SiteOf(lay, cur, cur.Type);
             string? name = lay.ReadString(lay.Find(ClrLayout.Slot.CtlName, cur.Type), cur);
             // Name 两档都不是明面字段（CtlName 的候选两档都未命中）：D40 起按属性袋 key 对号补上

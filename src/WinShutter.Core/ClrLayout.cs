@@ -587,10 +587,8 @@ internal sealed class ClrLayout
     // ⚠ **刻意不按 key 号码找**。key 是 "static readonly int s_xxx = PropertyStore.CreateKey()"，
     //   而 CreateKey() 就是 s_currentKey++ ⇒ 号码由**静态字段的声明顺序**决定，跨 BCL 版本一定漂。
     //   改成"按类型找到那个集合，再让它自己的 _control 字段回认归属"：身份由两端互证，不靠任何号码。
-    // todo(claude): 袋里的 **Name**（modern 的 s_namePropertyProperty / 4.8 的 PropName）这条没做——
-    //   一个袋里可能同时躺着 Name、AccessibleName、缓存的 Text 好几个字符串，按类型分不开，只能按
-    //   key→值 对号，而那要先按下标走 Dictionary 的结构数组（Entry[]）。bindings 这一档不需要，
-    //   因为 _control 能回认。控件真名目前仍只认 UIA 的 AutomationId（口径没变）。
+    // 2026-12-27 D40 已补上"按 key 对号"这一条：静态 key 字段取号 → 条目数组按 key 对号读 **Name**
+    //   （见下方 PropertyBagString；关窗标题不在袋里、不补）。bindings 那档仍走 _control 回认（不需要号码）。
 
     private const string EditValueProperty = "EditValue";
 

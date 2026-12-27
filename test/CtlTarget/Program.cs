@@ -3,7 +3,7 @@
 //
 //   test/FieldProbe：FieldProbe <本进程 pid> FakeEdit   → 链上只该看到 fEditValue，没有别的存值/字段名档
 //   值层 `--values` 打本进程的期望（2026-12-24 起实测全中；2026-12-25 接上列表控件后整份重新对过一遍）：
-//     editors **7** 条（按 Hwnd→站点名→类型→值 排；**没有 fieldName 这一列**，见文件末尾 FakeEdit 的说明）：
+//     editors **7** 条（按 Hwnd→windowThread→站点名→值类型→值→值状态→Path→类型→绑定列→绑定路径→ValueNote 全序排（D43）；**没有 fieldName 这一列**，见文件末尾 FakeEdit 的说明）：
 //         2026-12-23 07:47:30  value  System.DateTime                 ← 装箱 DateTime（editA）
 //         "示例客户甲"           value  System.String                  ← 装箱 string（editB）
 //         null                  null（这格必须写出来，不是崩、也不是字段缺席） ← editNull
@@ -258,6 +258,17 @@
 //         ⇒ ViaHandle／NotInUia 在靶上**没升**（「可能升」不是必然）。
 //       ⚠ 开了裁剪后屏外的列头／菜单项**不在树里** ⇒ README「能看到菜单与列头」只在默认档成立。
 //       `--uia-trim-offscreen` 没配 `--uia`、或出现在 `--list`／`--dump` 下 ⇒ 退出码 2（收了参数却不做事）。
+//     ⑲ 窗口归属线程 `editors[].windowThread`（2026-12-27，D42 缩到只剩的这一格）：值＝**创建这条窗口**的 OS 线程号，
+//       不是"此刻正在为它服务"的线程。期望：7 条编辑器**全等于同一个 tid**，而那个 tid 在 `threads[]` 里的栈顶是
+//       `WaitMessage` 那一带 ⇒ **消息泵线程**；这是拿另一个子系统（ClrMD 的栈）独立对上的，不是自己跟自己比。
+//       （tid 每次起靶都不同，别写死数字。）`_meta.values.windowThreadUnmatched` 必须 **0**，
+//       `windowThreadViaAncestor` 在默认靶是 **0**（这 7 条都有自己的句柄）。
+//       ⚠ 两种"缺席"不许混：`--many 2050` 上那 2050 条编辑器没挂到窗体（`editorsNoHandle 2050`、父链也是空的）
+//         ⇒ 这一格**一律缺席**，是对的；**dump 档整档闸掉**——`--dump` 里 `Hwnd` 仍是当年快照的**真句柄数值**，
+//         拿它问今天的系统会安静报回一个毫不相干的 tid，所以缺席之外 `_meta.notApplicable` 里必须有
+//         `values.windowThread` 那一句（两个计数同时缺席，0 也算"全对上"那种冒充）。
+//       ⚠ "自己没句柄就退到最近一个有句柄的祖先问一次"这一条**靶上从没触发过**（现有靶形里没句柄的控件，
+//         往上走到头也没有句柄）：分支留着但**未验**，别当已验事实读（同 D17「≥N 分支」的先例）。
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true

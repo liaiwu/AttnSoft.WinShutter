@@ -36,8 +36,22 @@
 //   `forms` 4 条里三条 `Hwnd==0`（`closedButAliveTopForms=3`），**标题不是三条都能报**（2026-12-27 实测、两发逐字节等）：
 //     `关掉的窗·晚`（消息泵起来之后 Show/Close）**报得出**、`没显示过的窗` **报得出**、
 //     `关掉的窗·早`（泵起来之前就 Show/Close）**报不出**（字段已空 ⇒ 报成字段缺席，不报空串）。
-//     ⚠ 这条是实测事实，**机制没查**——别在结论里写"因为 Close 会清 text"之类的话；
+//     ⚠ 机制 2026-12-27 已对上（探针读**活体**字段 ＋ `dotnet/winforms` 源码，四条规律写在 `findings.md`〈窗体归属与标题〉）：
+//       窗口一建起来标题就交出去、托管字段清空 ⇒ **带活句柄的窗体字段必空**（本靶主窗活体实测 `text=<null>`，所以 dump 上
+//       它注定没标题）；句柄销毁时才按"不在 Dispose 链中"把标题搬回字段 ⇒ 晚关那条读得出、早关那条读不回。
+//       ⚠ 但**"泵未起时为什么不搬回"这一格仍未证**（4.8 权威参考源 GitHub 已取不到），别拿上面四条给它补因果。
 //       它顺带钉住一句要紧的读法：`closedButAliveTopForms` 是**个数**，与"几个报得出标题"不同域，别互相对。
+//   窗口归属线程 `editors[].windowThread`（D42 缩到只剩的这一格）：4 条编辑器**全等于同一个 tid**，而那个 tid 在
+//     `threads[]` 里的栈顶是 `UnsafeNativeMethods.WaitMessage` ⇒ 消息泵线程（tid 每次起靶都不同，别写死）。
+//     `_meta.values.windowThreadViaAncestor`／`windowThreadUnmatched` 都是 **0**；`net10` 与 `net48` 两份产物
+//     打同一实例，这一格逐条相同。
+//   ⚠ 用本靶造的 dump 上**这一档整档消失**（2026-12-27 实测）：4 条编辑器的 `Hwnd` 在 dump 里**仍是非零的真句柄数值**
+//     （每次起靶都不同，别写死），不设闸就会拿它去问今天的系统、安静报回一个毫不相干的 tid。⇒ `--dump <本靶的 dmp> --values`
+//     期望 `editors[].windowThread` 一律缺席、两个计数也缺席，而 `_meta.notApplicable` 里**多出 `values.windowThread`**
+//     （共 4 项），其余值层读数与活体同（editors 4／treeViews 1／forms 4／closedButAliveTopForms 3／unresolved 1）。
+//   ⚠ **同一条理由也闸住了 dump 的标题**（同日复核补）：dump 下 `forms[].Text`／`path` 顶段／`ownerTitle` 不再拿
+//     快照里的句柄问今天的 `GetWindowText`，只认托管 `text` 字段 ⇒ 带句柄的主窗在 dump 里 `Text` **缺席**、`path`
+//     顶段退 `ctlTargetForm48`（Name），而 `关掉的窗·晚`／`没显示过的窗` 仍从 `text` 字段报得出（活体不变，先走系统侧）。
 //
 // 值全部写死，不许随机（同一靶两发逐帧比是回归判据）。收尾沿用别的靶的约定：exe 同目录出现 stop.flag
 // （其写入时间晚于本进程启动）就关窗退出，不删文件、不用 kill。

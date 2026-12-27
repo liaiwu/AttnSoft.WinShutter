@@ -64,6 +64,17 @@ public sealed class EditorInfo
     /// <summary>原生窗口句柄，0＝这个控件的原生句柄没建（或未创建），也是真实状态。
     /// 与 <see cref="UiANode.NativeHwnd"/>、<see cref="UiNode.Hwnd"/> 同一把钥匙，一跳配对界面节点。</summary>
     public int Hwnd { get; set; }
+    /// <summary><b>这个控件的窗口归哪条线程</b>（OS 线程号，对上 <see cref="ThreadInfo.OsThreadId"/>）。
+    /// 语义是"谁创建了这条窗口"——WinForms 里就是替它跑消息泵的那条线程，跨线程操作控件的现场最先在这里露形。
+    /// 它<b>不是</b>"此刻正在为这个控件服务"的线程（那件事运行中才定，快照问不出来）。
+    /// ⚠ 缺席有三种，各有各的意思，不许折成一格：① 整条父链上都没有句柄（控件句柄还没建）；
+    /// ② <b>dump 档一律缺席</b>并记进 <c>_meta.notApplicable</c> 的 <c>values.windowThread</c>——dump 里的
+    /// <see cref="Hwnd"/> 是当年那份快照的数值，拿它问今天的系统会安静报回一个毫不相干的 tid；
+    /// ③ 自己有句柄但系统问不出来（句柄已销毁）。自己没句柄时退到<b>最近一个有句柄的祖先</b>问一次
+    /// （那才是将来承载它的窗口），这种条数在 <c>_meta.values.windowThreadViaAncestor</c>；
+    /// 报出的 tid 在 <see cref="CaptureReport.Threads"/> 里找不到对应线程的条数在
+    /// <c>_meta.values.windowThreadUnmatched</c>——<b>它非 0 时"每个控件都归 Threads 里某条线程"这句不成立</b>。</summary>
+    public uint? WindowThread { get; set; }
     public string Type { get; set; } = "";
     /// <summary>设计期真名，来自控件的站点。modern .NET 的 Control.Name 收在属性袋里不是明面字段，运行时创建的
     /// 控件根本没有站点，它们的真名在 UIA 节点的 AutomationId 里，按 Hwnd 配。
@@ -311,6 +322,15 @@ public sealed class ValuesMeta
     public int EditorValuesUnsupported { get; set; }
     /// <summary>没有原生句柄的编辑器数——这些在 UIA／Win32 树里本来就不出现，配对配不上不是 bug。</summary>
     public int EditorsNoHandle { get; set; }
+    /// <summary><see cref="EditorInfo.WindowThread"/> 里<b>自己没句柄、靠最近一个有句柄的祖先问出来</b>的条数。
+    /// 它兜的是"这条 windowThread 说的就是这个控件自己的窗口"那句误读：借来的那条说的是<b>承载它</b>的窗口的线程。
+    /// ⚠ 字段缺席＝这一整档没跑（dump），0 才是"每条都出自自己的窗口"。</summary>
+    public int? WindowThreadViaAncestor { get; set; }
+    /// <summary>报出的 <see cref="EditorInfo.WindowThread"/> 中，在 <see cref="CaptureReport.Threads"/> 的
+    /// <c>OsThreadId</c> 上<b>找不到对应线程</b>的条数：线程已退出、纯原生线程建的窗口，或 <c>--attach</c> 下
+    /// ClrMD 本来就没报全（attach 只在 net10 验过）。<b>非 0 时别拿 windowThread 与 Threads 互相印证。</b>
+    /// ⚠ 字段缺席＝这一档没跑（dump），不是"全对上"。</summary>
+    public int? WindowThreadUnmatched { get; set; }
     /// <summary><c>DataBindings</c> 那个属性袋<b>没解出来</b>的编辑器数（BCL 形状没见过）。
     /// 它是 <see cref="EditorInfo.BindingMember"/> 能不能读的前提：<b>为 0 时"这个编辑器没有 bindingMember"
     /// 才成立</b>；不为 0 时那些缺席的条目一律按"不知道有没有绑"读，同时会有一条 Warnings 与

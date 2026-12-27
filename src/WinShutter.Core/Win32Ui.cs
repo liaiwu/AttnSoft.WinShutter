@@ -41,6 +41,25 @@ internal static class Win32Ui
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hWnd, StringBuilder className, int maxCount);
     [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern uint GetWindowLong(IntPtr hWnd, int index);
     [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    /// <summary>**只对活目标**：这个窗口的归属线程（OS 线程号），即创建它的那条线程——系统自己记的账，
+    /// 不是从托管栈里的窗口过程帧推断的。返回 0＝问不出来（句柄已销毁、不在本机窗口站里，或
+    /// <paramref name="expectedPid"/>&gt;0 时答回的是<b>另一个进程</b>——那是句柄值已被系统回收给别人的窗口，
+    /// 这个 tid 长得完全正常却毫不相干，必须当"问不出来"而不是报出去）。
+    /// ⚠ 别拿 <b>dump 里读出的句柄值</b>走这条路：那是当年那份快照里的数值（值层那格因此整档闸掉，
+    /// 见 <see cref="EditorInfo.WindowThread"/>）。</summary>
+    public static uint WindowThreadId(ulong hwnd, uint expectedPid = 0)
+    {
+        if (hwnd == 0) return 0;
+        try
+        {
+            uint tid = GetWindowThreadProcessId(new IntPtr((long)hwnd), out uint pid);
+            if (expectedPid != 0 && pid != expectedPid) return 0;   // 回收复用给别的进程了：不认
+            return tid;
+        }
+        catch { return 0; }
+    }
     [DllImport("user32.dll")] private static extern bool IsIconic(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out WinRect rect);
 
