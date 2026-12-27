@@ -1,25 +1,25 @@
 # 进度日志：values-gap-closeout
 
 ## 仍然成立（当前值 · 上次核对 2026-12-27）
-- **8 工程 / 11 产物**（2026-12-26 起：Core 与 Cli 都是 `net10.0-windows;net48` 双目标，又多了 `test/MetaProbe/` 与 `src/WinShutter.Launcher/`）`dotnet build -c Release` 必须 0 警告 0 错误；解决方案是手写 `.slnx`——SDK 11 的 `dotnet sln add` 会写出空文件而构建仍报成功，**构建绿了要核对真编了几个工程**（数法：`dotnet build -c Release --nologo -v m 2>&1 | grep -cE ' -> .*[.](dll|exe)'`——⚠ 双目标之后只数 `.dll` 会漏掉 net48 那两份 exe）。⚠ 靶/探针进程活着会锁住自己的 exe，编译只报 MSB3021/MSB3027 而**代码其实过了**——先停进程再判"编译失败"；操作顺序因此固定 **`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**，停靶只用哨兵、不用 kill
+- **9 工程 / 12 产物**（2026-12-27 起多一个 4.8 常驻靶 `test/CtlTarget48/`，它必须 `Prefer32Bit=false` 才跑在 x64；（2026-12-26 起：Core 与 Cli 都是 `net10.0-windows;net48` 双目标，又多了 `test/MetaProbe/` 与 `src/WinShutter.Launcher/`）`dotnet build -c Release` 必须 0 警告 0 错误；解决方案是手写 `.slnx`——SDK 11 的 `dotnet sln add` 会写出空文件而构建仍报成功，**构建绿了要核对真编了几个工程**（数法：`dotnet build -c Release --nologo -v m 2>&1 | grep -cE ' -> .*[.](dll|exe)'`——⚠ 双目标之后只数 `.dll` 会漏掉 net48 那两份 exe）。⚠ 靶/探针进程活着会锁住自己的 exe，编译只报 MSB3021/MSB3027 而**代码其实过了**——先停进程再判"编译失败"；操作顺序因此固定 **`touch test/CtlTarget/bin/Release/net10.0-windows/stop.flag` → `dotnet build` → 起靶**，停靶只用哨兵、不用 kill
 - 值层已落地并实测：`--values`（MCP `values`）读编辑器值与网格数据表；靶上 7 个编辑器（装箱 DateTime/String/Int32 ＋ 确认空 null ＋ 绑定列名那三条形状，见靶头 ⑭）与假网格逐格对写死数据。**原生 `TreeView` 单列一根 `_meta.values.treeViews`**（节点不是表，所以不进 `tables`／`unresolved`／`GridsFound`）：堆上枚举 `TreeNode` 按 `_treeView` 归组，判据等式 `sum(NodesOnHeap)+TreeNodesUnowned+TreeNodesInternal == TreeNodesSeen`（靶 5+1+2==8）；⚠ 现代 WinForms 每棵树垫一个**普通 TreeNode 的虚拟根**（`TreeView._root` 指着它，按类型名筛不掉），顶层判据因此两档不同（modern `parent==_root`／4.8 `parent==0`），`NodesOnHeap` 还只是下限（`VirtualMode` 与未 Databind 的层没有实例）。详见 `findings.md`〈界面上的树〉。**2026-12-26 这一路的判据重做过**（现网一棵业务树把三处错位同时暴露了）：分组只认 `DerivesFrom(TreeNode)`——原来那道 `Contains("TreeNode")` 预筛把三千多条类名不含 "TreeNode" 的派生节点整批漏掉，而留下来的恰好是条数只差 1 的占位节点，**看数字根本发现不了**；`root`／`owner`／`parent`／`text` 四个槽位改走 `ClrLayout.FindDeclaredOn` 锁 BCL 声明层（现场有派生类声明同名私有 `root` 遮蔽基类，编译器不报 CS0108）；`treeViews[].nodeTypes`＝按类型的节点账，是"归进来的不是同一批"唯一的当场证据；`texts` 排序改成**空文本排最后**（否则条数上限被"确实没有文本"那批占满——现场那 200 条全空就是这么来的）
 - 数据源解析**只有 `DataSourceResolver.Resolve` 一个入口**：6 类数据承载控件（网格＋列表类＋树之外全都在这条链上）共用它，**控件类型只决定从哪一栏进、不决定解析规则**；数不出来的每种结局都有名字，没有一种被报成"表是空的"（假空种类清单在 `findings.md`〈通用解析层〉）。**ADO 那几类现在认派生类**（typed DataSet 的派生表/行/集/视图；六处判点口径收在 `ClrLayout.AdoOf` 一处，**不按名字里含 `DataTable` 蒙**）⇒ 靶基线 2026-12-25 起是 **33 → 14 出表 ＋ 16 unresolved**（旧 28/12/15 → 认派生后 32/14/16 → 归属那一刀给靶加一个共表控件后 33/14/16），`TablesSeen 17`、`RowsSeen 34`、`ValueItems 22`、`NoHandle 10`（**键名一律 PascalCase**，按 `valueItems` 去取会取到空）。已归档的 `wire-list-controls` 的现值（四条缺口、现网 4.8 三发命中账）在 `archive/2026-12-25-wire-list-controls/`——本块只留两件还会咬人的：**`entries` 至今没命中过**（待办），以及"字段名对≠语义对"这条纪律（`_itemsCount` 名字像条数、4 条读回 0，故意不收，D15；**4.8 现场那棵树刚又栽过一次**，见待办 `net48-tree-toplevel`）
 - 私有字段名按 **(Flavor, 版本) 两维**选档，且两档都在活进程上实测过（4.8 与 net10）；命中情况回显在 `_meta.values.fields`（槽位→字段名数组，`["(未命中)"]` 才是证伪过的）
 - 空单元格两副面孔：引用类型看元素本身，值类型列的真空在 `DataStorage._dbNullBits` 位图；**位图字宽按数组元素类型定**（4.8 是 `Int32[]` 32 位一字，net10 是 `Byte[]` 8 位一字），漏读就把 NULL 报成 0
-- 值 ↔ 界面树的连接键是 HWND（Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算）；值层每个控件带两条：**人读定位** `path`（`顶层窗体标题/容器/本控件/`，走 `_parent` 链，段名 站点名→`Slot.CtlName`→类型全名；⚠ `fields.ctlname` **两档都 `(未命中)`**——"4.8 有明面 `nameValue`"那句是我猜错的，两档的 Name 都在属性袋里，段名基本只剩 站点名/类型名，带真名的定位只能走 UIA `AutomationId`）＋**机走回溯键** `uiaPath`／`automationId`（UIA 树算，段=AutomationId，同父撞车加 `[i]`，无 id 用 `Name#ControlType[i]`）。唯一性看 `_meta.values.pathCheck` 的 `DuplicatePaths`/`DuplicateIds`（靶实测均 0）。**两条路拿键**：跟 UIA 树走 ＋ 树里没有的按 `FromHandle` 补——现网实测 25 条窗口"句柄有效但被未激活停靠页挡住（真可见=false）"，只走树会整批发 `Anchored=0`。**纯数字 AutomationId 不算真名**（WinForms 拿 HWND 顶的，跨启动就变）。**没原生句柄两个键都字段缺席——回溯不了，不是没读到**（dump 全如此）。**两条只管逻辑归属不管几何；`path` 顶段是窗体标题、`uiaPath` 顶段是 AutomationId，是同一条链的两个视图。⚠ 第二条路的触发条件**已钉住：目标主窗被最小化**（2026-12-27 同一靶实例 `ShowWindow(SW_MINIMIZE)` 前后各采一发 `--values --ui --uia`：`Anchored 15→14`、`ViaHandle 0→1`、`NotInUia 0→1`、`HandleFailed 0`、`WithKey` 仍 **15**，UIA 节点 143→**87**、Win32 47→**38**；掉的是无站点运行时创建的 `comboPath`）⇒ 这是**结构漏接**（根那一层不再枚举被最小化窗口的子窗口），不是"被判非控件"、也不是遮挡；旧归因"前台/可见性"2026-12-25 已被否并收回，期望进靶头 **⑮**，读法见 `findings.md`〈输出契约〉那条；旧口径"靶上 ViaHandle/NotInUia 必须都是 0"作废 ⇒ 靶上只钉**等式**：`Anchored+ViaHandle+HandleFailed+NoHandle == ValueItems`、`WithKey == Anchored+ViaHandle`、`NotInUia == ViaHandle+HandleFailed`（28 发里全成立）
+- 值 ↔ 界面树的连接键是 HWND（Win32 那侧的 `Hwnd` 是 `"0x…"` **字符串**，UIA 与值层是整数，配时要换算）；值层每个控件带两条：**人读定位** `path`（`顶层窗体标题/容器/本控件/`，走 `_parent` 链，段名 站点名→`Control.Name`→类型全名；⚠ `fields.ctlname` **两档都 `(未命中)`**（明面字段确实没有；"4.8 有明面 `nameValue`"那句是我猜错的），但 **D40（2026-12-27）起 Name 从属性袋按 key 对号读出来**（`fields.bagnamekey`：modern `s_namePropertyProperty`／4.8 `PropName`；key 号码按**控件自己类型的 AppDomain** 读目标静态字段——静态字段按域各存一份；多域未实测），设了 Name 的控件段名出真名（如 `对照窗体/panel1/editA/`）、没设才退类型全名；带真名的定位仍可走 UIA `AutomationId`）＋**机走回溯键** `uiaPath`／`automationId`（UIA 树算，段=AutomationId，同父撞车加 `[i]`，无 id 用 `Name#ControlType[i]`）。唯一性看 `_meta.values.pathCheck` 的 `DuplicatePaths`/`DuplicateIds`（靶实测均 0）。**两条路拿键**：跟 UIA 树走 ＋ 树里没有的按 `FromHandle` 补——现网实测 25 条窗口"句柄有效但被未激活停靠页挡住（真可见=false）"，只走树会整批发 `Anchored=0`。**纯数字 AutomationId 不算真名**（WinForms 拿 HWND 顶的，跨启动就变）。**没原生句柄两个键都字段缺席——回溯不了，不是没读到**（dump 全如此）。**两条只管逻辑归属不管几何；`path` 顶段是窗体标题、`uiaPath` 顶段是 AutomationId，是同一条链的两个视图。⚠ 第二条路的触发条件**已钉住：目标主窗被最小化**（2026-12-27 同一靶实例 `ShowWindow(SW_MINIMIZE)` 前后各采一发 `--values --ui --uia`：`Anchored 15→14`、`ViaHandle 0→1`、`NotInUia 0→1`、`HandleFailed 0`、`WithKey` 仍 **15**，UIA 节点 143→**87**、Win32 47→**38**；掉的是无站点运行时创建的 `comboPath`）⇒ 这是**结构漏接**（根那一层不再枚举被最小化窗口的子窗口），不是"被判非控件"、也不是遮挡；旧归因"前台/可见性"2026-12-25 已被否并收回，期望进靶头 **⑮**，读法见 `findings.md`〈输出契约〉那条；旧口径"靶上 ViaHandle/NotInUia 必须都是 0"作废 ⇒ 靶上只钉**等式**：`Anchored+ViaHandle+HandleFailed+NoHandle == ValueItems`、`WithKey == Anchored+ViaHandle`、`NotInUia == ViaHandle+HandleFailed`（28 发里全成立）
 - `editors[]` 已无 `fieldName`（那不是绑定来源）；**"这编辑器绑哪一列"已落地并实测（2026-12-27）**：`editors[].bindingMember` ＋ `bindingPath`（原始路径一起报，数据源给 DataSet 时常写 `Table.SP_NO`），读法在 `ClrLayout.EditValueBindingOf`（解 `Control` 的 PropertyStore 属性袋；**不按 key 号码找**——`CreateKey()` 是 `s_currentKey++`，号码随静态字段声明顺序漂，改成按类型找 `ControlBindingsCollection` ＋ 让它自己的 `_control` 回认归属）。**三态**：`_meta.values.bindingBagsUnread==0` 时缺席＝确实没绑（手工赋值的编辑器正是这一格），不为 0 时那些缺席一律按"不知道有没有绑"读。靶形一正一反：`editBound`→`CODE`/`""`、`editBoundPath`→`K`/`明细A`、`editBoundOther` 绑 `Text` ⇒ 两键都**缺席**（专抓"从袋里随便捞一条报出去"），期望进靶头 **⑭**
 - 表归属能追到窗体（`tables[].Owners[]`／`forms`／`repeatedForms`）；**关掉的窗体接不回父链是设计**（`Form.Close()`→Dispose 清 `parent`），工具如实退化而不是硬凑
-- **窗体标题按两档读**：活句柄走系统侧 `GetWindowText`，拿不到再退托管存文字段 `Slot.CtlText = ["text","_text"]`。4.8 **兑现**（已关、无句柄的窗体也能报出它最后一次设的标题，现网实测）；modern .NET 的 `_text` 字段在但**是空壳**（Find 命中、ReadString 回 null），标题实存在 `PropertyStore` 属性袋——那台解袋的机器 2026-12-27 已为 `bindingMember` 建好，**但袋里的字符串这一档仍没解**（Name/Text 只能按 key→值 对号）⇒ modern 侧关掉的窗体还是报不出标题；**已裁做（D40，待开工）**：读目标静态 key 字段取号后在条目数组按 key 对号、取不到照旧缺席，`todo(claude):` 在 `ClrLayout`。**判"窗体已关"从此只认 `Hwnd==0`／`OwnerHasHandle==false`，别再拿"标题缺席"当证据**。⚠ 这一档 2026-12-26 起有计数键 **`_meta.values.closedButAliveTopForms`**（＝`forms` 里 `Hwnd==0` 的个数，**在截断之前按全量数**：靶 `--many-forms 65` 上 `forms` 报 60、它报 **69**，两个数不该互相对）。它只说"此刻没有原生句柄"——**关掉后 Dispose 掉了** 与 **这个 Form 从没 Show 过** 在堆上分不出 ⇒ **不等于"泄漏了几个窗体"**，坐实要配 `--referrers`；`Visible=false` 藏起来的**不进**这一档（句柄还在：靶 `--hidden` 实测 `forms 6 / 这一档仍 4`）。期望写死在靶头 **⑫**
-- 值层四个清单（编辑器／表／顶层窗体／树）都是**收齐→排序→再截**；`forms` 的排序使有句柄的活窗体排在最后，超 60 个时先被截掉的是活窗体
+- **窗体标题按两档读**：活句柄走系统侧 `GetWindowText`，拿不到再退托管存文字段 `Slot.CtlText = ["text","_text"]`。4.8 **兑现**（已关、无句柄的窗体也能报出它最后一次设的标题，现网实测）；modern .NET 的 `_text` 字段在但**是空壳**（Find 命中、ReadString 回 null）；**D40（2026-12-27）实测**：modern 已关窗体（PickForm/GhostHeldForm）的 `PropertyStore` 属性袋逐条只有 Size／整数键、**没有任何字符串标题**，两档 Control/Form 也没有 text 的静态 key 字段 ⇒ modern 关窗标题**仍报不出是事实**（不是没解对 key）；4.8 由 `text` 字段兑现。**判"窗体已关"从此只认 `Hwnd==0`／`OwnerHasHandle==false`，别再拿"标题缺席"当证据**。⚠ 这一档 2026-12-26 起有计数键 **`_meta.values.closedButAliveTopForms`**（＝`forms` 里 `Hwnd==0` 的个数，**在截断之前按全量数**：靶 `--many-forms 65` 上 `forms` 报 60、它报 **69**，两个数不该互相对）。它只说"此刻没有原生句柄"——**关掉后 Dispose 掉了** 与 **这个 Form 从没 Show 过** 在堆上分不出 ⇒ **不等于"泄漏了几个窗体"**，坐实要配 `--referrers`；`Visible=false` 藏起来的**不进**这一档（句柄还在：靶 `--hidden` 实测 `forms 6 / 这一档仍 4`）。期望写死在靶头 **⑫**
+- 值层四个清单（编辑器／表／顶层窗体／树）都是**收齐→排序→再截**；`forms` 的排序使有句柄的活窗体排在最后，超 60 个时先被截掉的是活窗体。⚠ **排序键必须是全序**（2026-12-27 现网抓到的真缺陷）：`editors` 原四级键（Hwnd→SiteName→ValueType→Value）在现网 29 条里 **11 条并列**（Hwnd=0＋无站点＋null），`List.Sort` 不稳定 ⇒ 两发集合同、顺序不同、截断留哪批也跟着漂；已补到 `ValueState→Path→Type→BindingMember→BindingPath→ValueNote`（覆盖该时点全部出网字段），改后同进程两发逐字节等。**靶永远抓不到**（7 条与 `--many 2050` 每条值都不同、键碰巧唯一）；同族并列键（grids／TableOwner／treeViews）也已补齐
 - 多网格共用一张表**已按控件各带一份归属**（`tables[].Owners[]`，不按 Label 去重——同名两条就是两个控件，条数是信息）；配套 `tables[].Fingerprint`＝表名＋列名的 FNV-1a-64，**是 schema 键不是实例键**（靶上七张单列且列名同为 `K` 的表就是同一个键），落到哪张界面要配 `Owners[].Hwnd`；列被截过时键尾带 `+`。（旧：`Owner`/`GridHwnd` 只取排序后第一个，其余整条消失，2026-12-25 改）
 - `--referrers` 现语义：`hops` 只列对象之间的边（**0 跳合法**＝根直接持有）、`rootsSwept` 在超时／抛异常／每个目标取满链三种情形都为 false、取目标按 本体→嵌套→编译器生成 排完再截、数组目标不报 `size`；**改判前的采集件跳数一律 −1 读**
-- 两前端同构（CLI vs MCP 键路径）：**已钉死**（2026-12-25）——固定 **8 发矩阵**（threads／ui／uia／values／values+ui+uia／attach+values／referrers ＋ 一发"隐藏窗体"专靶）→ **2026-12-27 起矩阵多了"差分一轮"（CLI `--watch --watch-count 2`／MCP capture×2＋`diff`，两边都真跑到才算数），数法已换，现值 CLI 308／MCP 308、差集 0/0**，`PathCheck.Notes` 与差分文档两侧都在（逐轮数字的唯一出处是 `test/README.md` 的 `SameCheck` 那行，本块不复述）。同一天里 282→283（`closedButAliveTopForms`）→285（`treeViews[].nodeTypes`，字典的键是类型名，所以绝对数**跟靶形里有几种节点类型绑住**）⇒ ⚠ 主判据只能是差集 0/0，绝对数只跟同一套靶形的历史比；再往前 279/279 差的是归属那一刀的净增 3 条键路径；`--dump` 那一发单独比也是 139/139。⚠ **这 282 是仓库里的 `test/SameCheck/` 第一次真跑出来的**：它先前有两处自己把检查卡死的毛病（CLI 腿把 pid 当裸参数传、`Start()` 里同步 `ReadToEnd()` 抽 stderr 于是 MCP 腿起进程就挂 25 分钟），2026-12-25 都修了；**昨天的 279/279 出自仓库外的临时件，不是这个工具**。**数法换了就不可比**：旧数 217/216（差 `Notes` 一条）、96/96、81/81 各是当时那套矩阵，只跟同矩阵的历史比，否则每次都在跟自己的口径打架（旧：217/216 差 `Notes[]` 一条没钉死，因 MCP 侧 14 发都没撞上触发条件，2026-12-25 用隐藏窗体把触发手段钉死后补上）
-- 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）。**自述只走 `Trace` 一处**（2026-12-26）：`Trace.Warn(清单, 子系统, 句子)`／`Trace.Unread(r, …)` 一次同写"结果里的那串句子"与日志，日志行由此多了子系统段（`[core] [target] [clr] [win32] [uia] [values] [resolver] [referrer] [path] [cli] [mcp]`），而**结果里的 `Warnings`／`gridNotes` 文本一个字节没动**——那是靶头注释与 README 的回归 oracle，加前缀等于重排整套期望。只写日志的那批走 Info/Debug；`Debug` 在 MCP host 里等于不存在（下限是 Information），UIA 计时归因现在就卡在 Debug 上，走 host 采集看不到（**已裁 D41：提级到 `Information`**，待开工）
+- 两前端同构（CLI vs MCP 键路径）：**已钉死**（2026-12-25）——固定 **8 发矩阵**（threads／ui／uia／values／values+ui+uia／attach+values／referrers ＋ 一发"隐藏窗体"专靶）→ **2026-12-27 起矩阵多了"差分一轮"（CLI `--watch --watch-count 2`／MCP capture×2＋`diff`，两边都真跑到才算数），数法已换，现值 CLI 314（**差分档只比到 `X[]` 这一层**，元素级键不参与——改后这个绝对数不再随目标内容漂，D45）／MCP 314、差集 0/0（D40 给 `fields` 添了 6 个槽位键）**，`PathCheck.Notes` 与差分文档两侧都在（逐轮数字的唯一出处是 `test/README.md` 的 `SameCheck` 那行，本块不复述）。同一天里 282→283（`closedButAliveTopForms`）→285（`treeViews[].nodeTypes`，字典的键是类型名，所以绝对数**跟靶形里有几种节点类型绑住**）⇒ ⚠ 主判据只能是差集 0/0，绝对数只跟同一套靶形的历史比；再往前 279/279 差的是归属那一刀的净增 3 条键路径；`--dump` 那一发单独比也是 139/139。⚠ **这 282 是仓库里的 `test/SameCheck/` 第一次真跑出来的**：它先前有两处自己把检查卡死的毛病（CLI 腿把 pid 当裸参数传、`Start()` 里同步 `ReadToEnd()` 抽 stderr 于是 MCP 腿起进程就挂 25 分钟），2026-12-25 都修了；**昨天的 279/279 出自仓库外的临时件，不是这个工具**。**数法换了就不可比**：旧数 217/216（差 `Notes` 一条）、96/96、81/81 各是当时那套矩阵，只跟同矩阵的历史比，否则每次都在跟自己的口径打架（旧：217/216 差 `Notes[]` 一条没钉死，因 MCP 侧 14 发都没撞上触发条件，2026-12-25 用隐藏窗体把触发手段钉死后补上）
+- 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）。**自述只走 `Trace` 一处**（2026-12-26）：`Trace.Warn(清单, 子系统, 句子)`／`Trace.Unread(r, …)` 一次同写"结果里的那串句子"与日志，日志行由此多了子系统段（`[core] [target] [clr] [win32] [uia] [values] [resolver] [referrer] [path] [cli] [mcp]`），而**结果里的 `Warnings`／`gridNotes` 文本一个字节没动**——那是靶头注释与 README 的回归 oracle，加前缀等于重排整套期望。只写日志的那批走 Info/Debug；`Debug` 在 MCP host 里等于不存在（下限是 Information）——UIA 计时归因因此由 D41 提级到 `Information`（已落地，每发一行、不进契约）
 - 位数：`tools\publish-both.cmd` 一条命令出 `publish\`＝位数 launcher ＋ `x86\`/`x64\` 两份 self-contained（net10 档；⚠ 目录产物，不是单文件——ClrMD 找 dac 在解开临时目录后没验过，未验的形态不当结论），2026-12-27 又重出一次（含差分与属性袋这两刀的源码），旧的 `bin/…/win-x86/publish/` 作废。launcher 两向都对：x64 靶→x64，`SysWOW64` 起的 32 位进程→x86（`ToolBitness` 实测）；stdout **字节直拷**，与直跑唯一差异是实时字段（`UserObjects`、靶线程数、UIA 用时）。判不出位数（`--help`、同名多实例、dump 没给 `--arch`）一律退 x64，"我不认"由引擎说，launcher 不替工具拿主意
-- 未验范围（2026-12-27 再收窄一次）：装箱枚举只给底层整数、`listsize` 在 4.8 未命中。**`net48` 这一档已经验过**：拿它打 net10 活靶三路全通（win32/uia/values，`UiaNodes 139`、`pathCheck` 等式闭合、与 net10 逐项同数）——顺带把"4.8 的托管 UIA 客户端可能没有带 `CacheRequest` 的导航重载"这句担心证伪了；**它打真 4.8 活进程**也打过两发**（2026-12-27 记录：自建临时 net48 靶，x64 与 x86 各一发都对；⚠ 那份靶建在**仓库外**、已随磁盘清理消失，**这一发不可复跑**，要重验得再造）。4.8 的属性袋那条链，2026-12-27 由 `test/MetaProbe` 在两档 BCL 里并排把字段名钉全：modern `Control.<Properties>k__BackingField` ↔ 4.8 `Control.propertyStore`（内联结构）→ `PropertyStore.objEntries`（`ObjectEntry.Value1`）、`ControlBindingsCollection.control`、`Binding.bindToObject`→`BindToObject.dataMember`→`BindingMemberInfo{dataField,dataList}`，与 `ClrLayout` 的候选名一一对上——**元数据级已钉，活进程那半仍只有上面那两发**。超时保留的**部分 UIA 树**与 **UIA 计时归因**已于 2026-12-27 在自建慢 provider 上真跑过（探针在仓库外）：`unread` 正确记 `uia.ui.partialWindows`、只输出已采完的顶层窗口，一个都没采完时才退化成整次作废记 `uia.ui`；归因把单价拆到**导航往返**（824.6 ms/次）而**缓存属性读 1.0 ms**（Name/AutomationId 都在）⇒ 打包确实生效。⚠ 两件新遗留：`GetRuntimeId` 那条"单次往返基线"读回 **0 ms**（RuntimeId 被 UIA 自动缓存，这一发**没跨进程**，等于没测）；**host 互斥在超时之后有洞**（主线程放闸时 worker 还在压目标，实测第二发 0.1 s 被接受、与前一首 worker 在同一目标上重叠 1.7 s）。`--dump` 与 `--attach` **已有首跑记录**（本机：`createdump` 造的带堆转储 ＋ net10 靶），但都只在 net10 一档跑过，4.8 侧仍未验。**原生树这一路只验过 net10 一档**——`TreeView._root`／`TreeNode._treeView`／`_parent`／`_text` 在 4.8 的裸名档全靠命中回显证伪，没命中就退"`parent==0` 数顶层 ＋ note 明说不可信"（⚠ 退这条时 `Texts` 也不再剔虚拟根那一条，`note` 目前没说这件事——2026-12-25 读代码发现、**未实测**，细节在 `findings.md`〈界面上的树〉倒数第二条）。`LockCount` **结案**（2026-12-25 本机 net48 探针，4.8.10008.0 与现网同版本号）：已知持 1 把报 **1**、嵌套持 2 把报 **2**、一把不持报 **0**，`unread` 空 ⇒ Framework 档的 0 可以读成"此刻没持有 monitor"，且报的是**持有数**不是布尔；CoreCLR 那档照旧给不出（-1 哨兵）。**UIA 属性打包（`Cached` 读法）只在 net10 靶上证过形状全等**（139/139 节点、屏外/真名/数字 id/失败数都一样）：现网 DevExpress 上"缓存树与逐节点树全等、节点数不少"**未验**，而 provider 若整体忽略缓存，读出来的是**类型默认值**（`Name=""`／`IsOffscreen=false`／`NativeWindowHandle=0`），正好是"把没读到读成确实没有"那一类 ⇒ 下一次带 `--uia` 打现网，先跟同目标的旧采集件比这几格
-- **两发之差已落地并实测（2026-12-27）**：比较器只有 Core 的 `SnapshotDiff.Compare` 一份，CLI `--watch <秒> [--watch-count n]`（**stdout 变 NDJSON**：第一行快照，之后每拍"快照＋差"）与 MCP 第三个工具 `diff`（host 会话环 10 发，可按 `_meta.runId` 指定）都调它，`DiffReport` 是**独立文档、不进 `CaptureReport`**。配对键全是身份：编辑器 `Hwnd`／表 `Fingerprint`@第一个 `Owners[].Hwnd`／窗体 **类型＋站点名＋标题**（标题必须在键里，否则"又关了一个"被吞）；不比几何；**不是回归判据**（静态靶两拍之间 `threads 7→8`）。每档封顶 200 并写 `truncated`，表身份键撞车也如实报（默认靶每次 **2 处**，这是真的信息损失）；跨进程那对 runId 一律拒（`--watch` 第一拍后锁 pid；MCP 同名不同 pid 也拒），实测四条拒收路径全部 `isError`。细节见 `findings.md`〈两发之差怎么配对〉。⚠ **已知短板**：`DiffCounters` 没列 `pathCheck` 的 `Anchored`／`ViaHandle`／`NotInUia`——中途最小化主窗那一拍，差里只看得见 `uiaNodes 142→87`，"1 条改走句柄补回"看不见（**已裁 D35：加进 `counters`**，待开工）
-- 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻
-- 已完成任务的现值与流水都在 `doc/archive/2026-12-24-*/`（`归档.md` 是蒸馏、`流水.md` 是原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
+- 未验范围（2026-12-27 再收窄；细节见 `findings.md`〈位数与框架〉〈三条采集路〉〈界面上的树〉）：装箱枚举只给底层整数、`listsize` 在 4.8 未命中；`--dump`／`--attach` 只在 net10 跑过；**原生树**与 **4.8 绑定链（属性袋）**都已进常驻靶 `test/CtlTarget48/` 实测（此前只有 net10 靶＋4.8 元数据级证据）（**D40 的 4.8 活进程已兑现**：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、15 条袋 Name 与 UIA `AutomationId` 逐条全等；`net48` 产物打真 4.8 活进程也已验穿（同一实例两个产物各打一发，值层＋两棵树掩掉句柄/矩形/耗时后全等），且从此有常驻靶可复跑）；**UIA 属性打包现网已验**（`Anchored 16／ViaHandle 0／HandleFailed 0` 证缓存里的 `NativeWindowHandle` 生效、属性失败 0、带 Name 205/253）。`.NET Framework` 的 `LockCount` 已结案（报持有数；CoreCLR 给 −1）。⚠ 多域 AppDomain（D40 按域取 key 的路径）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支、`--slow-uia` 不进同构矩阵——三样未验/不在矩阵。
+- **两发之差已落地并实测（2026-12-27）**：比较器只有 Core 的 `SnapshotDiff.Compare` 一份，CLI `--watch <秒> [--watch-count n]`（**stdout 变 NDJSON**：第一行快照，之后每拍"快照＋差"）与 MCP 第三个工具 `diff`（host 会话环 10 发，可按 `_meta.runId` 指定）都调它，`DiffReport` 是**独立文档、不进 `CaptureReport`**。配对键全是身份：编辑器 `Hwnd`／表 `Fingerprint`@第一个 `Owners[].Hwnd`／窗体 **类型＋站点名＋标题**（标题必须在键里，否则"又关了一个"被吞）；不比几何；**不是回归判据**（静态靶两拍之间 `threads 7→8`）。每档封顶 200 并写 `truncated`，表身份键撞车也如实报（默认靶每次 **2 处**，这是真的信息损失）；跨进程那对 runId 一律拒（`--watch` 第一拍后锁 pid；MCP 同名不同 pid 也拒），实测四条拒收路径全部 `isError`。细节见 `findings.md`〈两发之差怎么配对〉。`counters` 已含 `pathCheck` 三数 `anchored`／`viaHandle`／`notInUia`（D35，缺 `pathCheck` 时两侧 null 不发、不造数）；CLI `--watch` 每拍前等上一发 UIA worker 真退（≤30 s，等不到退 **1** 不是 0）——D38 在 CLI 的落点；⚠ `SameCheck` 差分轮会偶发假失败（某条会漂的 counter 在 MCP 两发间变了一条 ⇒ 多出 `Counters[].Cur/Key/Label/Prev` 四个键，重跑即恢复；见 `findings.md`〈待决问题〉）
+- 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻；已完成任务的现值与流水在 `doc/archive/2026-12-24-*/`（`归档.md` 蒸馏、`流水.md` 原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
+- **UIA 屏外子树裁剪（D36，2026-12-27，默认关）**：CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`——自身 `IsOffscreen=true` 的节点照报、不再下探其子树；被裁节点带 `ChildrenTrimmed=true`（不开裁剪时字段缺席，默认档逐字节不变）、`Warnings` 自述裁了几棵（下面节点数给不出）。靶实测默认 **143 节点**（屏外 53）→ 裁剪 **125 节点**（35 个 trimmed，全部自身屏外且 `ChildCount=0`）；被裁含表头与 DataItem 单元格 ⇒ **README「能看到菜单与列头」只在默认档成立**；`--values --ui --uia` 两档 `WithKey 15／Anchored 15／ViaHandle 0／NotInUia 0` 不变（不符合「会升」的预期）。`--uia-trim-offscreen` 没配 `--uia` 或用在 `--list`/`--dump` 下 ⇒ 退 2。**现网一发**：253 节点里屏外仅 **22（8.7%）**（靶 37%，另发 92%）⇒ 这刀省多少随画面剧烈变化；69 个有句柄节点 `IsOffscreen` 与 Win32 真可见性 **0 矛盾**，但 184 个无句柄（自绘单元格/列头）查不了 ⇒ 误裁风险既未证伪也未证实；同发 33.8 ms/节点
 - ⚠ 本块上限 20 条。压不下去是切分信号（见技能〈膨胀控制〉），**不许靠删条目来凑数**
 
 ## 历史节（只增不改结构；与〈仍然成立〉冲突时以块为准并当场改节）
@@ -368,3 +368,105 @@ D37 进靶：`CtlTarget.exe --slow-uia [毫秒]`（默认 200、默认关、**�
 
 ### 留给下一步
 已做：D37、D41、往返基线。**待做**：D35 与 D36（我）、D38 与 D40（另一路，Law 转简报）。挂现网四项不变（采集仍需 Law 同意）。
+
+# 2026-12-27（续 2）D38 互斥闸跟 worker 走；D40 属性袋按 key 读 Control.Name（关窗标题半被否）
+
+### 动了什么（未提交；与另一路 D35／D36 同在工作区）
+- **D38**（`UiaWalker`／`CaptureEngine`／`CaptureTool`）：`UiaWalker._activeWorker` 在 Start 前 claim、worker `finally` 清槽（取消／异常同路径）；旧 worker 未退时 Core 拒再起第二发（`InvalidOperationException`，直接调 Core 也不叠）；`CaptureEngine.ActiveUiaWorker` 给前端；`CaptureTool.inFlight` 三态（0 空闲／1 采集中／2 等 worker 收手）——超时返回若 worker 还活就置 2，后台 `worker.Join()` 到真退才放 0，期间新 capture 立即 `isError` 不排队；`ServerInstructions` 写明。
+- **D40**（`ClrLayout`／`ValueReader`）：新增 `PropertyBagString` + 槽位（`BagNameKey`／`BagDictCount`／`BagDictEntryHash`／`BagDictEntryKey`／`BagDictEntryValue`／`BagObjKey`／`BagObjValue`／`BagValueObject`）；静态 key 号码读目标进程自己的 `Control.s_namePropertyProperty`（modern）／`PropName`（4.8），不写死；modern `Dictionary<int,Value>`→`_entries`（`key` 可 0、`hashCode<0` 跳过、限 `_count`）→`value._object`；4.8 `propertyStore`(内联结构)→`objEntries`(Key Int16／Value1)；取不到照旧缺席不报空串。`PathOf` 的 Name 段与窗体顶层标题接入（顶层 `TitleOf` 改走字段/窗口，不接袋）。`--many`/其它默认 counts 不变。
+- **修正 D40 半个裁项**：**关窗标题不在属性袋**——两档 Control/Form 无 text 静态 key 字段；net10 已关 `PickForm`/`GhostHeldForm` 的袋条目只有 Size／整数键、无字符串标题；`_text` 关后为空 ⇒ modern 关窗标题仍缺席（事实）；4.8 由 `text` 字段兑现。删掉临时袋转储与 `BagTextKey`（不编候选名）。
+
+### 验证（net10 靶；源码现态）
+| 项 | 结果 |
+|---|---|
+| 编译 | 11 产物 0 警告 0 错误 |
+| D40 Name | `fields.bagnamekey=["s_namePropertyProperty"]`＋`bagdictcount/bagdictentryhash/bagdictentrykey/bagdictentryvalue/bagvalueobject` 全命中；path：`editA→对照窗体/panel1/editA/`、`editBound→对照窗体/editBound/`；`comboPath`（无 Name）仍 `对照窗体/pnlSited/System.Windows.Forms.ComboBox/`；`fields.ctlname` 仍 `["(未命中)"]`；`--many 2050` editors 报 2000／`EditorValuesSeen 2057`（0.8 s） |
+| D40 关窗标题 | modern `forms` 里无句柄窗体 `Text` 仍无（如实）；4.8 侧未跑活进程（仅 MetaProbe 字段名钉全：`PropName`/`propertyStore`/`objEntries`/`Key`/`Value1`） |
+| D38 互斥 | `--slow-uia 1000`：capture1 60.3 s 返回 partialWindows（1/7 窗、142 节点）；紧接两发（+0.0 s／+1.0 s）立即 `isError`（"worker 还在收手"）；worker 61.54 s 节点边界收手留日志、日志"闸放开"后下一发成功（0.07 s）；直接打慢靶多窗口轮询同样到点放行 |
+| 两前端同构 | SameCheck（8 发＋差分一轮）**314/314、差集 0/0、rc=0**（308→314：D40 新增 6 个 fields 槽位键；差值确定） |
+
+# 2026-12-27（续 3）claudecode 复核两处（D40 按域、CLI watch 等 worker）；D35／D36 完成并实测
+
+### 复核改的两处（claudecode 落在本路代码上）
+- **D40 的 AppDomain（`ClrLayout.StaticKey`）**：原先 `_domain = rt.AppDomains.FirstOrDefault()` 在多域进程里是定时炸弹——静态字段按 AppDomain 各存一份，`Control` 在各域各有 key 计数器号码；拿错域号码对这个控件的袋最坏撞中另一个字符串属性（静默读错）、最好把「有 Name」报成「确实没有」。改成**域跟着控件自己的类型走**（`ctl.Module.AppDomain`），缓存按槽位存但带「读时的域」、域变了重读；类型问不出域才退首域并留 Debug 说明这一步是猜的。单域实测无回归（`fields.bagnamekey=["s_namePropertyProperty"]`、`editA→对照窗体/panel1/editA/`、`comboPath` 仍类型全名、`--many 2050` → 2057、整发 466 ms）；**多域仍无靶未实测**。
+- **D38 闸对 CLI `--watch` 的连带（`WinShutter.Cli`）**：原先只有 MCP 侧验过闸；CLI `--watch --uia` 同进程连续采，第一发 60 s 超时返回后第二拍直接撞 Core 的拒绝，整场 watch 终止且退出码 **0**（脚本分不清「目标退了」与「被闸打停」）。改成每拍前 `WaitPreviousUiaDrain` 等上一发 worker 真退（上限 30 s；等到继续、等不到按失败退 1）。慢靶两档：`--slow-uia 1500` 等 1404 ms 后第 2 拍照常采、3 行 NDJSON、rc 0；`--slow-uia 5000` 等满 30 s 报错退 1。⚠ 顺带测翻一句假设：每元素睡 5 s 时 worker 30 s 都不收手（在途那次调用回不来），不是「节点边界、毫秒到秒级」。
+
+### 另一路收完的两件（代码已在盘）
+- **D35**（`SnapshotDiff.DiffCounters`）：`counters` 加 `anchored`／`viaHandle`／`notInUia` 三数；`pathCheck` 只在同时开 `--values` 与 `--uia` 时有，任一侧没开时两侧 null ⇒ 不落条目、不拿 0 冒充。
+- **D36**（`UiaWalker`／`CaptureOptions`／`CaptureReport.UiANode.ChildrenTrimmed`／CLI `--uia-trim-offscreen`／MCP `trimOffscreen`）：自身 `IsOffscreen=true` 的节点照报、不再下探子树；被裁节点带 `ChildrenTrimmed=true`（`bool?`，不开时缺席）；`Warnings` 每次自述裁了几棵并写明「下面节点数给不出」；未开 `--uia` 或在 `--list`/`--dump` 下出现 ⇒ 退 2；`--list` 也拒它。
+
+### 本路独立复跑（2026-12-27，net10 双靶）
+| 项 | 结果 |
+|---|---|
+| 编译 | 11 产物 **0 警告 0 错误** |
+| CLI `--uia` 默认 | 143 节点、屏外 53、零 `ChildrenTrimmed`、无裁剪句 |
+| CLI `--uia --uia-trim-offscreen` | 125 节点、屏外 35、35 个 `ChildrenTrimmed`（全部 `ChildCount=0`、无 children）；被裁含表头 `PRICE/QTY/FLAG/TS/UID` 与 DataItem 单元格；Warnings 1 条自述 |
+| `--values --ui --uia` 两档 | `WithKey 15／Anchored 15／ViaHandle 0／NotInUia 0／HandleFailed 0／NoHandle 10` 完全一致 |
+| 参数互斥 | `--uia-trim-offscreen` 无 `--uia` → rc 2；`--list --uia-trim-offscreen` → rc 2 |
+| SameCheck | **314/314、差集 0/0、rc 0**；⚠ 同对靶连跑三遍：前两遍 MCP 318／CLI 314、只在 MCP 多出 `Counters[].Cur/Key/Label/Prev` 四个键，第三遍恢复正常 ⇒ 差分轮的 `counters` 含会漂的数，偶发假失败（已记 `findings.md`〈待决问题〉） |
+| D40 4.8 活进程 / 多域 / trim「一棵没裁」分支 | 未验（见〈待决问题〉第 1 条） |
+
+### 留给下一步
+等 Law 裁三件（`findings.md`〈待决问题〉）：① 要不要在仓库建 net48 靶工程验 4.8 活进程；② CLI `--watch` 撞闸语义（现：等 30 s 继续／等不到退 1）；③ `SameCheck` 差分轮偶发假失败怎么处理。三件套文档本轮已同步（靶头 ⑱、两份 README、`test/README.md`）。
+
+# 2026-12-27（续 4）现网一发：销三件挂现网账＋抓到排序键不是全序的真缺陷（已修）
+
+### 现网结果（claudecode 只读 4 发；原始件在临时盘、不进仓库；现场类名不进文档）
+| 项 | 结果 |
+|---|---|
+| D40 的 4.8 活进程 | **兑现**：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、`bagobjentries／bagobjkey／bagobjvalue` 全命中，`bagvalues` 与 `ctlname` 如实 `(未命中)`；15 个「无站点、段名来自属性袋」控件的 Name 与 UIA `AutomationId` 逐条全等（0 处不一致）⇒ 独立第二来源证实按 key 没拿错条目 |
+| `uia-cached-onsite-verify` | **缓存生效**（判据不是"看着正常"）：`Anchored=16／ViaHandle=0／HandleFailed=0`——16 条值层条目靠缓存里的 `NativeWindowHandle` 配进 UIA 树，provider 若忽略缓存该格读回 0 就一条都配不上；属性读取失败 0、屏外 22（非全 false）、带 Name 205/253 ⇒ 销账 |
+| `currencymanager` | **不用补名**：`test/FieldProbe` 在活进程钉出装的这版 DX 把该字段声明在控制器类型自身上、名字正是候选第一条 `currencyManager`（旁边 `bindingContext`／`listSource`）⇒ `DataSourceResolver` 那条 `todo(claude)` 已销（代码改动） |
+| `entries` | 这一屏仍没撞上（列表控件走 `ownitems=['items']`→`objectList`）⇒ 继续挂现网 |
+| D36 现网数 | 253 节点里屏外 **22（8.7%）**（靶 37%，另发 92%）；69 个有句柄节点 `IsOffscreen` 与 Win32 真可见性 0 矛盾；184 个无句柄（自绘单元格/列头）查不了，22 个报屏外的正好在这批里 ⇒ 误裁风险未证伪也未证实；8542 ms/253 ≈ 33.8 ms/节点（比记过的 46~74 低，画面构成不同，别当常数）；记过的「现网约 56% 低信息」是按 `ControlType` 算的不是 `IsOffscreen` |
+
+### 新缺陷：值层排序键不是全序（已修；`ValueReader.cs`，claudecode 改、本路复核补全）
+- 症状：现网同一进程连采两发，值层集合相同、**顺序不同**（「值层可复现」在现网不成立）；`editors.Sort` 原键只有 `Hwnd→SiteName→ValueType→Value` 四级，29 条里 **11 条**并列（Hwnd=0＋无站点＋null），`List.Sort` 不稳定 ⇒ 顺序随堆枚举/GC 漂，**超 2000 截断时留下的那批也跟着漂**。
+- 修法：补 `ValueState→Path→Type→BindingMember→BindingPath→ValueNote`（本路复核发现只到 BindingMember 仍留「列名同、来源表不同」并列，再补 BindingPath 与 ValueNote，覆盖排序时点全部出网字段）。A/B 在同一条现网进程：改前两发不等 → 改后**逐字节相等**。
+- 为什么靶永远抓不到：靶 7 条、连 `--many 2050` 的 2050 条恰好每条值都不同、键碰巧唯一 ⇒ 同类 MUST 不能只在键碰巧唯一处证明。
+- 同族补齐（本路复核）：`grids` 加 `OwnerTitle`/`Type`；`TableOwner` 补 `Owner`/`OwnerTitle`/`OwnerHwnd`/`OwnerHasHandle`；`treeViews` 补 `TopLevelNodes`/`NodesOnHeap`/`TextsTruncated`/`Note`/`NodeTypes`/`Texts`；`forms` 的 `Type→Hwnd→SiteName→Text` 本就覆盖其全部 4 个字段（现网 2 组并列是全等，换序不可见）；`Unresolved` 覆盖其排序时出网字段。
+
+### 本路复跑（net10 双靶，2026-12-27）
+| 项 | 结果 |
+|---|---|
+| 编译 | 11 产物 0 警告 0 错误 |
+| 同构 | SameCheck **314/314、差集 0/0、rc 0** |
+| 默认靶值层基线 | editors 7（顺序按新键）、tables 14／unresolved 16／tablesSeen 17、forms 5／closedAlive 4、treeViews 2，与改前一致 |
+
+### 留给下一步
+等 Law 裁（`findings.md`〈待决问题〉，claudecode 已投票）：① 建 net48 靶工程（投建）；② CLI watch 撞闸语义（投保持）；③ SameCheck 差分轮偶发假失败（投「把下标折成 `[]`」法——改检查器不动被测方）。挂现网剩：`read-from-dump`（缺同构建 4.8 dac）、`entries` 命中；另「要不要 --referrers 扫那 7 个关而仍活的窗体」等裁（会带业务类名且耗时按堆）。
+
+# 2026-12-27（续 5）Law 点头的四项全办：4.8 常驻靶、SameCheck 差分档数法、现网再扫、watch 撞闸语义定案
+
+### 办了什么
+- **D46 建 `test/CtlTarget48/`**（net48 WinExe，`Prefer32Bit=false` ⇒ 跑在 x64；`LangVersion=latest` 与 Launcher 那档同一条，net48 单目标默认是 C# 7.3）。产物 **11 → 12**、工程 8 → 9。
+- **D45 `SameCheck` 差分档数法**：差分文档里「只有数组元素里才存在」的键不参与两前端比对（checker 加一个 `ElementShape` 过滤），数组本身照比。改的是检查器，不动被测方，也不用重试掩盖。
+- **D44 `--watch` 撞互斥闸的语义定案**：保持「每拍前等上一发 worker 真退 ≤30 s，等到继续、等不到退 1」。
+- **现网再扫一发 `--referrers`**：把"关了还活着"的顶层窗体追到根（见 `findings.md`〈反查引用链〉，已中性措辞）；`entries` 那一档这屏仍没撞上。
+
+### 验证表（只写结论＋一句判据；跑法在 `test/README.md`）
+| 项 | 结果 | 判据 ｜ 失效于：本轮工作区源码＋该版产物 |
+|---|---|---|
+| 全解决方案 | 过 | **12 产物**、0 警告 0 错误 |
+| net10 产物打 4.8 常驻靶 | 过 | `bagnamekey=[PropName]`、`ctlbag=[propertyStore]`、`bagobjkey=[Key]`、`bagobjvalue=[Value1]`、`editvalue=[fEditValue]`；`ctlname` 与 `bagvalues` 如实 `(未命中)`；`unread` 空 |
+| 4.8 袋 Name **读对了条目**（不只是字段命中） | 过 | 4 条编辑器里 2 条**没站点**（段名只可能来自袋）且与 UIA `AutomationId` 同；没设 Name 那条退类型全名、其 id 是数字（`IsRealName=false`） |
+| 关窗标题 | 过，且推翻想当然 | 三条 `Hwnd==0` 里 **泵前 Show/Close 的读不回**、泵后关的与从没显示过的读得出 ⇒ `closedButAliveTopForms=3` 与「标题报得出 2 条」**不同域** |
+| 原生树 4.8 档 | 过 | `4 ＝ 堆上 3 ＋ 无主 0 ＋ 内部根 1`、`TopLevelNodes 2`、`texts` 非空 3 条 |
+| **net48 产物打真 4.8 活进程**（挂了很久的未验） | 过 | 同一实例、两个产物各打一发：值层＋两棵树掩掉句柄/矩形/耗时后**全等** |
+| 4.8 靶可复现 | 过 | 两发值层（剔耗时）逐字节等 |
+| SameCheck 改数法后 | 过 | 连跑 **5 遍 314/314、差集 0/0、rc=0**（改前三跑两跑 318/314） |
+
+⚠ 这轮我自己踩的两发，都属「验证手段空跑」同族，记下来防再犯：**比对两个产物时先把靶重启了** ⇒ 差异全是句柄，判错了对象；**比对域里放了 `Threads`** ⇒ 线程与栈本来随时刻飘（D34 已认账），差点把它当成两档差异报出去。
+
+### `test/README.md` 复核（Law 问六个工程是否都登记）
+六个工程全有行、也全在 `.slnx` 里；但查出两处真漏，已补：**〈收尾〉的 stop.flag 目录清单缺 4.8 靶那个目录**（照它停靶会漏一个），
+以及 `CtlTarget/`（原有）与 `CtlTarget48/`（本轮新增）两行各被拆成两条物理行——跑法那段成为只有一格的野行、会渲染进「目录」列，
+已并回各自行并补上第三格分隔符（这个坏形是从 `CtlTarget/` 那行照抄的，故两处一起修）。现六行都是标准 3 列、孤立续行 0。
+
+⚠ 同族错误又添一发：**第一遍 PII 扫描把 `git ls-files -z` 写成 `git ls-files`**，git 将中文文件名转义 ⇒ `归档.md`／`流水.md` 一个都没打开，
+「命中 0」是假的。重扫 72 个文件（含未跟踪与归档件）：客户词表 0、本机落点 0；私有工具词表唯一命中仍是 `.gitignore:2` 的 `.workbuddy/`
+（此前已裁不重写历史，且删那行目录就不再被忽略，未动）。**扫描命令带中文路径名时必须用 `-z`。**
+
+### 留给下一步
+- `entries` 仍挂现网；多域 AppDomain 未验；`--uia-trim-offscreen`「一棵没裁」那句分支在靶上不可达。
+- 未提交任何东西；12 产物这条现值已进块，三件套之外没建新文件。

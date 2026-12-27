@@ -13,7 +13,7 @@ WinShutter 给运行中的 .NET 桌面程序按一次『快门』：托管线程
 诊断一个卡住或泄漏的 WinForms/DevExpress 桌面程序，通常意味着：猜 → 加日志 → 发版 → 等几天复现。WinShutter 把这一轮压成**指向进程、采一份 JSON 快照、读它**。它一次拿齐普通调试器或日志文件抓不到的两层：
 
 - **托管内部**，走 [ClrMD](https://github.com/microsoft/clrmd)：真实线程栈、每线程锁计数、未处理异常、堆上对象状态（控件编辑值、绑定的数据行）——**不下断点、除一次很短的快照外不暂停、不修改目标**。
-- **界面层**，走 Win32 与 UI Automation：控件树带 `AutomationId`、标签、`ControlType`、屏幕矩形和逐节点 HWND——还包括纯 Win32 遍历完全看不到的菜单与表格列头。
+- **界面层**，走 Win32 与 UI Automation：控件树带 `AutomationId`、标签、`ControlType`、屏幕矩形和逐节点 HWND——还包括纯 Win32 遍历完全看不到的菜单与表格列头（后面这条在默认档成立；开了屏外子树裁剪后屏外的菜单／列头不在树里，见下）。
 
 WinShutter 明确**不是调试器**：ClrMD 是*诊断* API，不是调试 API。要断点请用真正的调试器。
 
@@ -24,7 +24,7 @@ WinShutter 明确**不是调试器**：ClrMD 是*诊断* API，不是调试 API�
 | 进程 | ClrMD | 托管线程、完整调用栈、`ManagedThreadId`、`LockCount`、当前异常、GC/终结器线程标记 |
 | 资源 | Win32 `GetGuiResources` | GDI / USER 对象数**及其历史峰值**（句柄泄漏的信号） |
 | 窗口树 | Win32（`EnumThreadWindows` / `EnumChildWindows`） | 每个窗口的祖先链真可见性、启用状态、类名、矩形 |
-| UIA 树 | UI Automation（`System.Windows.Automation`） | 控件的 `AutomationId` / `Name` / `ControlType` / 矩形 / HWND，外加菜单与表格列头 |
+| UIA 树 | UI Automation（`System.Windows.Automation`） | 控件的 `AutomationId` / `Name` / `ControlType` / 矩形 / HWND，外加菜单与表格列头（默认档；开了 `--uia-trim-offscreen` 后屏外的那些不在树里） |
 | 引用链 | ClrMD 的 GC 根遍历（`--referrers`） | 某类对象到底被**哪个根、经哪些字段/数组元素**挂住——判"关了却放不走"是持有还是等回收，只能靠它 |
 | 两发之差 | `--watch` / MCP `diff`（同一份 `Core` 比较器） | 编辑器值变、表行数变、窗体与各类计数的增减；只比身份与计数，不比几何 |
 | 转储 | `--dump <dmp>` | 同一套进程透视，离线从保存下来的崩溃转储读 |
@@ -109,6 +109,8 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > 要看**变化**：CLI `--watch <秒> [--watch-count <发数>]` 每拍多一份"它与上一发之差"；MCP 连着 `capture` 几发再调第三个工具 `diff`（比会话里已有的两发，**不再打扰目标**，只留最近 10 发、可按 `_meta.runId` 指定）。比较器只有一份（在 `Core`），两个前端交出去的差**逐字段同形**。差只比**身份与计数**（编辑器按 `hwnd`、表按 `fingerprint`＋第一个归属句柄、窗体按 类型＋站点名＋标题），**不比几何**；⚠ **不是回归判据**（目标在动时线程数与栈文本本来就飘）。一发没开 `--values` 就说"没比"而不是"没变化"；表名与列名都相同的两张表在差里同一个键，`truncated` 会报撞几处，每档超上限也留痕，**不静默截**。
 
 > 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64；跑 `tools\publish-both.cmd` 出 `publish\` 那一套就绕开了这堵墙——里面的位数 launcher 按目标位数自己挑那一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
+
+> **UIA 屏外子树裁剪（默认关）**：`--uia` 再加 `--uia-trim-offscreen`（MCP `capture` 的 `trimOffscreen: true`，只在 `uia: true` 时生效）后，**节点自身 `IsOffscreen=true`** 的节点照常报出，但不再下探它的子树——省的是 provider 每个元素的固定成本。代价是**输出形状变**：树里少一整批节点，`Path` 的 `#序号` 与 `ChildCount` 跟着变，被裁节点带 `ChildrenTrimmed=true`（此时 `ChildCount=0` 不再等于「没有子节点」），`Warnings` 每次自述裁了几棵（那下面本来有几个节点给不出：没导航就数不到）；**屏外的菜单项与表格列头不再在树里**（所以上面「能看到菜单与列头」只在默认档成立）。⚠ `IsOffscreen` 实测不可信（正常显示的状态栏也会报屏外），可能误裁看得见的子树，开开关的人自担。开关只收在 `--uia` 下，误配（没开 `--uia`、配 `--list`/`--dump`）按参数错退出码 2。
 
 > 快照会短暂挂起目标（几十到几百毫秒）。把透视生产进程当成一个需要刻意为之的动作。
 
