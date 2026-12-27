@@ -16,10 +16,10 @@
 - 两前端同构（CLI vs MCP 键路径）：**已钉死**（2026-12-25）——固定 **8 发矩阵**（threads／ui／uia／values／values+ui+uia／attach+values／referrers ＋ 一发"隐藏窗体"专靶）→ **2026-12-27 起矩阵多了"差分一轮"（CLI `--watch --watch-count 2`／MCP capture×2＋`diff`，两边都真跑到才算数），数法已换，现值 CLI 317（**差分档只比到 `X[]` 这一层**，元素级键不参与——改后这个绝对数不再随目标内容漂，D45）／MCP 317、差集 0/0（314→317＝D42 那一格 `Editors[].WindowThread` ＋ 两个自述计数；更早 308→314 是 D40 给 `fields` 添的 6 个槽位键）**，`PathCheck.Notes` 与差分文档两侧都在（逐轮数字的唯一出处是 `test/README.md` 的 `SameCheck` 那行，本块不复述）。同一天里 282→283（`closedButAliveTopForms`）→285（`treeViews[].nodeTypes`，字典的键是类型名，所以绝对数**跟靶形里有几种节点类型绑住**）⇒ ⚠ 主判据只能是差集 0/0，绝对数只跟同一套靶形的历史比；再往前 279/279 差的是归属那一刀的净增 3 条键路径；`--dump` 那一发单独比也是 139/139。⚠ **这 282 是仓库里的 `test/SameCheck/` 第一次真跑出来的**：它先前有两处自己把检查卡死的毛病（CLI 腿把 pid 当裸参数传、`Start()` 里同步 `ReadToEnd()` 抽 stderr 于是 MCP 腿起进程就挂 25 分钟），2026-12-25 都修了；**昨天的 279/279 出自仓库外的临时件，不是这个工具**。**数法换了就不可比**：旧数 217/216（差 `Notes` 一条）、96/96、81/81 各是当时那套矩阵，只跟同矩阵的历史比，否则每次都在跟自己的口径打架（旧：217/216 差 `Notes[]` 一条没钉死，因 MCP 侧 14 发都没撞上触发条件，2026-12-25 用隐藏窗体把触发手段钉死后补上）
 - 结果 JSON 的中文**不再转义**成 `\uXXXX`（`CaptureJson` 用 `UnsafeRelaxedJsonEscaping`，两前端共用这一个出口）；代价是文件必须按 UTF-8 解（两个前端都已定 UTF-8 无 BOM）且 `< > &` 不转义，把结果 JSON 嵌进 HTML 要自己防。⚠ **契约键始终是 PascalCase**（`RowCount`／`OwnerTitle`／`LockCount`）——三件套里写 `gridNotes`、`_meta.values.fields` 那种 camelCase 只是行文，按它去取 JSON 会取到空（本轮我自己踩了一次，还把取空当成了现场结论）。**自述只走 `Trace` 一处**（2026-12-26）：`Trace.Warn(清单, 子系统, 句子)`／`Trace.Unread(r, …)` 一次同写"结果里的那串句子"与日志，日志行由此多了子系统段（`[core] [target] [clr] [win32] [uia] [values] [resolver] [referrer] [path] [cli] [mcp]`），而**结果里的 `Warnings`／`gridNotes` 文本一个字节没动**——那是靶头注释与 README 的回归 oracle，加前缀等于重排整套期望。只写日志的那批走 Info/Debug；`Debug` 在 MCP host 里等于不存在（下限是 Information）——UIA 计时归因因此由 D41 提级到 `Information`（已落地，每发一行、不进契约）
 - 位数：`tools\publish-both.cmd` 一条命令出 `publish\`＝位数 launcher ＋ `x86\`/`x64\` 两份 self-contained（net10 档；⚠ 目录产物，不是单文件——ClrMD 找 dac 在解开临时目录后没验过，未验的形态不当结论），2026-12-27 又重出一次（含差分与属性袋这两刀的源码），旧的 `bin/…/win-x86/publish/` 作废。launcher 两向都对：x64 靶→x64，`SysWOW64` 起的 32 位进程→x86（`ToolBitness` 实测）；stdout **字节直拷**，与直跑唯一差异是实时字段（`UserObjects`、靶线程数、UIA 用时）。判不出位数（`--help`、同名多实例）一律退 x64，"我不认"由引擎说，launcher 不替工具拿主意。**dump 的位数现在不用告知**（D48）：ClrMD 从 minidump 头的 SystemInfo 流给得出（`DataReader.Architecture`），不给 `--arch` 也读通（`TargetBitness` 对、`ArchitectureMatch=true`）；给了 `--arch` **以它为准**并在 `Warnings` 里记一句它与头不一致。⚠ **但那条流记的是"造 dump 那一侧"的视角**——64 位写手给 32 位进程造的 dump 头里写 x64，这种**读不动**：`--arch x86` 与 `--dac` 指对 x86 那份都救不回来（dac 照头校验，报 `0x80131c30`），64 位写手跨位数造全量 dump 还会撞 `ERROR_PARTIAL_COPY(299)` ⇒ **32 位目标要用同位数写手**：`dotnet run tools\make-dump.cs -a x86 -- <pid> <out>`（该文件已加自检，位数不匹配会先告警再照写，因为 WinDbg 还读得动）
-- 未验范围（2026-12-27 再收窄；细节见 `findings.md`〈位数与框架〉〈三条采集路〉〈界面上的树〉）：装箱枚举只给底层整数（`listsize` 在 4.8 未命中这句**已作废**——D47 补 `count` 后 4.8 命中，见上条与本文件续 7）；`--dump` 已在 4.8 与 net10 两边跑通（另一路＋我各验一发），**`--attach` 仍只在 net10 跑过**；**64 位写手造的 32 位进程 dump 这一格是读不动的死路**（见上条，不是没验，是验出来不行）；**原生树**与 **4.8 绑定链（属性袋）**都已进常驻靶 `test/CtlTarget48/` 实测（此前只有 net10 靶＋4.8 元数据级证据）（**D40 的 4.8 活进程已兑现**：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、15 条袋 Name 与 UIA `AutomationId` 逐条全等；`net48` 产物打真 4.8 活进程也已验穿（同一实例两个产物各打一发，值层＋两棵树掩掉句柄/矩形/耗时后全等），且从此有常驻靶可复跑）；**UIA 属性打包现网已验**（`Anchored 16／ViaHandle 0／HandleFailed 0` 证缓存里的 `NativeWindowHandle` 生效、属性失败 0、带 Name 205/253）。`.NET Framework` 的 `LockCount` 已结案（报持有数；CoreCLR 给 −1）。⚠ 多域 AppDomain（D40 按域取 key 的路径）、`--uia-trim-offscreen`「开了但一棵没裁」那句分支、`--slow-uia` 不进同构矩阵、`windowThread` 的"自己没句柄就退最近一个有句柄的祖先"那条分支（现有靶形里没句柄的控件往上走到头也没句柄 ⇒ 按 D17 先例只留分支）——四样未验／不在矩阵。
+- 未验范围（2026-12-27 再收窄；细节见 `findings.md`〈位数与框架〉〈三条采集路〉〈界面上的树〉）：装箱枚举只给底层整数（`listsize` 在 4.8 未命中这句**已作废**——D47 补 `count` 后 4.8 命中，见上条与本文件续 7）；`--dump` 已在 4.8 与 net10 两边跑通（另一路＋我各验一发），**`--attach` 也已打真 4.8 活进程**（2026-12-27（续 14）：snapshot／attach×net10 产物／attach×net48 产物三发，计数无一项差、值层四根逐字段等，唯一差别是 `Mode` 与那句 attach 自述）；**64 位写手造的 32 位进程 dump 这一格是读不动的死路**（见上条，不是没验，是验出来不行）；**原生树**与 **4.8 绑定链（属性袋）**都已进常驻靶 `test/CtlTarget48/` 实测（此前只有 net10 靶＋4.8 元数据级证据）（**D40 的 4.8 活进程已兑现**：`fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、15 条袋 Name 与 UIA `AutomationId` 逐条全等；`net48` 产物打真 4.8 活进程也已验穿（同一实例两个产物各打一发，值层＋两棵树掩掉句柄/矩形/耗时后全等），且从此有常驻靶可复跑）；**UIA 属性打包现网已验**（`Anchored 16／ViaHandle 0／HandleFailed 0` 证缓存里的 `NativeWindowHandle` 生效、属性失败 0、带 Name 205/253）。`.NET Framework` 的 `LockCount` 已结案（报持有数；CoreCLR 给 −1）。⚠ 未验清单 2026-12-27（续 14）后**只剩两样**：多域 AppDomain 只证到"跨域走通、不串域"（4.8 靶 `--twodomain`＝⑧），**"两域 key 号码不同"这一格做不出来**（同机两域同一版 WinForms，号码由声明顺序决定必然相同）；`--slow-uia` 仍不进同构矩阵。已收掉的三样：`windowThread` 借祖先那条分支（两档靶各有默认关开关 `--dropped-handle`，实测 `viaAncestor 1`、tid 与同发其余条目相同＝net10 靶头 **⑳**／4.8 靶头 **⑥**）、`--uia-trim-offscreen`"一棵没裁"那句（4.8 靶 `--empty-list`＝⑦，屏外归零、开与不开节点数都 15）、`--attach` 打真 4.8（见上）。另记一条**没处理的实测后果**：目标主窗被最小化时每个节点都 `IsOffscreen=true`，开着裁剪会在根上把整棵树裁光（51→1 节点）⇒ 要不要把这句并进裁剪自述（那是进结果 JSON 的契约文本，连带靶头 ⑱ 与两份 README）等 Law 定。
 - **两发之差已落地并实测（2026-12-27）**：比较器只有 Core 的 `SnapshotDiff.Compare` 一份，CLI `--watch <秒> [--watch-count n]`（**stdout 变 NDJSON**：第一行快照，之后每拍"快照＋差"）与 MCP 第三个工具 `diff`（host 会话环 10 发，可按 `_meta.runId` 指定）都调它，`DiffReport` 是**独立文档、不进 `CaptureReport`**。配对键全是身份：编辑器 `Hwnd`／表 `Fingerprint`@第一个 `Owners[].Hwnd`／窗体 **类型＋站点名＋标题**（标题必须在键里，否则"又关了一个"被吞）；不比几何；**不是回归判据**（静态靶两拍之间 `threads 7→8`）。每档封顶 200 并写 `truncated`，表身份键撞车也如实报（默认靶每次 **2 处**，这是真的信息损失）；跨进程那对 runId 一律拒（`--watch` 第一拍后锁 pid；MCP 同名不同 pid 也拒），实测四条拒收路径全部 `isError`。细节见 `findings.md`〈两发之差怎么配对〉。`counters` 已含 `pathCheck` 三数 `anchored`／`viaHandle`／`notInUia`（D35，缺 `pathCheck` 时两侧 null 不发、不造数）；CLI `--watch` 每拍前等上一发 UIA worker 真退（≤30 s，等不到退 **1** 不是 0）——D38 在 CLI 的落点；**闸放开不需要重启 host**——worker 自愈实测总寿命约 **120.1 s**（最狠的慢 provider 形状，两发独立复跑 120138／120132 ms），比 CLI 那 30 s 上限长 ⇒ 慢 provider 下 watch 第二拍必退 1 是设计不是漏（实录与复跑配方见本文件（续 9））；⚠ `SameCheck` 差分轮会偶发假失败（某条会漂的 counter 在 MCP 两发间变了一条 ⇒ 多出 `Counters[].Cur/Key/Label/Prev` 四个键，重跑即恢复；见 `findings.md`〈待决问题〉）
 - 口径（已定死，别复活）：工具不做任何掩码，`--redact` 已删除——抓到什么报什么；红线只在"写进文件／工单／仓库"那一刻；已完成任务的现值与流水在 `doc/archive/2026-12-24-*/`（`归档.md` 蒸馏、`流水.md` 原文）——**冷启动不要从归档恢复上下文**，要恢复就读本块＋`plan.md`
-- **UIA 屏外子树裁剪（D36，2026-12-27，默认关）**：CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`——自身 `IsOffscreen=true` 的节点照报、不再下探其子树；被裁节点带 `ChildrenTrimmed=true`（不开裁剪时字段缺席，默认档逐字节不变）、`Warnings` 自述裁了几棵（下面节点数给不出）。靶实测默认 **143 节点**（屏外 53）→ 裁剪 **125 节点**（35 个 trimmed，全部自身屏外且 `ChildCount=0`）；被裁含表头与 DataItem 单元格 ⇒ **README「能看到菜单与列头」只在默认档成立**；`--values --ui --uia` 两档 `WithKey 15／Anchored 15／ViaHandle 0／NotInUia 0` 不变（不符合「会升」的预期）。`--uia-trim-offscreen` 没配 `--uia` 或用在 `--list`/`--dump` 下 ⇒ 退 2。**现网一发**：253 节点里屏外仅 **22（8.7%）**（靶 37%，另发 92%）⇒ 这刀省多少随画面剧烈变化；69 个有句柄节点 `IsOffscreen` 与 Win32 真可见性 **0 矛盾**，但 184 个无句柄（自绘单元格/列头）查不了 ⇒ 误裁风险既未证伪也未证实；同发 33.8 ms/节点
+- **UIA 屏外子树裁剪（D36，2026-12-27，默认关）**：CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`——自身 `IsOffscreen=true` 的节点照报、不再下探其子树；被裁节点带 `ChildrenTrimmed=true`（不开裁剪时字段缺席，默认档逐字节不变）、`Warnings` 自述裁了几棵（下面节点数给不出）。靶实测默认 **143 节点**（屏外 53）→ 裁剪 **125 节点**（35 个 trimmed，全部自身屏外且 `ChildCount=0`）；被裁含表头与 DataItem 单元格 ⇒ **README「能看到菜单与列头」只在默认档成立**；`--values --ui --uia` 两档 `WithKey 15／Anchored 15／ViaHandle 0／NotInUia 0` 不变（不符合「会升」的预期）。`--uia-trim-offscreen` 没配 `--uia` 或用在 `--list`/`--dump` 下 ⇒ 退 2。**现网一发**：253 节点里屏外仅 **22（8.7%）**（靶 37%，另发 92%）⇒ 这刀省多少随画面剧烈变化；69 个有句柄节点 `IsOffscreen` 与 Win32 真可见性 **0 矛盾**，但 184 个无句柄（自绘单元格/列头）查不了 ⇒ 误裁风险既未证伪也未证实；同发 33.8 ms/节点。**2026-12-27 落了一条顶层豁免**（`progress.md` 续 15）：根窗口**自身**报屏外（多半被最小化或整扇藏起来）时那一棵**整棵不裁、`trimOffscreen` 不下发**，自述多出第三分支点名有几个 ⇒ 4.8 靶最小化那发从 **1 节点回到 51 节点**；正常档一字不差（net10 142→124／裁 35、4.8 裁 15），net10 靶最小化时根不报屏外所以那一档不该出现（也不出现）。代价照实写进两份 README：**目标最小化时这一刀省不下时间**。判据钉在 4.8 靶头 **⑨**
 - ⚠ 本块上限 20 条。压不下去是切分信号（见技能〈膨胀控制〉），**不许靠删条目来凑数**
 
 ## 历史节（只增不改结构；与〈仍然成立〉冲突时以块为准并当场改节）
@@ -556,7 +556,7 @@ D37 进靶：`CtlTarget.exe --slow-uia [毫秒]`（默认 200、默认关、**�
 - `--attach` 仍只在 net10 跑过（这一路没碰）。
 
 ### 顺带把两条挂账裁掉（Law 点头）
-- **`uia-walk-subprocess` → `dormant`**，触发线写死在 Todo 上：① 现网实录"worker 超时后仍不退出、host 必须重启才能继续采"；② 同一目标连续 2 次 UIA 超时后互斥闸一直关到重启。账已算清——省不了 provider 侧的单价，只买到"卡死也能杀"，而那种卡死目前没有现场证据。
+- **`uia-walk-subprocess` → `dormant`**，触发线写死在 `plan.md` `## Dormant`（该条已移出 Todo，不算未完项）：① 现网实录"worker 超时后仍不退出、host 必须重启才能继续采"；② 同一目标连续 2 次 UIA 超时后互斥闸一直关到重启。账已算清——省不了 provider 侧的单价，只买到"卡死也能杀"，而那种卡死目前没有现场证据。
 - **`ui-portrait` 整份不做，只留 `editors[].windowThread` 一格**（D42 二次改判）。**我那句"控件↔线程只能从栈里的窗口过程帧推断"被另一路纠正**：`GetWindowThreadProcessId(hwnd)` 一次跨进程调用就给出窗口归属线程的 OS tid，直接对上 `Threads[].OsThreadId`；`Hwnd==0` 的沿 `_parent` 链找第一个有句柄的祖先再问一次——那是系统自己的账，不是推断。**教训：断言"只能靠推断"之前，先问一句"系统自己有没有记这笔"。**
 - 开写前的两个前提已落进 `findings.md`〈待决问题〉：dump 档必须显式闸（dump 里 `Hwnd` 是真句柄数值，拿它问今天的系统会静默报错一个 tid），以及 tid 在 `Threads[]` 里对不上时要有自述计数。
 
@@ -663,3 +663,44 @@ Law 说开工，`ui-portrait` 就按 D42 缩到只剩的这一格做完：`Win32
 
 ### 改了什么
 `findings.md`〈窗体归属与标题〉那条由"机制没查"就地改成上面四条＋未证那一格（旧值进括注）；`CtlTarget48` 靶头同处补机制与"别拿四条给未证那格补因果"；本轮另修两处口径残留注释（`ValueReader.cs:706` `PathOf` 与 `forms[].Text` 调用点的注释没跟上 dump 只认托管字段这件事——这类注释会被 IDE Hover 读出去）。验证：`-t:Rebuild` 全量 **12 产物、0 警告 0 错误**（只动注释与文档，无逻辑改动）。
+
+# 2026-12-27（续 14）四条未验分支逐条验（Law 点名）
+
+### 结论：三条验穿、一条只能证一半，另外撞到一个新后果
+| 条 | 结果 | 判据（跑法见 `test/README.md`） |
+|---|---|---|
+| `--attach` 打真 4.8 活进程 | **过** | 同一实例三发：snapshot／attach×net10 产物／attach×net48 产物 ⇒ 计数无一项差，值层四根（editors／tables／forms／treeViews／unresolved）**逐字段等**（含句柄与树文本），attach 两发之间也逐格等；唯一差别是 `Mode` ＋ 那句"attach 模式没停住目标"自述 |
+| 借最近有句柄的祖先问归属线程 | **过（两档都造出靶形）** | 新增默认关开关 `--dropped-handle`（两档靶各一个）：派生类自己 `DestroyHandle()`、每 300 ms 拆一次。net10 靶 editors 7→8、4.8 靶 4→5，两档都 `windowThreadViaAncestor 1`／`windowThreadUnmatched 0`，且那条 `hwnd=0` 的 tid 与同发其余条目**相同**（承载它的就是主窗）。默认档一个数都不动（33/14/16、树 5+1+2==8、等式闭合）；期望进 net10 靶头 **⑳** 与 4.8 靶头 **⑥** |
+| `--uia-trim-offscreen`"一棵没裁"那句 | **过** | 新增默认关开关 `--empty-list`（4.8 靶 ⑦）：清空那个 30 条列表 ⇒ UIA 里屏外节点 **0**（默认那 15 个全是 `行115…行129` 的 ListItem）；开裁剪那句走"**这一发没有节点命中「自身屏外」，形状与不开裁剪时相同**"，开与不开节点数都是 15、`ChildrenTrimmed` 0 条 |
+| 多域 AppDomain（D40 按域取 key） | **只能证一半** | 新增默认关开关 `--twodomain`（4.8 靶 ⑧）：第二域一条不 Show 的窗体＋两条假编辑器 ⇒ editors 6／forms 5／closed 4，第二域那条设 Name 的 `path` 段名出真名 `editInD2`、绑列那条 `bindingMember=CODE`／`bindingPath=""`、`bindingBagsUnread 0`。**证到的是**：两域各一份类型副本（`PropertyStore` 两个方法表地址）＋跨域不串不炸读得通。**证不到**："两域号码不同时的行为"——同机两域同一版 WinForms，`PropName` 号码由声明顺序决定必然相同，做不出不同 |
+
+### 撞上的一条新后果（未处理，等裁定）
+⑦ 的第一发正好赶上靶窗被最小化（Win32 回读该窗口矩形 `-32000,-32000`）：那一发里**每个**节点 `IsOffscreen=true`，开着裁剪就在**根窗口上**把整棵树裁光——**51 节点 → 1 节点**、`trimmed 1`。比 README 写的"可能误裁看得见的子树"更狠：**开着裁剪＋目标最小化 ≈ 采不到树**。改法是把这句并进 `Warnings` 的裁剪自述，但那句是进结果 JSON 的契约文本（靶头 ⑱ 与两份 README 都引它），所以先只记进 `findings.md`，等点头再动文案。
+
+### 我自己在这轮里错的两处（都记下来）
+- 第一次比对 attach 与 snapshot 我脚本报"值层读数不等"，查下去是**我过滤键时漏掉了 `Mode`**（一侧滤了一侧没滤）⇒ 结论反了；重算后是"计数无一项差＋值层逐字段等"。
+- `--empty-list` 的第一发我差点把"节点从 51 掉到 15"当成开关的副作用，实际是**窗口被最小化**（⑮ 那条成因）⇒ 量之前先回读矩形/最小化态，别拿进程状态当被测方的行为。
+
+### 收工账
+全量 `-t:Rebuild` **12 产物、0 警告 0 错误**；`SameCheck` **317/317、差集 0/0、rc=0**（三个开关都默认关，矩阵不该动，也确实没动）；靶全部按 PID 停净（含锁住 exe 导致 MSB3021/3027 那一发——按老规矩那不是代码错）。一次性探针（读活体字段、按域读 key 号码）留在临时盘不进仓库，复写配方在（续 13）与本节。
+
+# 2026-12-27（续 15）最小化 × 屏外裁剪：改采集（顶层豁免），不改了就只改文案那条路被否掉
+
+### 裁定与落点
+Law 选"改采集"：根窗口**自身**报屏外时那一棵**整棵不裁**。另一路复核给的方案里那句"**`trimOffscreen` 不下发**"是这刀的要点——**只豁免根自己不够**：最小化时每个子节点也各自报屏外，挨个又都成了裁剪点，回来的只是"根＋一层"的扁平形状，跟全量差着一整棵。落点四处（不是估的"Build 一处约 10 行"）：`Build` 一处（`topOffscreenWindow`／`trimHere`，递归把 `trimHere` 传下去）＋ `UiaStats.OffscreenTopWindows` ＋ `TrimTail` 第三分支 ＋ **`TrimTail` 的两个调用点**（正常收尾与超时部分树各一处——只改前者的话超时那一发会说出"这一发没有节点命中自身屏外"那种假话）。
+
+### 验证矩阵（失效于：本轮工作区源码＋该版 12 产物；跑法：`test/README.md` ＋ 4.8 靶头 **⑨**，最小化用手工 `ShowWindow(SW_MINIMIZE)`＋回读 `IsIconic`，按 D5 不加靶形）
+| 靶／状态 | 开关 | 结果 | 判读 |
+|---|---|---|---|
+| net10 正常 | 关／开 | 142 → 124 节点、裁 35、无第三分支 | **与改前一字不差** |
+| net10 最小化 | 开 | 62 节点、裁 12、**无**第三分支 | 它的根在最小化时**不报**屏外（走 ⑮ 的结构漏接）⇒ 不该出现豁免，也确实没出现，不误伤 |
+| 4.8 正常 | 开 | 52 节点、屏外 15、裁 15、无第三分支 | 与改前一致（那 15 个是 `行115…行129` 的 ListItem） |
+| **4.8 最小化** | 开 | **51 节点、`ChildrenTrimmed 0`、第三分支点名"1 个顶层窗口…整棵没裁"** | **改之前是 1 节点** ⇒ 这一格修好了 |
+| 4.8 还原后 | 关 | 52 节点、屏外 15 | 状态可逆，不是靶坏了 |
+| SameCheck | — | rc=0、差集 0/0（键路径仍 317） | `Warnings` 是文本、不新增键路径 ✓ |
+
+### 我自己在这轮里第二次差点被自己的脚本带偏
+第一次读 4.8 我打出"正常＋开裁剪 ⇒ 一棵没裁"，差点当成豁免把正常档也误伤了的回归——实际是**我脚本里那一发根本没带 `--uia-trim-offscreen`**（标签写错）。补跑带开关的那发才是 52/15/裁 15。⇒ 同一轮里连着两次"探针自己的错被当成被测方的行为"（前一次是 attach 比对漏滤 `Mode`）：**读自己写的表之前，先把开关与标签逐项对上**。
+
+### 顺带一条环境账（记进阻塞清单）
+这一刀编译时撞了 `MSB6006 csc.exe 已退出，代码为 5` ×两档，`-p:UseSharedCompilation=false` 单独加没用；`-nodeReuse:false -m:1 -p:UseSharedCompilation=false` 就过了。`tasklist` 当时挂着 12 个 MSBuild.exe 节点——**两路并行构建会把 Roslyn 编译器搞成连不上服务器**，那不是代码错，别去查自己的语法。

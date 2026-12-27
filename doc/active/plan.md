@@ -12,7 +12,7 @@
 
 ## 当前任务
 - **Slug:** values-gap-closeout
-- **状态:** 在跑。Law 2026-12-27 把复核后挂着的四项**全部点头，且都办完并实测**：建 4.8 常驻靶（D46）、SameCheck 差分档数法（D45）、`--watch` 撞闸语义定案（D44）、现网再扫 `--referrers`。Todo **49 完成 / 1 未完成**（12-27 最后一格 `editors[].windowThread` 也已落完并实测，见下）：`read-from-dump`（#5）由另一路办完并实测（本机同构建 dac 那关根本不是拦路石，见 `progress.md` 续 6）；`entries` 那格现网第一发就撞上（原判据的键名写错，见续 7），并顺带抓到一条真缺陷——**未绑定原生列表框把条目数组的容量当条数**，已修（D47）；只剩 `uia-walk-subprocess`（触发线 dormant、本地推不动）。**工作区未提交**（tip 一律现取，本文件不再抄哈希——抄过两轮都漂了）
+- **状态:** 在跑。Law 2026-12-27 把复核后挂着的四项**全部点头，且都办完并实测**：建 4.8 常驻靶（D46）、SameCheck 差分档数法（D45）、`--watch` 撞闸语义定案（D44）、现网再扫 `--referrers`。Todo **49 完成 / 0 未完成**（另 1 条 `uia-walk-subprocess` 已移出 Todo、单列 `## Dormant` 挂起等触发线，不算未完项；12-27 最后一格 `editors[].windowThread` 也已落完并实测，见下）：`read-from-dump`（#5）由另一路办完并实测（本机同构建 dac 那关根本不是拦路石，见 `progress.md` 续 6）；`entries` 那格现网第一发就撞上（原判据的键名写错，见续 7），并顺带抓到一条真缺陷——**未绑定原生列表框把条目数组的容量当条数**，已修（D47）。**工作区未提交**（tip 一律现取，本文件不再抄哈希——抄过两轮都漂了）
 - **上一任务:** `wire-list-controls` —— 用户 2026-12-25 裁定 **complete**（按技能规矩落成 **complete with warnings**，两条 warning 见 `archive/2026-12-25-wire-list-controls/归档.md`）；**已归档并推送**
 
 ## 目标
@@ -20,7 +20,7 @@
 
 ## 范围
 - In：`currencymanager` 措辞降格、原生 `TreeView` 接入、`typed-dataset-derive`（认派生表/派生行）、UIA 超时后停止标志 ＋ MCP host 互斥
-- Out：`uia-walk-subprocess`（子进程隔离——唯一能保证"真停止压目标"的做法，但要单独评估代价）、绑定列名（`read-binding-member`）、采样对比（`sample-and-diff`）、双位数发布、任何写操作
+- Out：`uia-walk-subprocess`（子进程隔离——唯一能保证"真停止压目标"的做法，但要单独评估代价；现单列 `## Dormant`）、绑定列名（`read-binding-member`）、采样对比（`sample-and-diff`）、双位数发布、任何写操作
 
 ## Todo
 - [x] split-core-cli-mcp（#1） —— complete｜ 见 `archive/2026-12-24-split-core-cli-mcp/归档.md`（MAY 的 golden 回归移交 `dual-bitness-release`）
@@ -62,7 +62,6 @@
 - [x] **4.8 常驻靶 `test/CtlTarget48/`（D46，Law 2026-12-27 点头建）** —— 完成并实测：net48 WinExe ＋ `Prefer32Bit=false`（不关就跑成 32 位 ⇒ x64 产物读不到托管那层，而它要验的正是这层）＋ `LangVersion=latest`（net48 单目标默认是 C# 7.3）。覆盖属性袋 Name（`PropName`→`propertyStore`→`objEntries`／`Key`＋`Value1`）、关掉窗体的 `text` 标题（**泵前 Show/Close 的读不回、泵后关的与从没显示的读得出**——这条是靶实测推翻的想当然）、原生树 4.8 档（`4＝堆上 3＋无主 0＋内部根 1`、顶层 `parent==0`）、`fEditValue` 这条编辑器判据；两发值层逐字节等。**顺带把挂了很久的「net48 产物打真 4.8 活进程」验穿**（同一实例、两个产物各打一发，值层＋两棵树掩掉句柄/矩形/耗时后全等）。产物 **11 → 12**、工程 8 → 9｜ 期望写死在靶头，跑法在 `test/README.md`
 - [x] **`SameCheck` 差分轮偶发假失败（D45，Law 点头改）** —— 完成并实测：差分文档里「只有数组元素里才存在」的键（`Counters[].Key` 这类）不参与两前端比对，数组本身 `X[]` 照比——改的是检查器（一个 `ElementShape` 过滤），不动被测方、也不用重试掩盖。改前同对靶三跑两跑 318/314，改后**连跑 5 遍 314/314、差集 0/0、rc=0**
 - [x] uia-cached-onsite-verify —— **完成（2026-12-27 现网真 4.8 一发）**：缓存确实生效——判据 `Anchored=16／ViaHandle=0／HandleFailed=0`（这 16 条靠缓存里的 `NativeWindowHandle` 配进 UIA 树；provider 若整体忽略缓存那格读回 0，一条都配不上），另有属性读取失败 0、屏外 22 非全 false、带 Name 205/253 ｜ 状态: 完成
-- [ ] uia-walk-subprocess: 把 UIA 遍历放**子进程、超时即终止**——目前唯一能保证"真停止压目标"的做法，代价（apartment、序列化、启动开销）要单独评估再动 ｜ 状态: **dormant（等触发条件）**，2026-12-27 关账：一次裸往返 ≈0.5 ms，而慢靶每元素 45 ms、现网 46~74 ms 全花在 **provider 侧固定成本** ⇒ 子进程**省不了单价**，它只买到"卡死也能杀"；D38 之后 worker 在节点边界能收手、闸跟着 worker 走，剩下的只有"provider 在途那次请求永不回"这一种。**触发线（满足任一条才开）**：① 现网实录"worker 超时后仍不退出、host 必须重启才能继续采"；② 同一目标连续 2 次 UIA 超时后互斥闸一直关到重启。在那之前不投入——第一个 UIA worker 就是为"以防万一"建的，成本最后落在没人能复现的分支上。**触发线① 2026-12-27 已试造过一次：没造出来**——用最狠的可造形状（慢靶每次 `WM_GETOBJECT` 睡 600 s）实测 worker 在 +120 s 自己收手、互斥闸自动放开、host 不重启就能继续采（三发实录与复跑配方在 `progress.md`（续 9））⇒ **继续 dormant，别再为它自建靶形**，这一刀要开只能等真实现场证据
 - [x] **`uia-perf-attribution`** —— **complete（2026-12-27 出数）**：慢 provider 上 `60003 ms ＝ FindAll 70 ＋ 导航 41230（50 次、单均 824.6 ms）＋ 缓存属性读 1.0 ＋ 其余 18702` ⇒ 单价不在属性个数上。**D41 也已做（2026-12-27）**：这行汇总从 `Debug` **提级 `Information`**（每发 `--uia` 一行、不进 JSON 契约；`--quiet` 起仍没有），host 里从此看得见；两条尾巴（基线假 0、host 看不见）都已收掉
 - [x] **`uia-roundtrip-baseline-invalid`** —— **已修并跑出真数（2026-12-27）**：探针从 `GetRuntimeId()`（客户端必缓存 ⇒ 假 0）换成读**不在打包清单里的 `IsEnabled`**，并紧跟一发**对照**＝读已缓存的 `Name`——没有对照，"基线 0.5 ms"仍分不清是往返便宜还是根本没出进程。实测：默认靶 `裸往返 0.477 ms ／ 对照 0.0011 ms`、`导航单均 0.831 ms`；`--slow-uia 40` 靶 `0.870 ms ／ 0.0008 ms`、`导航单均 45.3 ms` ⇒ **一次裸往返 ≈0.5 ms，每节点的钱花在 provider 侧固定成本上，不在往返次数上**
 - [x] **`mcp-mutex-gap-after-timeout`** —— **完成并实测（D38，2026-12-27）**：闸的生命周期跟 worker 走——`UiaWalker._activeWorker` 在 Start 前 claim、worker 的 `finally` 清槽（含取消／异常路径），Core 在旧 worker 未退时拒再起第二发（`InvalidOperationException`，直接调 Core 也不叠）；`CaptureEngine.ActiveUiaWorker` 给前端看；`CaptureTool` 的 `inFlight` 三态（0 空闲／1 采集中／2 等 worker 收手）：超时返回时若 worker 还活就置 2 不放、后台线程 `worker.Join()` 到真退才清 0，期间新 capture 立即 `isError`（"上一发 UIA 遍历还在收手"）不排队；`ServerInstructions` 补一句（provider 卡死需重启 host）。**实测**（`--slow-uia 1000`）：主线程 60.3 s 返回 partialWindows（1/7 窗、142 节点）；+0.0 s／+1.0 s 两发被拒不排队；worker 61.54 s 节点边界收手留日志，随后自动放行、0.07 s 成功。代价照旧：真卡死则该 host 拒收直到重启——接受。（**2026-12-27 实测推翻这半句**：最狠的可造形状下 worker 约 120.1 s 自退、闸自动放开，host 不需要重启；实录见 `progress.md`（续 9），六处用户可见文案已按此改口径，见（续 10））**CLI `--watch`（claudecode 2026-12-27 补）**：同进程连续采会撞同一道 Core 闸（原来第二拍被拒→整场终止且退出码 0），改成每拍前 `WaitPreviousUiaDrain` 等上一发 worker 真退（≤30 s）；`--slow-uia 1500` 等 1404 ms 后继续、rc 0，`--slow-uia 5000` 等满 30 s 报错退 1
@@ -74,6 +73,11 @@
 - [x] **临时靶收进 `test/`**（用户裁定"需要就收"）：收——typed DataSet 四形状（随 `typed-dataset-derive` 直接进靶）、`CtlTarget --hidden`（回溯键第二条路与 `Notes` 的确定触发器）、`CtlTarget --gates`（表/列/行/树/text 五道闸一次到顶）、`test/SameCheck/`（8 发同构矩阵，**不含期望值**、不引用 Core）。不收——81 条断言器（期望已在靶头注释，抄第二份必然漂移）、net48 持锁探针（`LockCount` 已结案，代码本身不算它）｜ 状态: 完成（新两个开关默认关，不动基线；期望写进靶头 ⑨⑩）
 
 - [x] **现网再扫一发 `--referrers`** —— 完成（2026-12-27）：一个已关、句柄已销毁的顶层窗体被追到两条根——一条从 `StrongHandle/Timer` 经 `字段 onTimer → _target`（29 跳）、一条从 `StrongHandle/Object[]` 经活动 sender（31 跳），且 `rootsSwept=true`（所以「只报出这两条」这句成立）。「关了还活着」第一次有机制级证据而不是猜。实证与中性措辞见 `findings.md`〈反查引用链〉；现场类名与字段名只留在会话里，不进仓库
+
+## Dormant（挂起等触发条件；**不计入 Todo 的完成／未完成**）
+> 这一条**不是待办**：不往里投时间，只有触发线满足才开。别把它数进 Todo，也别为它造靶形／建机制。
+
+- **`uia-walk-subprocess`**（把 UIA 遍历放**子进程、超时即终止**——唯一能保证"真停止压目标"的做法；代价＝apartment、序列化、启动开销，要单独评估）：**状态 dormant（2026-12-27 关账）**。一次裸往返 ≈0.5 ms，而慢靶每元素 45 ms、现网 46~74 ms 全花在 **provider 侧固定成本** ⇒ 子进程**省不了单价**，它只买到"卡死也能杀"；D38 之后 worker 在节点边界能收手、互斥闸跟着 worker 走，剩下只有"provider 在途那次请求永不回"这一种。**触发线（满足任一条才开）**：① 现网实录"worker 超时后仍不退出、host 必须重启才能继续采"；② 同一目标连续 2 次 UIA 超时后互斥闸一直关到重启。在那之前不投入——第一个 UIA worker 就是为"以防万一"建的，成本最后落在没人能复现的分支上。**触发线① 2026-12-27 已试造过一次、造不出来**：最狠的可造形状（慢靶每次 `WM_GETOBJECT` 睡 600 s）下 worker 在 +120.1 s 自收手、互斥闸自动放开、host 不重启即续采（三发实录与复跑配方在 `progress.md`（续 9））⇒ **继续 dormant**，要开只能等真实现场证据。
 
 ## 验收标准（当前任务 values-gap-closeout）
 > agent 自拟，**逐条待用户确认**；勾＝我实测到的状态，不是完工判定。实测详情见 `progress.md` 2026-12-25 各节的验证表（末节＝本轮全本地验证）。
@@ -95,7 +99,7 @@
 
 ## 阶段（当前任务）
 
-**当前阶段:** Phase 1–6 都已完成（#6 只剩的那一格 `editors[].windowThread` 2026-12-27 落地并实测）；本地这一批（D35／D36／D38／D40／D43／D44／D45／D46／D47 ＋ 现网四扫 ＋ 另一路的 dump 那一刀 ＋ windowThread 这一格）**全部完成、判据全过、未提交**。剩 1 条 Todo 不靠本地写代码（`uia-walk-subprocess` 按触发线 dormant），要往前推只剩两件：**Law 授权提交**，以及**裁另一路交回来的 `--arch` 那一句**（"dump 的位数 ClrMD 拿不到"已被实测推翻，改成可省／可校验的影响面在 `findings.md`〈位数与框架〉）。
+**当前阶段:** Phase 1–6 都已完成（#6 只剩的那一格 `editors[].windowThread` 2026-12-27 落地并实测）；本地这一批（D35／D36／D38／D40／D43／D44／D45／D46／D47 ＋ 现网四扫 ＋ 另一路的 dump 那一刀 ＋ windowThread 这一格）**全部完成、判据全过、未提交**。Todo 已无未完成项（`uia-walk-subprocess` 单列 `## Dormant`、按两条触发线挂起，不是待办），要往前推只剩两件：**Law 授权提交**，以及**裁另一路交回来的 `--arch` 那一句**（"dump 的位数 ClrMD 拿不到"已被实测推翻，改成可省／可校验的影响面在 `findings.md`〈位数与框架〉）。
 
 ### Phase 0: 先查现成答案（本任务硬门槛）
 - [x] 查本仓另一侧 → `TreeNode` 归组照抄 `ValueReader.cs` 的 `DataRow`（堆枚举 + 按字段归组，不要求树先被扫到）；`DerivesFrom` 已现成带缓存
@@ -166,7 +170,7 @@
 - D33：`PropertyStore` 的属性**不按 key 号码取**（否的是"按 key→值 对号最直接，Name／绑定都躺在袋里，读出号码就能分"——`CreateKey()` 就是 `s_currentKey++`，号码由静态字段的声明顺序决定、跨 BCL 版本必漂；改成按类型找到那个集合、再让它自己的 `_control` 回认归属，身份由两端互证。代价与未做的半件见 `findings.md`〈控件的值〉）
 - D34：两发之差**不当回归判据**，跨进程的两发一律不发差（否的是"有了 `diff` 就能替掉 D5 那条'同一发两遍逐帧比'，顺手也支持比两个 pid"——目标在动时线程数与栈文本本来就会飘（实测静态靶两拍之间 `threads 7→8`），而跨进程的差长得完全正常；`--watch` 第一拍后锁 pid，MCP 侧同名不同 pid 也拒）
 - D35：差分把 `pathCheck` 的 **`anchored`／`viaHandle`／`notInUia`** 三数计进 `counters`（否的是"有 `uiaNodes` 就够"——最小化主窗那一拍只看得出节点 142→87，看不见 1 条改走 `FromHandle`；这正是覆盖率漂移最该看见的一类。缺 `pathCheck` 的发按缺席／不报，不造数；加完 SameCheck 实测数按 `test/README.md` 重登）
-- D36：**off-screen 子树裁剪做，但只做显式开关、默认关**——CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`，只裁"节点自身 `IsOffscreen=true` 的子树"（节点自身仍报），开启时必须留自述（裁了几棵／几节点）不许静默少节点（否的是"默认裁掉省 92%"——它改输出形状，`Path` 的 `#序号`/`ChildCount` 全变，且 provider 的 `IsOffscreen` 可能是假的；也否掉"整棵不做"——现网 92% 屏外的证据值得留这一刀）
+- D36：**off-screen 子树裁剪做，但只做显式开关、默认关**——CLI `--uia-trim-offscreen`／MCP `trimOffscreen:true`，只裁"节点自身 `IsOffscreen=true` 的子树"（节点自身仍报），开启时必须留自述（裁了几棵／几节点）不许静默少节点（否的是"默认裁掉省 92%"——它改输出形状，`Path` 的 `#序号`/`ChildCount` 全变，且 provider 的 `IsOffscreen` 可能是假的；也否掉"整棵不做"——现网 92% 屏外的证据值得留这一刀。**2026-12-27 补一刀（Law 定）**：根窗口**自身**报屏外时那一棵**整棵不裁、`trimOffscreen` 不下发**（否的是"根也照裁"——最小化时整棵树会在根上被裁光，剩下的 1 个节点跟"那扇窗没有控件"分不开；也只否掉"只豁免根自己"，因为子节点会各自再成为裁剪点，回来的只是根＋一层）。代价：**目标最小化时这一刀省不下时间**。判据 4.8 靶头 **⑨**，实测矩阵在 `progress.md`（续 15）。
 - D37：慢 provider 收进 `test/`，做成 **`CtlTarget --slow-uia [毫秒]`**（默认关、不进 SameCheck 默认矩阵）（否的是"探针留仓库外每次现写"——一次性证据随临时盘消失，而超时部分输出、计时归因、D38 的修复都要靠它复跑）
 - D38：host 互斥闸**跟 worker 走**——主线程超时返回不放闸，worker 真退出（`finally`）才放；未退期间新发立即 `isError` 不排队（否的是"主线程等 worker 收手"——把 60 s 超时变成无上限等待；也否掉"不修，反正它自己会收手"——provider 卡死时窗口不设上限、每超时一发多叠一个 worker。代价：卡死后该 host 拒收直到重启，接受）
 - D39：`read-from-dump` **不开 `ignoreMismatch`**，只认与目标同构建的 dac（`--dac` 或符号服务器拿到对应 `mscordacwks.dll`）；拿不到就如实报错（否的是"先读出来看总比读不到强"——不匹配 dac 可能静默读错，与"没读到不许装成读到了"相冲）
@@ -197,7 +201,7 @@
 - **`.cmd` 里不能写 UTF-8 中文注释**：cmd.exe 按 OEM 代码页读文件，中文吃成乱码并**连后面的命令一起吞掉**（三条 dotnet 一条没跑）。批处理里只放 ASCII，说明放回 `.pubxml`/README。
 - **`.pubxml` 注释里出现 `--` 会让 MSBuild 直接拒载**（MSB4024）——我写的是 `--dac`。这类"配置写好了但整条不生效"的形状，跟空 `.slnx` 是同一族。
 - **`.NET Framework` 的 AnyCPU 可执行文件默认 `Prefer32Bit=true`**（64 位系统上跑成 32 位）：net48 那份不显式关掉，就静默变成"只能读 x86 目标"的工具，正好是它要解决的问题的反面。
-- **两路并行改同一个工作树：另一路的在途编辑会把整解决方案编断**（2026-12-27 一次，`CaptureEngine.cs` 少一行 using，`error CS0103` 看起来像全局回归）⇒ 编不过先 `git status --porcelain` ＋ 看文件时间戳分清是谁的笔，别按自己的改动去查；跨路的靶更要紧的是**别碰哨兵**（一次 `stop.flag` 放倒当时所有活实例，会连对方正在跑的靶一起放倒），停自己的一律按 PID。
+- **两路并行改同一个工作树：另一路的在途编辑会把整解决方案编断**（2026-12-27 一次，`CaptureEngine.cs` 少一行 using，`error CS0103` 看起来像全局回归）⇒ 编不过先 `git status --porcelain` ＋ 看文件时间戳分清是谁的笔，别按自己的改动去查；跨路的靶更要紧的是**别碰哨兵**（一次 `stop.flag` 放倒当时所有活实例，会连对方正在跑的靶一起放倒），停自己的一律按 PID。**同一族还有一种表现**：`error MSB6006 "csc.exe"已退出，代码为 5`（两档同时报、`0 个警告`，没有任何 CS 错）——`tasklist` 挂着十几个 MSBuild.exe 节点时 Roslyn 编译器服务器连不上，**不是语法错，别去查自己刚写的那几行**；解法是 `dotnet build ... -nodeReuse:false -m:1 -p:UseSharedCompilation=false`（单加 `-p:UseSharedCompilation=false` 不解决）。
 - **`SameCheck` 撞上 host 互斥拒收时是崩栈、不是报"这一发没跑到"**（2026-12-27 一次）：矩阵把上一发遗留的"上一发 capture 还在跑"文案当结果 JSON 去 `JsonDocument.Parse`，抛 `0xE4 is an invalid start of a value` 后整场退出——**"没跑到"与"跑过但不同构"在它眼里长得一样**。当次重跑两次都 314/314、rc=0 ⇒ 偶发；缓解是起靶后多等几秒再跑（我那次只等了 4 s）。既有毛病，与本次改动无关，只记不修。
 - **NuGet 审计默认只查直接引用**：`System.Text.Json` 一直是 ClrMD 的传递依赖所以没人响，我把它升成 `PackageReference` 立刻冒出两条高危 NU1903（10.0.3）。版本下界不是自己定的——ClrMD→Azure.Identity→Azure.Core 顶到 ≥10.0.3，只能在同一条 10.0.x 上取已修的那发。
 - ⚠ **我把现场内部类名／文件名／行号写进了仓库注释**（靶与 `ValueReader` 各一处），被对方抓回后才清——这类红线**不该靠别人提醒**：凡是现网看到的具体符号名，进仓库前先换成中性描述（"派生节点类名不含 `TreeNode`"这种），原始名只留在会话与记忆。以后写完带"现网"字样的注释，先 `grep` 一遍现场标识再交。
@@ -210,9 +214,9 @@
 ## 下次会话交接
 > 覆盖重写。写于 2026-12-27 收工（`editors[].windowThread` 这一格落地并实测之后）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3`、`git log origin/main..HEAD --oneline` 现取，别信本文档。
 1. **仓库状态**：`values-gap-closeout` 在跑（提交与推送状态一律现取，本节不记——上一版在这里写"已推送"结果差一笔，这就是不记的理由）。工作树另有 3 个未跟踪文件等 Law 裁：`claude.md`、`doc/external-tools.md`、`doc/uia-walk-cost.md`（后两份与 `findings.md`〈三条采集路〉〈位数与框架〉内容重叠，入库要先定"哪一行归它"）。
-2. **Todo 49／1**：只剩 `uia-walk-subprocess`，触发线 dormant——别再为它建靶形（触发线①造过、造不出来，三发实录与复跑配方在 `progress.md`（续 9））。**#6 已收完**：`ui-portrait` 整份不做、只落 `editors[].windowThread`（D42），形状与那两个硬前提的落点见 `findings.md`〈控件的值〉最后那条。
+2. **Todo 49 完成／0 未完成**：最后一条 `uia-walk-subprocess` 已移出 Todo、单列 `## Dormant`（触发线两条写死在那儿；①已造过、造不出来，三发实录与复跑配方在 `progress.md`（续 9）），**不算待办**——别再为它建靶形。**#6 已收完**：`ui-portrait` 整份不做、只落 `editors[].windowThread`（D42），形状与那两个硬前提的落点见 `findings.md`〈控件的值〉最后那条。
 3. **现值**：9 工程／**12 产物、0 警告**；同构 **317/317、差集 0/0**；net10 靶 33/14/16·editors 7·`WithKey 15`·树 5+1+2==8·靶头 **⑲**（windowThread）；4.8 靶 ①–⑤ ＋ 期望段里那条 dump 闸门；`--watch` 的 30 s 等待上限**短于** ~120 s 自愈是有意的（别当 bug 改，D44 有注）。
-4. **新格子的读法红线**（进 README 与靶头了，别在结论里越过）：`windowThreadUnmatched` 非 0 时**别拿 `windowThread` 与 `threads[]` 互相印证**；dump 上这一格**整档缺席**（`notApplicable` 现在 4 项）；"借最近有句柄的祖先"那条分支**未验**（靶上不可达，D17 先例），谁要验得先造出"父有句柄、子没句柄"的形状。
-5. **待 Law 定夺的只剩一件**：那 3 个未跟踪文档要不要入库、哪一行归它（见第 1 条）。`--arch` 那句已按 D48 改完（dump 位数自读、`--arch` 降成可省的断言），不再是个待裁项。
+4. **新格子的读法红线**（进 README 与靶头了，别在结论里越过）：`windowThreadUnmatched` 非 0 时**别拿 `windowThread` 与 `threads[]` 互相印证**；dump 上这一格**整档缺席**（`notApplicable` 现在 4 项）；"借最近有句柄的祖先"那条分支**已验**（两档靶各有默认关开关 `--dropped-handle`：net10 靶头 **⑳**／4.8 靶头 **⑥**，实测 `windowThreadViaAncestor 1`、那条 tid 与同发其余条目相同）。
+5. **待 Law 定夺的只剩一件**：那 3 个未跟踪文档要不要入库、哪一行归它（见第 1 条）。另两件已裁并落地：**最小化 × 屏外裁剪**选了"改采集"（顶层窗口自身报屏外 ⇒ 那一棵整棵不裁、标志不下发；4.8 靶最小化那发 1 → 51 节点，判据 4.8 靶头 **⑨**，矩阵在 `progress.md`（续 15），代价"目标最小化时这一刀省不下来"已写进两份 README）；`--arch` 那句按 D48 改完。
 6. **复核补过的既有毛病**（2026-12-27）：`ValueReader` 里 `todo(claude): read-binding-member` 与 `ClrLayout` 里"袋里的 Name 这条没做"两条过期注释已清；net10 靶头排序简写改成十一级键；**dump 档 `TitleOf` 已加同一道闸**（不再拿快照里的句柄问 `GetWindowText`；见 `findings.md` dump 那条与 `progress.md` 续 12）；`Win32Ui.WindowThreadId` 加目标 pid 校验（句柄值已被回收给别的进程时当"问不出来"，不报别人家的 tid）。**"4.8 关掉不一定报得出标题"已查到机制**（`progress.md`（续 13）：窗口建起来时标题交出去、`WmCreate` 清空托管字段 ⇒ 带活句柄的窗体字段必空，活体只能问 `GetWindowText`；句柄销毁时按"不在 Dispose 链中"搬回，modern 搬回时读的是同一个空字段所以永远空壳）⇒ 现网 dump 上"当时活着的窗体没标题"是**预期**；只剩"泵未起时为何不搬回"那一格未证，别当已证因果。另两处口径残留注释（`ValueReader` 的 `PathOf` 与 `forms[].Text` 调用点没跟上 dump 只认托管字段）同轮补上。
 7. **不应继续做**：不擅自提交／推送；未经同意不打现网；不动 dormant 那条；不给 `diff`、画像加未裁的形状；**别把现场类名、私有协作件名、本机落点写进仓库**（PII 红线；写完带"现网"字样的段落，先扫一遍再交）。
