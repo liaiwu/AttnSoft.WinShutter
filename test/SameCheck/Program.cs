@@ -11,7 +11,10 @@ using System.Text.Json;
 //     A ＝ 默认方式起的 CtlTarget；B ＝ `CtlTarget.exe --hidden` 起的第二个实例。
 //     B 那一发专门覆盖 `PathCheck.Notes[]`——它只在"有句柄却不在 UIA 树里、改用 FromHandle 补"时才出现，
 //     从前只能等现网撞，2026-12-25 起靶上有 `--hidden` 就每次都有。
-// 退出码：0＝差集为空且 Notes 两侧都在；1＝有差集、有哪一发没跑出来，或 Notes 缺席（说明 B 没用 --hidden 起）。
+//   矩阵之外还有一轮**差分**（2026-12-26 加）：CLI 用 `--watch 1 --watch-count 2`（stdout 是 NDJSON，
+//   逐行展平），MCP 用 capture×2 ＋ `diff`；两边的 diff 文档形状必须同构，少一边就判不过——
+//   "两边都没有"比"两边都有且相同"更容易发生，所以这一条单独亮出来。
+// 退出码：0＝差集为空、Notes 两侧都在、差分两侧都跑到；1＝有差集、哪一发没跑出来、Notes 或差分缺席。
 string? pidA = null, pidB = null, cliPath = null, mcpPath = null;
 for (int i = 0; i < args.Length; i++)
     switch (args[i])
@@ -53,6 +56,8 @@ if (pidA is null)
 SortedSet<string> cli = [], mcp = [];
 List<string> problems = [];
 bool notesCli = false, notesMcp = false;
+// 差分那份文档两边都得有：少一边就是那一侧根本没跑到 diff，比出来的"无差集"是空话
+bool diffCli = false, diffMcp = false;
 
 foreach ((string name, string[] cliExtra, string mcpArgs, bool onB) in matrix)
 {
@@ -71,7 +76,8 @@ foreach (string? target in new[] { pidA, pidB }.Where(t => t is not null).Cast<s
 {
     // 一个目标起一个 host（与 MCP 前端"不常驻、位数跟目标一致"的口径一致）
     bool forB = target == pidB;
-    List<(string Name, string Args)> subset = [.. calls.Where(c => c.OnB == forB).Select(c => (c.Name, c.Args))];
+    List<(string Name, string Tool, string Args)> subset =
+        [.. calls.Where(c => c.OnB == forB).Select(c => (c.Name, "capture", c.Args))];
     if (subset.Count == 0) continue;
     foreach ((string name, string json) in RunMcp(mcpPath, target, subset))
     {
@@ -81,18 +87,58 @@ foreach (string? target in new[] { pidA, pidB }.Where(t => t is not null).Cast<s
     }
 }
 
+// —— 差分这一档单独一轮（矩阵里那些是"一发一份文档"，它两边都不是）——
+// CLI：--watch 采两发就退，stdout 是 NDJSON（第一行快照，之后每行"快照＋差"）；
+// MCP：同一 host 里 capture 两次，再调 diff。两边都比的是"差这份文档的形状"。
+Console.Error.WriteLine("  [cli] watch+diff …");
+string stream = RunCli(cliPath, ["--pid", pidA, "--values", "--watch", "1", "--watch-count", "2"]);
+foreach (string line in stream.Split('\n'))
+{
+    string l = line.Trim();
+    if (l.Length == 0 || !l.StartsWith('{')) continue;
+    foreach (string p in Flatten(l)) cli.Add(p);
+    if (IsDiffDoc(l)) diffCli = true;
+}
+if (stream.Length == 0) problems.Add("CLI watch+diff 没输出（--watch/--watch-count 没实现或 --watch-count 没生效）");
+
+foreach ((string name, string json) in RunMcp(mcpPath, pidA,
+    [("watch:capture1", "capture", """{"values":true}"""), ("watch:capture2", "capture", """{"values":true}"""),
+     ("watch:diff", "diff", "{}")]))
+{
+    if (json.Length == 0) { problems.Add($"MCP {name} 没内容"); continue; }
+    foreach (string p in Flatten(json)) mcp.Add(p);
+    if (name == "watch:diff" && IsDiffDoc(json)) diffMcp = true;
+}
+
 List<string> onlyCli = [.. cli.Except(mcp)];
 List<string> onlyMcp = [.. mcp.Except(cli)];
-Console.WriteLine($"同构矩阵 {(pidB is null ? "7 发（没给 --pid2，少了 Notes 那一发）" : "8 发")}：CLI {cli.Count} 条键路径，MCP {mcp.Count} 条");
+Console.WriteLine($"同构矩阵 {(pidB is null ? "7 发（没给 --pid2，少了 Notes 那一发）" : "8 发")} ＋ 差分一轮：CLI {cli.Count} 条键路径，MCP {mcp.Count} 条");
 Console.WriteLine($"  只在 CLI：{onlyCli.Count}{(onlyCli.Count > 0 ? "\n    " + string.Join("\n    ", onlyCli.Take(40)) : "")}");
 Console.WriteLine($"  只在 MCP：{onlyMcp.Count}{(onlyMcp.Count > 0 ? "\n    " + string.Join("\n    ", onlyMcp.Take(40)) : "")}");
 if (pidB is not null)
     Console.WriteLine($"  PathCheck.Notes：CLI {(notesCli ? "在" : "**缺席**")}、MCP {(notesMcp ? "在" : "**缺席**")}（两个靶里有一个不是 --hidden 起的就会这样）");
+Console.WriteLine($"  差分文档：CLI {(diffCli ? "在" : "**缺席**")}、MCP {(diffMcp ? "在" : "**缺席**")}" +
+                  "（CLI 靠 --watch --watch-count 2，MCP 靠 capture×2 ＋ diff；少一边就是那一侧没跑到，无差集不算数）");
 foreach (string p in problems) Console.WriteLine("  · " + p);
 
-bool ok = onlyCli.Count == 0 && onlyMcp.Count == 0 && problems.Count == 0 && (pidB is null || (notesCli && notesMcp));
+bool ok = onlyCli.Count == 0 && onlyMcp.Count == 0 && problems.Count == 0 && diffCli && diffMcp &&
+          (pidB is null || (notesCli && notesMcp));
 Console.WriteLine(ok ? "结论：两前端同构，无差集" : "结论：不同构，见上面差集/问题");
 return ok ? 0 : 1;
+
+/// <summary>这份文档是不是差分（看 JSON 的 <c>Mode</c>，别在整串里找 <c>"diff"</c> 子串——值里带引号的
+/// "diff" 一样能撞上）。解析失败一律当"不是"。</summary>
+static bool IsDiffDoc(string json)
+{
+    try
+    {
+        using JsonDocument d = JsonDocument.Parse(json);
+        return d.RootElement.ValueKind == JsonValueKind.Object &&
+               d.RootElement.TryGetProperty("Mode", out JsonElement m) &&
+               m.ValueKind == JsonValueKind.String && m.GetString() == "diff";
+    }
+    catch (JsonException) { return false; }
+}
 
 static string RunCli(string exe, string[] a)
 {
@@ -105,7 +151,7 @@ static string RunCli(string exe, string[] a)
 /// <summary>起一个 host，按换行分隔的 JSON-RPC 依次发 tools/call。
 /// ⚠ stdout 必须由一条后台线程整条抽走、主线程按 id 限时等：直接 `ReadLine()` 阻塞的话，
 /// host 少回一帧（参数被拒、回了 id 为 null 的解析错误帧）就把整个检查挂死——2026-12-25 实测卡过一次。</summary>
-static List<(string Name, string Json)> RunMcp(string exe, string pid, List<(string Name, string Args)> calls)
+static List<(string Name, string Json)> RunMcp(string exe, string pid, List<(string Name, string Tool, string Args)> calls)
 {
     List<(string, string)> got = [];
     using Process p = Start(exe, "");
@@ -145,14 +191,19 @@ static List<(string Name, string Json)> RunMcp(string exe, string pid, List<(str
     w.Write("""{"jsonrpc":"2.0","method":"notifications/initialized"}""" + "\n");
     w.Flush();
     int id = 100;
-    foreach ((string name, string argObj) in calls)
+    foreach ((string name, string tool, string argObj) in calls)
     {
         int thisId = id++;
         Console.Error.WriteLine($"  [mcp] {name} …");
         // 拼串而不是内插原始字面量：JSON 尾部连着四个右括号，$$""" 会把它们当转义层级读（CS9007）
-        string arguments = argObj == "{}" ? """{"pid":""" + pid + "}" : """{"pid":""" + pid + "," + argObj[1..^1] + "}";
-        w.Write("""{"jsonrpc":"2.0","id":""" + thisId +
-                ""","method":"tools/call","params":{"name":"capture","arguments":""" + arguments + "}}\n");
+        // pid 只塞给 capture：diff 那一档 schema 是 additionalProperties=false，多塞一个 pid 会被当成未知参数拒掉
+        string arguments = tool == "capture"
+            ? (argObj == "{}" ? """{"pid":""" + pid + "}" : """{"pid":""" + pid + "," + argObj[1..^1] + "}")
+            : argObj;
+        // 这一行用转义串而不是原始字面量：内容里连着三个右花括号，原始字面量要么吃 $ 层数、
+        // 要么被当转义层级读（CS9007），而这里没有一段内容是"看起来像 JSON 的整块"，转义更直白
+        w.Write("{\"jsonrpc\":\"2.0\",\"id\":" + thisId + ",\"method\":\"tools/call\",\"params\":{\"name\":\""
+                + tool + "\",\"arguments\":" + arguments + "}}\n");
         w.Flush();
         string line = ExpectId(thisId, 200_000);   // 单发上限，同上
         string json = "";

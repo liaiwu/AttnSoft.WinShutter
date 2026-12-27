@@ -175,6 +175,24 @@ internal static class ValueReader
                     e.ValueState = "unread";
                     Trace.Debug(Trace.Values, "编辑器 {Type} 的值读不出：{Err}", tn, ex.GetType().Name);
                 }
+
+                // 「这编辑器绑的是哪一列」：绑定收在 Control 的 PropertyStore 属性袋里，两档都得解那个袋
+                //（读法与为什么不能按 key 号码找，见 ClrLayout.EditValueBindingOf）。三态在这里分死：
+                // 袋没解出来 → 只进 bindingBagsUnread，这条的 bindingMember 缺席是「没读到」；
+                // 袋解开了却没有 EditValue 绑定 → 缺席就是「确实没绑」（手工赋值的编辑器正是这一格）。
+                try
+                {
+                    (string? member, string? path, bool bagRead) = lay.EditValueBindingOf(obj);
+                    if (bagRead) { e.BindingMember = member; e.BindingPath = path; }
+                    else vm.BindingBagsUnread++;
+                }
+                catch (Exception ex)
+                {
+                    // EditValueBindingOf 自己该兜的都兜了；这里是最后一道——属性袋绝不能把整趟值层扫堆掀翻
+                    vm.BindingBagsUnread++;
+                    Trace.Debug(Trace.Values, "编辑器 {Type} 的绑定列名读不出：{Err}", tn, ex.GetType().Name);
+                }
+
                 editors.Add(e);
                 continue;
             }
@@ -480,6 +498,11 @@ internal static class ValueReader
         vm.Editors = editors.Count;
         vm.Tables = outTables.Count;
         r.Meta.Values = vm;
+
+        if (vm.BindingBagsUnread > 0)
+            Trace.Warn(r.Warnings, Trace.Values,
+                $"{vm.BindingBagsUnread} 个编辑器的 DataBindings 属性袋没解出来（这套 BCL 的袋形状没见过）：这些条目的 bindingMember 缺席是「没读到」，不是「没绑」——" +
+                "对一下 _meta.values.fields 里 ctlbag／bindingpropname／bindingmemberinfo 这几档，就知道是哪一层对不上");
 
         Trace.Info(Trace.Values, "值层 控件={Ctl} 编辑器={Ed}（值 {V} 条、不会解 {U} 条、无句柄 {NoHwnd} 个） 数据控件={Grid} 表={Tbl}/{TblSeen} 行={Rows} " +
                         "树={Tree}棵/{TreeNodes}节点（没归上的 {TreeOrphan}）",

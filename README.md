@@ -26,6 +26,7 @@ WinShutter 明确**不是调试器**：ClrMD 是*诊断* API，不是调试 API�
 | 窗口树 | Win32（`EnumThreadWindows` / `EnumChildWindows`） | 每个窗口的祖先链真可见性、启用状态、类名、矩形 |
 | UIA 树 | UI Automation（`System.Windows.Automation`） | 控件的 `AutomationId` / `Name` / `ControlType` / 矩形 / HWND，外加菜单与表格列头 |
 | 引用链 | ClrMD 的 GC 根遍历（`--referrers`） | 某类对象到底被**哪个根、经哪些字段/数组元素**挂住——判"关了却放不走"是持有还是等回收，只能靠它 |
+| 两发之差 | `--watch` / MCP `diff`（同一份 `Core` 比较器） | 编辑器值变、表行数变、窗体与各类计数的增减；只比身份与计数，不比几何 |
 | 转储 | `--dump <dmp>` | 同一套进程透视，离线从保存下来的崩溃转储读 |
 
 双位数：发布 **x86 与 x64** 两份产物，因为透视 .NET 进程的工具位数必须与目标一致——x64 读不了 x86 进程。一条命令摆好整套：`tools\publish-both.cmd` 出 `publish\`，里面是位数 launcher（`WinShutter.exe`）加 `x86\`、`x64\` 两份自包含产物；launcher 只看目标进程是 32 位还是 64 位，然后**原样转发**参数与输出，所以现场只记一个名字。判不出位数（`--help`、同名多实例、dump 没给 `--arch`）一律走 x64 那份，"我不认"这句话始终由真正干活的引擎说。
@@ -65,6 +66,9 @@ dotnet run --project src/WinShutter.Cli -- --list          # --list-all 连系�
 # 读控件的值：编辑器的值（editors）与网格背后的数据表（tables），跟界面树的配对键是 HWND
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia
 
+# 持续采样并逐拍报差：stdout 变成 NDJSON——一行一份，第一行是快照，之后每拍是「快照＋它与上一发之差」
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --watch 2 --watch-count 5
+
 # 判"关了却放不走"：反查引用链——报出这类对象被哪个 GC 根、经哪些字段挂住
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 ```
@@ -83,6 +87,8 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > （日期格实测回读带 `12:00`，托管值是 `00:00`）。所以 `editors[].value` 与 `tables[].rows` 才是准的那一份，
 > 跟 `uia` 树里的名字按 `hwnd` 一跳配对。每个值都带 `valueState`——`value`／`null`／`dbnull`／
 > `unsupported`（这一档不会解它的类型）／`unread`，别把"没读到"当"空"。
+> 每个编辑器还带 `bindingMember`（绑数据源里哪一列）与 `bindingPath`（原始路径的表段——数据源给 DataSet 时界面上常写 `Table.SP_NO`，这里就是 `Table`）：绑定收在 `Control` 的 PropertyStore 属性袋里，两个运行时档都得先解那个袋。⚠ **"确实没绑"与"那个袋没解出来"不是一回事**，分辨键是 `_meta.values.bindingBagsUnread`：**它为 0 时**缺席才读成"没绑"。
+
 > **本工具抓到什么就报什么，不做任何掩码。** 窗口文本、控件显示名、编辑器值、表格单元格里就是界面上的真实内容
 > （用户名、账号、单据号、金额都在这儿）。红线在"把结果写进文件、工单或对话"那一刻——那时由使用者自己摘，
 > 工具不替你决定抹掉什么，因为它一旦抹了就无法证明"这里本来有没有值"。
@@ -99,6 +105,8 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > 界面上的**原生 `TreeView` 走单独一根 `_meta.values.treeViews[]`**：节点不是表，所以既不进 `tables` 也不进上面那根注记。
 > 每棵树给顶层节点数、堆上已物化节点数与节点文本。⚠ 已物化数是**下限**——`VirtualMode` 与没 Databind 的绑定层压根没有节点实例；
 > 「确实没有节点」是空集合，「text 这一档没认出来」才是字段缺席。判据：各棵树的节点数 ＋ 没归上的 ＋ 内部虚拟根 ＝ 扫到的节点总数。`_meta.values.fields` 则回显每个字段档实际用的名字，找过而没命中的标 `(未命中)`。
+
+> 要看**变化**：CLI `--watch <秒> [--watch-count <发数>]` 每拍多一份"它与上一发之差"；MCP 连着 `capture` 几发再调第三个工具 `diff`（比会话里已有的两发，**不再打扰目标**，只留最近 10 发、可按 `_meta.runId` 指定）。比较器只有一份（在 `Core`），两个前端交出去的差**逐字段同形**。差只比**身份与计数**（编辑器按 `hwnd`、表按 `fingerprint`＋第一个归属句柄、窗体按 类型＋站点名＋标题），**不比几何**；⚠ **不是回归判据**（目标在动时线程数与栈文本本来就飘）。一发没开 `--values` 就说"没比"而不是"没变化"；表名与列名都相同的两张表在差里同一个键，`truncated` 会报撞几处，每档超上限也留痕，**不静默截**。
 
 > 两堵常见的墙：目标**位数**与工具不一致（`--list` 会告诉你目标是 x86 还是 x64；跑 `tools\publish-both.cmd` 出 `publish\` 那一套就绕开了这堵墙——里面的位数 launcher 按目标位数自己挑那一份）；目标**以管理员运行**而工具不是——这时连模块都枚举不了，`--list` 里它的 `managed` 字段会缺席，采集会直接报"拒绝访问"，请用管理员身份再起一个。
 
@@ -135,7 +143,7 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 
 ## 路线图
 
-读取引擎 → 共享 `Core` ＋ CLI ＋ MCP 两个前端 → 控件取值 → 多次快照对比（`--watch` / MCP `diff`）→ 崩溃转储对齐 → **然后**才是可审计的界面驱动层。
+读取引擎 → 共享 `Core` ＋ CLI 与 MCP 两个前端（MCP 暴露 `targets`／`capture`／`diff` 三个工具）→ 控件取值（含"绑的是哪一列"）→ 多次快照对比（`--watch` / MCP `diff`）→ **崩溃转储对齐（进行中）** → **然后**才是可审计的界面驱动层。
 
 ## 许可证
 

@@ -24,6 +24,10 @@ internal sealed class ClrLayout
         TableName, TableColumns, ColList, ListItems, ColName, ColStorage, StorageValues,
         RowTable, RowRecord, BitsMap, BitsData,
         TreeNodeOwner, TreeNodeParent, TreeNodeText, TreeViewRoot,
+        // ↓ 属性袋（Control 的 PropertyStore）与 EditValue 绑定，2026-12-26 接通（Todo read-binding-member）
+        CtlBag, BagValues, BagDictEntries, BagObjEntries,
+        BindingCollControl, BindingPropName, BindingMemberInfo, BindToObject,
+        MemberField, MemberPath,
     }
 
     private static readonly Dictionary<Slot, string[]> Names = new()
@@ -131,6 +135,25 @@ internal sealed class ClrLayout
         // 又让"parent==null 才算顶层"这条判据在现代档整发失效——真顶层节点的 parent 指着它。
         // ⚠ 4.8 那一档没验过：对不上就报 (未命中)，此时按 parent==0 数顶层（4.8 本来就该这么数）。
         [Slot.TreeViewRoot] = ["_root", "root"],
+        // ---- 属性袋 ----
+        // Control 把 Name／DataBindings／Text 这类东西收在这个袋里（modern 明面字段上没有，2026-12-25 实测
+        // fields.ctlname 两档都 (未命中) 就是它）。载体本身两档不同名也不同形：modern 是 auto-property 的
+        // 后备字段（引用），4.8 是裸的 propertyStore。
+        [Slot.CtlBag] = ["<Properties>k__BackingField", "propertyStore", "properties"],
+        // 袋里"装着键值对的那个数组"：modern 走 _values(Dictionary)→_entries，4.8 的 objEntries 本身就是数组
+        [Slot.BagValues] = ["_values"],
+        [Slot.BagDictEntries] = ["_entries", "entries"],
+        [Slot.BagObjEntries] = ["objEntries"],
+        // 绑定集合回认归属用的那一位：modern 与 4.8 都叫 _control／control，指回它自己的控件
+        [Slot.BindingCollControl] = ["_control", "control"],
+        // Binding 上"绑的是控件的哪个属性"与"数据源的哪一列"：modern 是属性后备字段，4.8 是裸名；
+        // 4.8 的 BindingMemberInfo 还多一层——它挂在 bindToObject.dataMember 上，不在 Binding 本体上。
+        [Slot.BindingPropName] = ["<PropertyName>k__BackingField", "propertyName"],
+        [Slot.BindingMemberInfo] = ["<BindingMemberInfo>k__BackingField", "bindingMemberInfo"],
+        [Slot.BindToObject] = ["bindToObject"],
+        // BindingMemberInfo：BindingField＝列名，BindingPath＝原始路径的表那一段（DataSet 时常是 "Table"）
+        [Slot.MemberField] = ["_dataField", "dataField"],
+        [Slot.MemberPath] = ["_dataList", "dataList"],
     };
 
     private readonly Dictionary<string, ClrInstanceField?> _fields = [];
@@ -509,6 +532,179 @@ internal sealed class ClrLayout
             return (w & mask) != 0;
         }
         catch { return false; }
+    }
+
+    // ============================ 属性袋与 EditValue 绑定（2026-12-26）============================
+    //
+    // 参照：dotnet/winforms 的 src/System.Windows.Forms/System/Windows/Forms/PropertyStore.cs（modern：
+    //   _values:Dictionary<int,Value>，Value 是 16 字节结构，引用类型的本体直接躺在 _object）与
+    //   src/System.Private.Windows.Core/src/System/Value.cs；.NET Framework 那侧是 objEntries[]/intEntries[]，
+    //   每条 entry 自带 Key(Int16)，对象档在 Value1。本仓库另一侧走的是同一条老路：按候选名沿基类链找字段、
+    //   命中回显（CollectionOf / HandleOf），这里没另发明一套。
+    //
+    // ⚠ **刻意不按 key 号码找**。key 是 "static readonly int s_xxx = PropertyStore.CreateKey()"，
+    //   而 CreateKey() 就是 s_currentKey++ ⇒ 号码由**静态字段的声明顺序**决定，跨 BCL 版本一定漂。
+    //   改成"按类型找到那个集合，再让它自己的 _control 字段回认归属"：身份由两端互证，不靠任何号码。
+    // todo(claude): 袋里的 **Name**（modern 的 s_namePropertyProperty / 4.8 的 PropName）这条没做——
+    //   一个袋里可能同时躺着 Name、AccessibleName、缓存的 Text 好几个字符串，按类型分不开，只能按
+    //   key→值 对号，而那要先按下标走 Dictionary 的结构数组（Entry[]）。bindings 这一档不需要，
+    //   因为 _control 能回认。控件真名目前仍只认 UIA 的 AutomationId（口径没变）。
+
+    private const string EditValueProperty = "EditValue";
+
+    /// <summary>读"这个控件的 EditValue 绑到数据源的哪一列"。<br/>
+    /// 返回的三态必须分死：<c>BagRead=false</c> ＝ 袋没解出来（BCL 形状没见过），调用方要记进未读，
+    /// <b>绝不能读成"没绑"</b>；<c>BagRead=true</c> 而 Member 为 null ＝ 袋解出来了，这个控件确实没有
+    /// EditValue 绑定（手工赋值的编辑器就是这样）。</summary>
+    public (string? Member, string? Path, bool BagRead) EditValueBindingOf(ClrObject control)
+    {
+        if (Find(Slot.CtlBag, control.Type) is not ClrInstanceField bagF) return (null, null, false);
+        // 袋本身两档不同形：modern 是引用（class），4.8 是内联结构——地址与"是不是 interior 指针"一起带下去，
+        // 后面每一跳都按这个标志读（ClrMD 的 ReadObject 对结构内部要用 interior:true，混了就整条读飞）。
+        At? bag;
+        try { bag = BagOf(bagF, control); } catch (Exception e) { return Unread("载体读不出 " + e.GetType().Name); }
+        if (bag is null) return Unread("载体类型读不出");
+        // 引用型载体的字段为 null＝这个控件还没往袋里放过任何属性（懒创建还没触发）⇒ 确实没有绑定，不是"没读到"
+        if (!bag.Value.Interior && bag.Value.Addr == 0) return (null, null, true);
+
+        ClrObject entries;
+        if (!TryReadEntries(bag.Value, out entries)) return Unread("没认出袋里装键值对的那个数组");
+        if (entries.IsNull) return (null, null, true);   // 袋是空的＝没有条目，这是真实状态
+
+        // 集合条目的本体在两档都埋在数组元素里（modern 是 Entry.value._object，4.8 是 ObjectEntry.Value1），
+        // 所以这里不按类型逐个解析 Entry，而是直接问那个数组"你引用了哪些对象"。
+        ClrObject coll = default;      // ClrObject 本身是结构，别再套一层 Nullable<>：要读它的成员得 .Value，读着读着就错
+        bool have = false;
+        int scanned = 0;
+        try
+        {
+            foreach (ClrReference cr in entries.EnumerateReferencesWithFields(carefully: true, considerDependantHandles: false))
+            {
+                if (++scanned > EngineLimits.MaxBagRefs) break;
+                ClrObject r = cr.Object;
+                if (r.IsNull || r.Type?.Name is not string rn) continue;
+                if (!rn.EndsWith("ControlBindingsCollection", StringComparison.Ordinal)) continue;
+                if (OwnedBy(r, control)) { coll = r; have = true; break; }
+                // 认不上归属就接着找：宁可报"没解出来"，也不能把别的控件的列名报给这个编辑器
+            }
+        }
+        catch (Exception e) { return Unread("扫袋里数组的引用抛了 " + e.GetType().Name); }
+        if (!have)
+        {
+            if (scanned > EngineLimits.MaxBagRefs) return Unread("袋里引用超过 " + EngineLimits.MaxBagRefs + " 个没找到绑定集合");
+            return (null, null, true);   // 袋读完了、里面确实没有绑定集合
+        }
+
+        // 条目集合在两档挂的位置不同：modern 是 ControlBindingsCollection→_list(List&lt;Binding&gt;)→_items 数组，
+        // 4.8 是 Collection&lt;Binding&gt;.items。这正是 <see cref="CollectionOf"/> 存在的理由（往下降一层再走前两步），
+        // 所以这里不另开一条——它与"数条数"用的是同一条下降路，两处行为一致才对得上账。
+        // 顺带解决容量陷阱：List/_items 是带空位的容量数组，CollectionOf 只收非空元素，不按长度数。
+        // 整段兜住异常：这条链上任何一次元数据读失败都不能把整发采集掀翻，只能让"这个控件的袋没解出来"多记一笔
+        try
+        {
+            foreach (ClrObject b in CollectionOf(coll, EngineLimits.MaxBindingsPerControl))
+            {
+                if (b.Type is null) continue;
+
+                string pn = ReadString(Find(Slot.BindingPropName, b.Type), b) ?? "";
+                if (!pn.Equals(EditValueProperty, StringComparison.Ordinal)) continue;
+
+                if (!TryMemberInfoAt(b, out At? mi)) return Unread("这条绑定上没有 BindingMemberInfo 那一档");
+                if (mi is null) continue;   // 这一条没有成员信息，接着找下一条
+                string field = ReadStringAt(Find(Slot.MemberField, mi.Value.Type), mi.Value.Addr, mi.Value.Interior) ?? "";
+                if (field.Length == 0) continue;
+                string path = ReadStringAt(Find(Slot.MemberPath, mi.Value.Type), mi.Value.Addr, mi.Value.Interior) ?? "";
+                return (field, path, true);
+            }
+        }
+        catch (Exception e) { return Unread("展开绑定集合抛了 " + e.GetType().Name); }
+        return (null, null, true);
+    }
+
+    /// <summary>袋这一路走不通的统一出口：日志留一句"卡在哪一步"，结果侧只多一个计数。
+    /// 没有这句痕迹，"bindingMember 一片缺席"与"这套 BCL 的袋形状没见过"就分不出来了。</summary>
+    private (string? Member, string? Path, bool BagRead) Unread(string why)
+    {
+        if (_warned.Add("bag:" + why)) Trace.Debug(Trace.Clr, "DataBindings 属性袋读到一半走不通：{Why}", why);
+        return (null, null, false);
+    }
+
+    /// <summary>"到哪读"的三件套：类型、地址、是不是 interior 指针。袋与 BindingMemberInfo 在两档
+    /// 都可能是引用，也可能是<b>内联结构</b>——ClrMD 的 <c>ReadStruct</c> 交回来的 <c>ClrValueType</c>
+    /// 不派生自 <c>ClrObject</c>，套不进现成的读法，所以把三者绑在一起传，读到哪都带着"该不该加 interior"。</summary>
+    private readonly record struct At(ClrType Type, ulong Addr, bool Interior);
+
+    /// <summary>袋载体的地址：<b>引用</b>就读对象，<b>内联结构</b>就取字段地址。</summary>
+    private static At? BagOf(ClrInstanceField f, ClrObject owner)
+    {
+        if (f.Type is not ClrType t) return null;
+        return t.IsValueType
+            ? new At(t, f.GetAddress(owner.Address), true)
+            : new At(t, f.ReadObject(owner.Address, false).Address, false);
+    }
+
+    /// <summary>袋里那个"装着键值对的数组"：modern 是 <c>_values(Dictionary)→_entries</c>，
+    /// 4.8 是 <c>objEntries</c> 本身。两条路都落到一个数组对象上，后面的读法就只有一套。</summary>
+    private bool TryReadEntries(At bag, out ClrObject entries)
+    {
+        entries = default;
+        if (Find(Slot.BagValues, bag.Type) is ClrInstanceField valsF)
+        {
+            ClrObject dict;
+            try { dict = valsF.ReadObject(bag.Addr, bag.Interior); } catch { return false; }
+            if (dict.IsNull || dict.Type is null) return true;   // 还没装过东西＝空袋
+            if (Find(Slot.BagDictEntries, dict.Type) is not ClrInstanceField entF) return false;
+            try { entries = entF.ReadObject(dict.Address, false); } catch { return false; }
+            return true;
+        }
+        if (Find(Slot.BagObjEntries, bag.Type) is ClrInstanceField objF)
+        {
+            try { entries = objF.ReadObject(bag.Addr, bag.Interior); } catch { return false; }
+            return true;
+        }
+        return false;   // 两档载体名都没认出来＝这套 BCL 的袋形状没见过
+    }
+
+    /// <summary>集合是不是<b>这个控件</b>自己的：<c>ControlBindingsCollection._control</c> 指回来的必须就是它。
+    /// 这一眼是整条链的定盘星——没有它，"按类型找到的那个集合"完全可能是兄弟控件的。</summary>
+    private bool OwnedBy(ClrObject coll, ClrObject control)
+    {
+        if (Find(Slot.BindingCollControl, coll.Type) is not ClrInstanceField ownF) return false;
+        try { return ownF.ReadObject(coll.Address, false).Address == control.Address; }
+        catch { return false; }
+    }
+
+    /// <summary>BindingMemberInfo 在两档挂的位置不同：modern 直接在 Binding 上，4.8 在 <c>bindToObject.dataMember</c>。
+    /// 两档它自己都是内联结构，所以交出来的是地址，不是包装对象。</summary>
+    private bool TryMemberInfoAt(ClrObject binding, out At? mi)
+    {
+        mi = null;
+        if (Find(Slot.BindingMemberInfo, binding.Type) is ClrInstanceField miF) return AtOf(miF, binding.Address, ref mi);
+        if (Find(Slot.BindToObject, binding.Type) is not ClrInstanceField boF) return false;
+        ClrObject bo;
+        try { bo = boF.ReadObject(binding.Address, false); } catch { return false; }
+        if (bo.IsNull || bo.Type is null) return true;   // 还没建绑定对象＝确实没有成员信息
+        if (Find(Slot.DataMember, bo.Type) is not ClrInstanceField dmF) return false;
+        return AtOf(dmF, bo.Address, ref mi);
+    }
+
+    /// <summary>把"字段里那个可能是内联结构的东西"落成 <see cref="At"/>。读不出类型不是失败，
+    /// 是"这一条没有成员信息"——调用方接着找下一条绑定。</summary>
+    private static bool AtOf(ClrInstanceField f, ulong ownerAddr, ref At? mi)
+    {
+        if (f.Type is not ClrType t) return true;
+        if (t.IsValueType) { mi = new At(t, f.GetAddress(ownerAddr), true); return true; }
+        ClrObject o;
+        try { o = f.ReadObject(ownerAddr, false); } catch { return false; }
+        if (!o.IsNull && o.Type is not null) mi = new At(o.Type, o.Address, false);
+        return true;
+    }
+
+    /// <summary>从"内联结构里的字符串字段"读文本（<see cref="ReadString"/> 那一份只吃 ClrObject）。</summary>
+    private static string? ReadStringAt(ClrInstanceField? f, ulong addr, bool interior)
+    {
+        if (f is null) return null;
+        try { return f.ReadString(addr, interior); } catch { return null; }
     }
 
     /// <summary>不走槽位缓存的字段查找，只给"包装对象内部"这类一次性场合用（那些类型分布散，缓存没收益）。</summary>

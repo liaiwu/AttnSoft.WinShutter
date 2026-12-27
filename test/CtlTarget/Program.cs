@@ -3,14 +3,19 @@
 //
 //   test/FieldProbe：FieldProbe <本进程 pid> FakeEdit   → 链上只该看到 fEditValue，没有别的存值/字段名档
 //   值层 `--values` 打本进程的期望（2026-12-24 起实测全中；2026-12-25 接上列表控件后整份重新对过一遍）：
-//     editors 4 条（按 Hwnd→站点名→类型→值 排；**没有 fieldName 这一列**，见文件末尾 FakeEdit 的说明）：
+//     editors **7** 条（按 Hwnd→站点名→类型→值 排；**没有 fieldName 这一列**，见文件末尾 FakeEdit 的说明）：
 //         2026-12-23 07:47:30  value  System.DateTime                 ← 装箱 DateTime（editA）
 //         "示例客户甲"           value  System.String                  ← 装箱 string（editB）
 //         null                  null（这格必须写出来，不是崩、也不是字段缺席） ← editNull
 //         1234                  value  System.Int32，且 siteName="editSited"
+//         "AAA-0001"            value  System.String                  ← editBound：值不是谁赋的，是**绑定**从
+//                                                          「样例表」第 0 行 CODE 列拉过来的（期望见 ⑭）
+//         "A-1"                 value  System.String                  ← editBoundPath：同上，来自 DataSet 的 明细A.K
+//         null                  null                                  ← editBoundOther：绑的是 Text，
+//                                                          EditValue 没被填 ⇒ 这一格必须还是 null（反面证据）
 //       前三条没设 Site，托管侧读不到 Name（modern .NET 的 Control.Name 收在属性袋、不是明面字段）→
 //       siteName 字段缺席是**正确结果**；它们的真名（editA/editB/editNull）在 UIA 节点的 AutomationId 里，
-//       按 editors[].hwnd 一跳配对，实测 4/4 全上。
+//       按 editors[].hwnd 一跳配对，实测 7/7 全上（2026-12-27 ⑭ 那三条加入后一起数）。
 //     tables 14 条（数据控件共 **33** 个 → 14 张出表、16 条进 unresolved（gridNotes 是它的文本视图）；
 //       2026-12-25 值层改成认派生类之后，这组数从 28/12/15 变成 32/14/16，多出来的是 ⑧ 那四个形状；
 //       同日把归属改成"一个控件一条"时又加了「gridShared」那个共用控件 ⇒ 33/14/16，出表数不变；
@@ -40,7 +45,8 @@
 //       bulkForm0000…0055 恰好是**最后创建**的那一批：代码若退化成"先到先留"，留下的就是 bulkForm0064…0009，一眼可辨。
 //       （旧：这两行写的是「68 个 / 到 0057」，漏数了两个幽灵窗体；2026-12-25 两次独立实测都是 70／0055）
 //     `CtlTarget.exe --many 2050`（默认 0）再多加 2050 个只存在于堆上的假编辑器（不进 Controls，别把两棵树撑爆），
-//       用来验"收齐→排序→再截"：期望 editors 恰 2000 条、editorValuesSeen 仍是 2054、truncated 带总数，
+//       用来验"收齐→排序→再截"：期望 editors 恰 2000 条、editorValuesSeen 仍是 **2057**（2050＋默认 7；
+//       ⑭ 加三条绑定编辑器之前是 2054）、truncated 带总数，
 //       且同一进程两发的编辑器序列完全相同（截断若跟着堆枚举顺序走，这条就会翻）。
 //     通用数据源形状（网格那一侧 17 个：DX 假网格 15 ＋ DataGridView 2；列表类 8 个见下面"四条缺口"那段）的期望：
 //       "过滤表"  ← gridDV：数据源是 DataView，rowcount 必须是 **4（DataTable 全量）**而不是界面上的 2，
@@ -91,18 +97,19 @@
 //           editA   → ctlTargetForm/panel1/editA        comboOwn → ctlTargetForm/comboOwn
 //           comboPath（故意没命名）→ ctlTargetForm/pnlSited/#ComboBox[0]
 //         ⚠ 顶端段是 AutomationId（ctlTargetForm），人读那条是窗体标题（对照窗体）——同一条链的两个视图，别当成两条链
-//         `_meta.values.pathCheck` 期望：**WithKey 12**（接入两棵原生树后从 10 变 12；Anchored 11 或 12、
-//           ViaHandle 1 或 0，两个数按下面的等式互相兜）、HandleFailed 0、HandleTimeout false、NoHandle 10、
-//           Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**；valueItems = editors 4 + unresolved 16 + treeViews 2 = **22**
+//         `_meta.values.pathCheck` 期望：**WithKey 15**（Anchored 14 或 15、ViaHandle 1 或 0，两个数按下面的
+//           等式互相兜；主窗被**最小化**时必定是 14＋1，见 ⑮）、HandleFailed 0、HandleTimeout false、NoHandle 10、
+//           Ambiguous 0、**DuplicatePaths 0、DuplicateIds 0**；valueItems = editors **7** + unresolved 16 + treeViews 2 = **25**
 //           （旧：unresolved 15 / valueItems 21 / NoHandle 9，2026-12-25 加进 ⑧ 那四个形状后各 +1；那个 +1 就是 gFakeTbl——
-//           它没有句柄，也不该有）
+//           它没有句柄，也不该有。其后 ⑭ 再加三条编辑器 ⇒ 22→25，2026-12-27 实测）
 //           后两个数为 0 才是"只靠 AutomationId 就能唯一指到控件"的证据；NoHandle 那 10 条（假网格与堆上控件）
 //           UIA 里根本没有节点 ⇒ uiaPath/automationId 字段缺席，**回溯不了，不是没读到**
 //           ⚠ ViaHandle/NotInUia **不是恒 0**（旧口径"靶的窗口全可见，第二条路用不上"已被 2026-12-25 推翻）：
 //           靶里 comboPath 那个"运行时创建、无站点"的 ComboBox 真会掉出 ControlView 树——某个靶实例连采 6 发
 //           全都掉（Anchored 11 + ViaHandle 1，补回的形状就是 `pnlSited/#ComboBox[0]`），另一个实例连采 14 发
-//           全不掉（12 + 0），拿第二个实例挡在前面反而 8/8 不掉。**"为什么掉"目前没定住**（我第一版归因
-//           "前台/可见性"已被这批 A/B 实验否掉，见 findings〈待决问题〉与待办 uia-dropout-cause）。
+//           全不掉（12 + 0）。**"为什么掉"2026-12-27 已钉住**：与 ⑮ 同一条——目标主窗被最小化时，
+//           ControlView 与 RawView 两棵树同时不再枚举它的子窗口（旧归因"前台/可见性"被 A/B 否掉；
+//           "拿第二个实例挡在前面"与"最小化"不是一回事）。
 //           ⇒ **靶上能验的只有等式，不是单个数**：
 //             Anchored + ViaHandle + HandleFailed + NoHandle == ValueItems（HandleTimeout 时还要加上没补的那些）
 //             WithKey == Anchored + ViaHandle；NotInUia == ViaHandle + HandleFailed（＋没补的）
@@ -140,9 +147,9 @@
 //          TablesSeen 15→**17**、RowsSeen 28→**34**（派生行 6 条归上来了）、valueItems 21→**22**、NoHandle 9→**10**。
 //     ⑨ `CtlTarget.exe --hidden`（第二个实例，跟默认那个同时起着）——回溯键第二条路的**确定触发器**：
 //       另起一个窗体 `Show()` 之后置 `Visible=false`，句柄已创建且保留，但窗口不可见 ⇒
-//       它上面那个编辑器**必然**不在 ControlView 树里，只能由 `FromHandle` 补。期望（2026-12-25 实测）：
-//         editors **5**（默认 4 ＋ 它）、pathCheck：ValueItems **23**、Anchored 12、**ViaHandle 1**、
-//         HandleFailed 0、NoHandle 10、NotInUia 1、WithKey **13**、`Notes` **出现**（"树里配不到 1 条 → 按句柄补上 1"）
+//       它上面那个编辑器**必然**不在 ControlView 树里，只能由 `FromHandle` 补。期望（2026-12-27 随 ⑭ 重测）：
+//         editors **8**（默认 7 ＋ 它）、pathCheck：ValueItems **26**、Anchored 15、**ViaHandle 1**、
+//         HandleFailed 0、NoHandle 10、NotInUia 1、WithKey **16**、`Notes` **出现**（"树里配不到 1 条 → 按句柄补上 1"）
 //         它的 `uiaPath` = `藏起来的窗体#Window/editHidden`、`automationId` = `editHidden`、`hwnd` 非 0
 //       ⚠ 顶端段是 `Name#ControlType` 而不是默认那条路的 `AutomationId`——同一个控件在"在树里/不在树里"两种状态下
 //         拿到的整串不同，跨发比 `uiaPath` 会把这算成漂移（口径见 findings〈输出契约〉倒数那条 ⚠）。
@@ -191,6 +198,25 @@
 //           "DbxNodeTable":2,"DbxNodeView":1}`。这形专治"漏了整套还撞数"：真节点 5 条、漏读只报 1 条，
 //           光看 `nodesOnHeap` 差得看不出来——`nodeTypes` 是当场揭穿它的唯一入口。
 //       三棵树的 `nodeTypes` 都必须在场；**整个字段缺席只有一种意思：这棵树一个节点都没归上**（那种情况 `note` 会说原因）。
+//     ⑭ 绑定列名 `editors[].bindingMember` ＋ `bindingPath`（2026-12-27 加；`read-binding-member`）：
+//       默认靶 editors **7** 条、valueItems **25**、WithKey **15**（＝⑭ 前的 4／22／12 各 +3）：
+//         editBound      绑 `EditValue` ← 样例表 `CODE`：`bindingMember="CODE"`、`bindingPath=""`
+//                        （直绑 DataTable 没有路径段；**空串＝确实没有路径段**，与字段缺席不是一回事）
+//         editBoundPath  绑 `EditValue` ← DataSet `明细A.K`：`bindingMember="K"`、`bindingPath="明细A"`
+//         editBoundOther **反面**：绑的是 `Text` 不是 `EditValue` → 两个字段都**缺席**
+//                        （专抓"从袋里随便捞一条绑定报出去"——那会把显示文本的来源说成数据列）
+//       三条的 EditValue 同时被绑定填成数据源首行（AAA-0001／A-1；editBoundOther 仍是 null）——列名与值双证。
+//       `_meta.values.bindingBagsUnread` 必须为 **0**（所有编辑器的 PropertyStore 属性袋都解出来了；
+//       不为 0 时上面那两个字段的缺席是「没读到」不是「没绑」，且 `Warnings` 会有一条。
+//       `fields` 回显随运行时而异：`ctlbag`／`bindingcollcontrol`／`bindingpropname`／`memberfield`／`memberpath`
+//       两档都该命中；`bindingmemberinfo` 只有 modern 命中（4.8 那档该是 "(未命中)"，改由 `bindtoobject`→
+//       `datamember` 命中）；袋里装条目的那档 modern 是 `bagvalues`/`bagdictentries`、4.8 是 `bagobjentries`。
+//     ⑮ 掉出 ControlView 树的成因（2026-12-27 钉住；`uia-dropout-cause`）：条件是**目标主窗被最小化**——
+//       最小化后从根走的 ControlView 与 RawView 两棵树**同时**不再枚举该窗口的子窗口，而 `IsControlElement`
+//       仍是 true、每个 HWND 用 `FromHandle` 都拿得到 ⇒ 是结构漏接，不是"被判非控件"、也不是可见性/遮挡。
+//       对照实测：正常实例一条不掉（Anchored 15、ViaHandle 0、HandleFailed 0），最小化实例必掉 1 条
+//       （Anchored 14、ViaHandle 1、HandleFailed 0），三条等式仍闭合；主窗最小化时这条是**确定**的。
+//       复现法不进仓库（临时探针最小化窗口）；按 D5 不为它加靶形（⑦ 的 `comboPath` 是运行时突发，不要当确定触发）。
 //     `--referrers Ghost`（反查引用链，**一正一反两条都要对**）：
 //       GhostHeldForm（关掉后被静态集合 HeldForms.Forms 挂住）→ 必须报出链，链上至少一跳的 edge 点名
 //         静态字段或数组元素（如 `字段 Forms` / `数组元素 +0x20`），末端地址＝那个窗体；rootsSwept=true
@@ -309,6 +335,26 @@ DevExpress.XtraGrid.GridControl dxBind = new() { dataSource = blist };
 // 空列表：条数必须是 0（"确实是空"），不能因为 0 就掉回"条数读不出"——这两种结局对使用者是两回事
 List<PocoRow> pocoEmpty = [];
 DevExpress.XtraGrid.GridControl dxEmptyList = new() { dataSource = pocoEmpty };
+
+// ==== 绑定列名（2026-12-26：Todo read-binding-member）====
+// 「这编辑器绑的是数据源里哪一列」收在 Control 的 PropertyStore 属性袋里，两档都要解那个袋才问得到。
+// 三个形状，期望见文件头 **⑭**：
+//   editBound      直绑列        → bindingMember="CODE"、bindingPath=""（**空串＝确实没有路径段**，不是没读到）
+//   editBoundPath  数据源是 DataSet → bindingMember="K"、bindingPath="明细A"（现场写法就是 "表.列"，
+//                  只报解析后的列名等于把"来自哪张表"说假，所以原始路径必须一起出）
+//   editBoundOther **反面**：绑的是 Text 不是 EditValue → 两档都必须字段缺席。
+//                  这条专抓"从袋里随便捞一条绑定报出去"——那会把控件的显示文本来源说成数据列。
+// 三条都真的挂上了绑定（不是只造个字符串），所以 bindingMember 出来的同时，EditValue 会被绑定填成
+// 数据源第一行的值——那是**双向证据**：列名对了、值也顺着这条列过来了。
+FakeEdit bound = new() { Name = "editBound" };
+bound.DataBindings.Add("EditValue", car, "CODE");
+form.Controls.Add(bound);
+FakeEdit boundPath = new() { Name = "editBoundPath" };
+boundPath.DataBindings.Add("EditValue", ds, "明细A.K");
+form.Controls.Add(boundPath);
+FakeEdit boundOther = new() { Name = "editBoundOther" };
+boundOther.DataBindings.Add("Text", car, "CODE");
+form.Controls.Add(boundOther);
 
 // ==== 缺口①：网格的控制器回退缺 mainView 那一跳 ====
 // 真 DevExpress 的 dataController 声明在 BaseView 上，GridControl 要经 mainView 才到得了；
@@ -822,6 +868,17 @@ file class FakeEdit : TextBox
 {
     protected object? fEditValue;
     public void SetEditValue(object v) => fEditValue = v;
+
+    /// <summary>真 DevExpress 的 BaseEdit 就有这一位（getter 就是 <c>return fEditValue</c>），靶补上它才使得
+    /// <c>DataBindings.Add("EditValue", …)</c> 能在运行时装起来——装不起来，绑定列名那三条形就是假的。
+    /// ⚠ 刻意写成手动属性而不是 auto-property：**不能多出一个后备字段**，头注释与 FieldProbe 的期望是
+    /// 「链上只有 fEditValue 一个存值档」，多一位就会把那条期望变成假通过。值的读取仍以 fEditValue 为准。</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public object? EditValue
+    {
+        get => fEditValue;
+        set => fEditValue = value;
+    }
 }
 
 /// <summary>typed DataSet 生成的表长这样：**表类派生自 DataTable，行类派生自 DataRow**（由 NewRowFromBuilder 决定）。

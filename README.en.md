@@ -26,6 +26,7 @@ WinShutter is explicitly **not a debugger**: ClrMD is a *diagnostic*, not a debu
 | Windows tree | Win32 (`EnumThreadWindows` / `EnumChildWindows`) | every window with ancestor-aware real visibility, enabled state, class, rect |
 | UIA tree | UI Automation (`System.Windows.Automation`) | controls with `AutomationId` / `Name` / `ControlType` / rect / HWND, plus menus & grid column headers |
 | Referrer chains | ClrMD GC-root walk (`--referrers`) | which GC root — through which field / array element — is still holding an object alive; the only way to tell "closed but retained" from "garbage awaiting collection" |
+| Snapshot diff | `--watch` / MCP `diff` (one shared `Core` comparator) | editor values that changed, table row counts that changed, forms added/removed, and counter deltas; identity-and-counts only, no geometry |
 | Dump | `--dump <dmp>` | the same process inspection offline, from a saved crash dump |
 
 Dual-bitness: ships **x86 and x64** builds, because a .NET inspector must match the target's bitness — an x64 reader cannot inspect an x86 process. One command lays out the whole set: `tools\publish-both.cmd` produces `publish\` containing a bitness launcher (`WinShutter.exe`) plus the two self-contained builds in `x86\` and `x64\`. The launcher only asks what bitness the target is, then forwards arguments and output **unchanged**, so there is one name to remember on site. When it cannot tell (`--help`, same-name ambiguity, a dump without `--arch`) it picks the x64 build — "I won't guess" always comes from the engine, never from the launcher.
@@ -65,6 +66,10 @@ dotnet run --project src/WinShutter.Cli -- --list          # --list-all includes
 # Read control values: editor values (editors) and the data tables behind grids (tables); they join the UI trees on HWND
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --ui --uia
 
+# Keep sampling and report what changed each tick: stdout becomes NDJSON — one document per line
+# (first a snapshot, then per tick "snapshot + its diff against the previous one")
+dotnet run --project src/WinShutter.Cli -- --pid 12345 --values --watch 2 --watch-count 5
+
 # "It closed but it won't go away" — walk GC roots and report what still holds it
 dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 ```
@@ -91,6 +96,8 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > `00:00`). So `editors[].value` and `tables[].rows` are the accurate copies; match them to names in the `uia`
 > tree by `hwnd`, one hop. Every value carries a `valueState` — `value` / `null` / `dbnull` / `unsupported`
 > (this profile can't decode that type) / `unread` — never read "not fetched" as "empty".
+> Each editor also carries `bindingMember` (which source column it is bound to) and `bindingPath` (the table segment of the original path — with a `DataSet` source, screens write `Table.SP_NO`, so this is `Table`). Bindings live in `Control`'s PropertyStore bag, which both runtime profiles have to crack first. ⚠ **"not bound" and "we couldn't crack the bag" differ**: the discriminator is `_meta.values.bindingBagsUnread` — **only when it is 0** does an absent `bindingMember` mean "not bound".
+
 > **This tool reports what it reads — it masks nothing.** Window text, control display names, editor values and grid
 > cells contain exactly what's on screen (usernames, accounts, document numbers, amounts). The line is drawn when the
 > output is written into a file, a ticket or a chat: strip it there, by hand. A tool that blanks a field can no longer
@@ -116,6 +123,8 @@ dotnet run --project src/WinShutter.Cli -- --pid 12345 --referrers OrderDialog
 > or an un-databound level have no `TreeNode` instance at all. An empty list means "this tree really has no nodes";
 > only an absent field means "we couldn't read the text slot". Invariant: nodes across all trees \+ unowned
 > \+ internal roots == total `TreeNode`s seen.
+
+> To watch something **change**: CLI `--watch <seconds> [--watch-count <n>]` emits one diff per tick next to each snapshot; MCP has a third tool, `diff`, comparing two snapshots the host already took (**no second touch of the target**; the session keeps the last 10, addressable by `_meta.runId`). One comparator lives in `Core`, so both front-ends hand back field-for-field identical diffs. A diff compares **identity and counts** (editors by `hwnd`, tables by `fingerprint` + first owner's `hwnd`, forms by type + site name + title) and **not geometry**; ⚠ it is **not a regression oracle** — on a live target thread counts and stack text drift anyway. If either snapshot lacked `--values` the section says "not compared" instead of "no change"; two tables with the same name and columns share one key (collisions are counted), and every capped section leaves a note — **nothing is dropped silently**.
 
 > Two common walls: **bitness** — an x86 target needs an x86 build; `tools\publish-both.cmd` lays out `publish\` and its launcher picks the right build for you, so this wall disappears (`--list` still tells you which one you're facing). **Integrity level** — if the target runs elevated and you don't, module enumeration fails (`managed` is simply absent in `--list`) and capturing reports *access denied*; relaunch the tool as administrator.
 
@@ -152,7 +161,7 @@ One stable JSON document. `SchemaVersion` guards the contract; `_meta` reports w
 
 ## Roadmap
 
-Read engine → shared `Core` + CLI + MCP front-ends → control-value extraction → multi-snapshot diff (`--watch` / MCP `diff`) → crash-dump parity → **then** an audited UI-automation layer.
+Read engine → shared `Core` + two front-ends, CLI and MCP (MCP exposes the three tools `targets` / `capture` / `diff`) → control-value extraction (incl. "which column is this editor bound to") → multi-snapshot diff (`--watch` / MCP `diff`) → **crash-dump parity (in progress)** → **then** an audited UI-automation layer.
 
 ## License
 

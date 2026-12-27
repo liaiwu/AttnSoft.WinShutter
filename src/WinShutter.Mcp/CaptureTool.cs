@@ -17,14 +17,15 @@ internal static class CaptureTool
         new(["pid", "name", "dump", "arch", "dac", "attach", "ui", "uia", "values", "referrers"], StringComparer.Ordinal);
 
     /// <summary>工具共用的说明走 server instructions，不塞进工具描述里复述。</summary>
-    public const string ServerInstructions =
-        "winshutter 有两个工具：`targets` 先发现（列出可采进程，不挂起任何进程），`capture` 再采一份快照。\n"
+    public static readonly string ServerInstructions =
+        "winshutter 有三个工具：`targets` 先发现（列出可采进程，不挂起任何进程），`capture` 采一份快照，`diff` 比会话里已有的两发（不再打扰目标）。\n"
         + "只读取证运行中的 .NET 桌面进程：托管线程与调用栈、锁数与当前异常、GDI/USER 句柄数（含峰值）、"
         + "Win32 窗口树、UIA 控件树。它不是调试器——不下断点、不单步、不写目标内存。\n"
         + "读结果时先分辨\"真没有\"和\"没读到\"：_meta.unread 是这次没取的能力，_meta.notApplicable 是当前模式给不了"
         + "（dump 没有窗口树、没有句柄数），字段里的空串是\"取到了，确实是空\"。\n"
         + "快照会挂起目标几百毫秒，动生产进程前先取得现场同意。\n"
         + "一个 host 一次只接一发 capture：上一发没回来就直接拒（不排队），慢的是 UIA，等它或先不带 uia。\n"
+        + "要看变化就连续 capture 几发再调 `diff`（默认比最近两发，也可按 _meta.runId 指定）；host 只留最近 " + SnapshotDiff.MaxRing + " 发，更早的比不了。\n"
         + "本工具抓到什么就报什么，不做任何掩码：结果里就是界面上的真实业务数据，写进文件、工单或对话外传之前由使用者自己摘。";
 
     private static readonly Tool Definition = new()
@@ -76,7 +77,7 @@ internal static class CaptureTool
     public static McpServerHandlers CreateHandlers() => new()
     {
         ListToolsHandler = (request, cancellationToken) =>
-            new ValueTask<ListToolsResult>(new ListToolsResult { Tools = [Definition, TargetsTool.Definition] }),
+            new ValueTask<ListToolsResult>(new ListToolsResult { Tools = [Definition, TargetsTool.Definition, DiffTool.Definition] }),
 
         CallToolHandler = (request, cancellationToken) =>
             new ValueTask<CallToolResult>(Dispatch(request?.Params)),
@@ -86,11 +87,16 @@ internal static class CaptureTool
     {
         if (request is null) return Fail("缺少请求");
         if (TargetsTool.Handles(request.Name)) return TargetsTool.Run(request.Arguments);
+        if (DiffTool.Handles(request.Name)) return DiffTool.Run(request.Arguments);
         return Run(request);
     }
 
     /// <summary>host 内互斥：一次只接一发 capture。</summary>
     private static int inFlight;
+
+    /// <summary>本 host 会话里的快照环，供 <c>diff</c> 用。不常驻是刻意的（一个目标一个 host、
+    /// 位数跟目标一致），所以环就是"这几发"，不是时间序列存储——上限 <see cref="SnapshotDiff.MaxRing"/> 发。</summary>
+    internal static readonly SnapshotDiff.Ring Ring = new();
 
     private static CallToolResult Run(CallToolRequestParams? request)
     {
@@ -130,6 +136,7 @@ internal static class CaptureTool
                 ReferrersOf = ReadString(request.Arguments, "referrers"),
                 RunId = runId,
             });
+            Ring.Push(r);   // 会话里的环只留最近几发，供 diff 用（位数与目标一致这件事在这里天然成立）
             Trace.Info(Trace.Mcp, "完成 elapsed={Ms}ms 结果已随 tools/call 返回（warnings={W}）",
                 r.Meta.ElapsedMs, r.Warnings.Count);
             return Ok(CaptureJson.Serialize(r));

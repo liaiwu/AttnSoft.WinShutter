@@ -45,6 +45,9 @@ internal static class Program
                 return 0;
             }
 
+            // watch 是"一条流上很多份文档"，与常规的一发一图分开走，别在这里混着判断
+            if (a.WatchSeconds > 0) return RunWatch(a);
+
             CaptureReport r = CaptureEngine.Capture(new CaptureOptions
             {
                 Pid = a.Pid,
@@ -86,6 +89,10 @@ internal static class Program
         "用法: WinShutter (--pid <n> | --name <进程名>) [选项]\n" +
         "      WinShutter --dump <crash.dmp> [--arch x86|x64]\n" +
         "      WinShutter --list [--list-all]   列出候选目标（pid/位数/是否 .NET/窗口标题/工作集），不碰进程\n" +
+        "      WinShutter --pid <n> --watch <秒> [--watch-count <发数>] [采集选项]   持续采样并逐拍报差\n" +
+        "  watch: 第一行是一份完整快照，之后每拍两行（一行快照、一行它与上一发之差）；\n" +
+        "         **整个 stdout 是 NDJSON（一行一份），要按行切，不能整份当单个 JSON 读**。--watch-count 到数就退，Ctrl+C 随时退。\n" +
+        "         差只比身份与计数（编辑器按 HWND、表按 fingerprint＋第一个归属句柄、窗体按 类型＋站点名＋标题），不比几何；线程数与栈文本本来就会飘，别拿它当回归判据。\n" +
         "  选项: --attach | --ui | --uia | --values | --referrers <类型名子串> | --dac <mscordacwks.dll>\n" +
         "        --referrers 反查引用链：把该类对象是从哪个 GC 根、经哪些字段挂住的报出来（比值层还重，只追前 5 个目标）\n" +
         "        --values 读编辑器控件的值与网格背后的数据表（值在托管堆上，界面上未进编辑态的格子本来就没有值可读）\n" +
@@ -179,6 +186,20 @@ internal static class Program
                 case "--ui": a.Ui = true; break;
                 case "--uia": a.Uia = true; break;
                 case "--values": a.Values = true; break;
+                case "--watch":
+                {
+                    string? v = Next();
+                    if (v is null || !int.TryParse(v, out int sec) || sec < 1) { err = "--watch 需要 ≥1 的秒数，例 --watch 2"; return false; }
+                    a.WatchSeconds = sec;
+                    break;
+                }
+                case "--watch-count":
+                {
+                    string? v = Next();
+                    if (v is null || !int.TryParse(v, out int n) || n < 1) { err = "--watch-count 需要 ≥1 的发数（省略就是无限跑，Ctrl+C 退）"; return false; }
+                    a.WatchCount = n;
+                    break;
+                }
                 case "--referrers":
                 {
                     string? v = Next();
@@ -214,8 +235,9 @@ internal static class Program
             // 参数收了、什么也没做，调用方以为生效了就把结果外发了。
             if (a.Pid > 0 || a.ProcessName is not null || a.DumpPath is not null)
             { err = "--list 不接受目标参数——它就是用来找目标的"; return false; }
-            if (a.Ui || a.Uia || a.Values || a.Attach || a.DacPath is not null || a.Arch is not null || a.ReferrersOf is not null)
-            { err = "--list 不接受 --ui/--uia/--values/--referrers/--attach/--dac/--arch（那是采集时的开关）"; return false; }
+            if (a.Ui || a.Uia || a.Values || a.Attach || a.DacPath is not null || a.Arch is not null || a.ReferrersOf is not null
+                || a.WatchSeconds > 0 || a.WatchCount > 0)
+            { err = "--list 不接受 --ui/--uia/--values/--referrers/--attach/--dac/--arch/--watch/--watch-count（那是采集时的开关）"; return false; }
             return true;
         }
 
@@ -226,7 +248,71 @@ internal static class Program
             err = "--pid、--name、--dump 三选一";
             return false;
         }
+        // watch 的三条互斥都按"收了参数却不做事"来判：调用方以为生效了，就会把没有差的一份当差发出去。
+        if (a.WatchSeconds == 0 && a.WatchCount > 0)
+        { err = "--watch-count 只在 --watch <秒> 下有意义"; return false; }
+        if (a.WatchSeconds > 0)
+        {
+            if (hasDump) { err = "--watch 只能盯活进程：dump 是离线的一份，没有「下一发」可比"; return false; }
+            if (a.ReferrersOf is not null)
+            { err = "--watch 不接受 --referrers：反查引用链要把所有 GC 根走一遍，比值层高一个量级，不该按秒跑"; return false; }
+        }
         return true;
+    }
+
+    /// <summary><c>--watch</c>：按秒采，每拍写「一份快照 ＋（从第二拍起）它与上一发之差」，一行一份。
+    /// 每发的 runId 由引擎自己给（结果里带着），日志那边只有进程号——watch 模式下别指望日志与某一发同号。
+    /// 采不动了就收场：目标还在跑时第一发就失败算这次跑失败（1），跑起来之后目标退了是正常结束（0）。</summary>
+    private static int RunWatch(Args a)
+    {
+        CancellationTokenSource stop = new();
+        Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
+
+        CaptureReport? prev = null;
+        for (int tick = 0; !stop.IsCancellationRequested; tick++)
+        {
+            CaptureReport r;
+            try
+            {
+                r = CaptureEngine.Capture(new CaptureOptions
+                {
+                    Pid = a.Pid, ProcessName = a.ProcessName, DacPath = a.DacPath, Arch = a.Arch,
+                    Attach = a.Attach, Ui = a.Ui, Uia = a.Uia, Values = a.Values, RunId = "",
+                });
+            }
+            catch (Exception e)
+            {
+                Trace.Error(Trace.Cli, "watch 第 {N} 拍采不到，到此为止：{Message}", tick + 1, e.Message);
+                return tick == 0 ? 1 : 0;
+            }
+
+            Console.Write(CaptureJson.Serialize(r, indented: false) + "\n");
+            if (prev is not null)
+                Console.Write(CaptureJson.SerializeDiff(SnapshotDiff.Compare(prev, r), indented: false) + "\n");
+            Trace.Info(Trace.Cli, "watch 第 {N} 拍 run={RunId} 用时 {Ms}ms", tick + 1, r.Meta.RunId, r.Meta.ElapsedMs);
+            // --name 只在第一拍解析一次，之后锁定那个 pid：每拍重新按名找，目标中途重启/同名另一个起来时
+            // 会把两个进程的数混进同一份差里，而且没人看得出来
+            if (a.ProcessName is not null && r.ProcessId > 0)
+            {
+                a.Pid = r.ProcessId;
+                a.ProcessName = null;
+                Trace.Info(Trace.Cli, "watch 锁定目标 pid={Pid}（按名解析只做一次）", r.ProcessId);
+            }
+            prev = r;
+
+            // 位数不匹配时每拍都只有句柄数与控件树，再等下去也拿不到托管那一层——直接以 4 收场
+            if (r.ArchitectureMatch == false)
+            {
+                Trace.Warn(Trace.Cli, "位数不匹配：托管那一层每一拍都会缺，watch 停止（退出码 4）");
+                return 4;
+            }
+            if (a.WatchCount > 0 && tick + 1 >= a.WatchCount) return 0;
+
+            // 用 long：--watch 给到 2147483 以上秒时 int 乘法会溢出成负的，循环就变成不睡、满速狂采
+            long ms = (long)a.WatchSeconds * 1000, slept = 0;
+            while (slept < ms && !stop.IsCancellationRequested) { Thread.Sleep(100); slept += 100; }
+        }
+        return 0;
     }
 
     private sealed class Args
@@ -243,6 +329,8 @@ internal static class Program
         public bool List;       // 发现模式：只列候选目标，不采集
         public bool ListAll;    // 连"无窗且非 .NET"的系统噪声一起列
         public bool Values;     // 值层：读编辑器控件的值与网格背后的数据表（多扫一遍托管堆）
+        public int WatchSeconds;   // --watch <秒>：>0 就进持续采样（stdout 变 NDJSON）
+        public int WatchCount;     // --watch-count <n>：采够 n 发退；0＝无限，Ctrl+C 收场
         public string? ReferrersOf;   // 反查引用链：按类型名子串，报"这些对象被谁挂住"（要把所有 GC 根走一遍）
         public bool LogJson;    // 运行日志走 JSONL（一行一事件），否则人类可读文本
         public string? LogFile; // 运行日志同时写文件（默认只 stderr）

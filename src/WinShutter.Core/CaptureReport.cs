@@ -90,6 +90,20 @@ public sealed class EditorInfo
     /// 拿它 <c>FindFirstDescendant</c> 就行。字段缺席＝没句柄，UIA 里没有它；空串在这里不会出现（空即缺席）。
     /// 全局唯不唯一看 <c>_meta.values.pathCheck</c>，不唯一时改用 <see cref="UiaPath"/> 整串。</summary>
     public string? AutomationId { get; set; }
+    /// <summary><b>这个编辑器绑的是数据源里的哪一列</b>：取 <c>DataBindings</c> 里
+    /// <see cref="BindingMember"/> 那条的 <c>BindingMemberInfo.BindingField</c>。绑定收在
+    /// <c>Control</c> 的 PropertyStore 属性袋里，两档都要解那个袋（2026-12-26 接通）：
+    /// modern 是 <c>&lt;Properties&gt; → Dictionary&lt;int,Value&gt; → _object</c>，4.8 是
+    /// <c>propertyStore → objEntries[] → Value1</c>。
+    /// <b>字段缺席有两种意思，靠 <c>_meta.values.bindingBagsUnread</c> 分辨</b>：那个计数为 0 时缺席＝
+    /// 这个控件确实没有 EditValue 绑定（手工赋值的编辑器就是这样）；计数不为 0 时缺席＝袋没解出来，
+    /// <b>不能读成"没绑"</b>。</summary>
+    public string? BindingMember { get; set; }
+    /// <summary>绑定的<b>原始路径</b>，即 <c>BindingMemberInfo.BindingPath</c>：数据源给的是 DataSet 时
+    /// 界面上常写 <c>Table.SP_NO</c>，这里就是 <c>Table</c>；直接给 DataTable 时是空串。
+    /// ⚠ 必须与 <see cref="BindingMember"/> 一起看——只报解析后的列名等于把"来自哪张表"说假了。
+    /// 空串与字段缺席不是一回事（前者＝确实没有路径段）。</summary>
+    public string? BindingPath { get; set; }
     public string ValueState { get; set; } = "";
     /// <summary>值的运行时类型名（装箱前的那一层）。</summary>
     public string? ValueType { get; set; }
@@ -296,6 +310,11 @@ public sealed class ValuesMeta
     public int EditorValuesUnsupported { get; set; }
     /// <summary>没有原生句柄的编辑器数——这些在 UIA／Win32 树里本来就不出现，配对配不上不是 bug。</summary>
     public int EditorsNoHandle { get; set; }
+    /// <summary><c>DataBindings</c> 那个属性袋<b>没解出来</b>的编辑器数（BCL 形状没见过）。
+    /// 它是 <see cref="EditorInfo.BindingMember"/> 能不能读的前提：<b>为 0 时"这个编辑器没有 bindingMember"
+    /// 才成立</b>；不为 0 时那些缺席的条目一律按"不知道有没有绑"读，同时会有一条 Warnings 与
+    /// <c>_meta.values.fields</c> 里对应槽位的 <c>["(未命中)"]</c> 互相印证。</summary>
+    public int BindingBagsUnread { get; set; }
     /// <summary>这次扫到的**数据控件**数：网格（DX GridControl、DataGridView）＋列表类
     /// （DX BaseListBoxControl、TreeList、WinForms 的 ListControl 家族与 ListView）。键名沿用 Grids 不改——
     /// 语义在 2026-12-25 变宽过一次，逐条是谁在 <see cref="GridNotes"/> 与 <see cref="TableInfo.Owners"/> 里都带着类型名。</summary>
@@ -493,6 +512,52 @@ public sealed class UiANode
     public string Rect { get; set; } = "";
     public int ChildCount { get; set; }
     public List<UiANode> Children { get; set; } = [];
+}
+
+/// <summary>两发快照之差：CLI 的 <c>--watch</c> 每拍出一份，MCP 的 <c>diff</c> 工具返回一份，
+/// <b>两个前端共用这一个形状</b>。<br/>
+/// 比的是身份与计数，<b>不比几何</b>：编辑器按 <c>Hwnd</c> 配，表按 <c>Fingerprint</c>＋第一个 <c>Owners[].Hwnd</c>
+/// 配（同名字段的两张表本来就分不开，见 <see cref="TableInfo.Fingerprint"/>），窗体按 类型＋站点名＋标题 配。
+/// ⚠ 两发之间目标本来就在变（线程数实测 5→9），所以这份差<b>不是回归判据</b>，只给人看趋势；
+/// 每段的条数都封顶（<see cref="EngineLimits.MaxDiffEntries"/> 级别），超了写进 <see cref="Truncated"/>，不静默截。</summary>
+public sealed class DiffReport
+{
+    public int SchemaVersion { get; set; } = CaptureJson.SchemaVersion;
+    public string Mode { get; set; } = "diff";
+    public string ProcessName { get; set; } = "";
+    /// <summary>比较的两发是谁（runId 与它们各自的用时）。</summary>
+    public DiffSide Prev { get; set; } = new();
+    public DiffSide Cur { get; set; } = new();
+    /// <summary>编辑器值变了：一条一个控件，<see cref="DiffEntry.Key"/> 是 <c>Hwnd</c>。</summary>
+    public List<DiffEntry> EditorValues { get; set; } = [];
+    /// <summary>表行数变了：<see cref="DiffEntry.Key"/> 是 <c>fingerprint@ownerHwnd</c>。</summary>
+    public List<DiffEntry> TableRowCounts { get; set; } = [];
+    /// <summary>各处计数变了（GDI/USER 句柄与峰值、窗体数、编辑器数、表数、节点数、关而未走的窗体数）。</summary>
+    public List<DiffEntry> Counters { get; set; } = [];
+    /// <summary>这一发才有的东西（编辑器／表／窗体），一条一句，只给身份与计数，不给编辑器值（表那条带行数）。</summary>
+    public List<string> Added { get; set; } = [];
+    public List<string> Removed { get; set; } = [];
+    public List<string> Truncated { get; set; } = [];
+}
+
+/// <summary>差分的一侧：拿 runId 认出是哪一发，用时便于看出"这一拍花了多久"。</summary>
+public sealed class DiffSide
+{
+    public string RunId { get; set; } = "";
+    public long ElapsedMs { get; set; }
+}
+
+/// <summary>差分里的一条变化。<see cref="Prev"/>／<see cref="Cur"/> 是<b>格式化后的文本</b>
+/// （值为真值时给文本；其余状态原样带状态名，如 <c>«null»</c>／<c>«unread»</c>／<c>«unsupported»</c>），
+/// 缺席不代表没读，读不出就写文本。</summary>
+public sealed class DiffEntry
+{
+    /// <summary>配对用的身份键，见 <see cref="DiffReport"/> 的说明。</summary>
+    public string Key { get; set; } = "";
+    /// <summary>给人认的标签：类型名＋站点名/路径，或表名。</summary>
+    public string Label { get; set; } = "";
+    public string? Prev { get; set; }
+    public string? Cur { get; set; }
 }
 
 /// <summary>Path 的拼接约定：以 '/' 分段；段内的 '/' 换成 '∕'，否则一条路径会被拆成两段、
