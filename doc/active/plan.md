@@ -209,10 +209,10 @@
 
 ## 下次会话交接
 > 覆盖重写。写于 2026-12-27 收工（`editors[].windowThread` 这一格落地并实测之后）：当时为真；动手前先 `git status --porcelain`、`git log --oneline -3`、`git log origin/main..HEAD --oneline` 现取，别信本文档。
-1. **仓库状态**：`values-gap-closeout` 在跑；**本轮（windowThread 这一格）只写到工作区、未提交**。工作树另有 3 个未跟踪文件等 Law 裁：`claude.md`、`doc/external-tools.md`、`doc/uia-walk-cost.md`（后两份与 `findings.md`〈三条采集路〉〈位数与框架〉内容重叠，入库要先定"哪一行归它"）。
+1. **仓库状态**：`values-gap-closeout` 在跑（提交与推送状态一律现取，本节不记——上一版在这里写"已推送"结果差一笔，这就是不记的理由）。工作树另有 3 个未跟踪文件等 Law 裁：`claude.md`、`doc/external-tools.md`、`doc/uia-walk-cost.md`（后两份与 `findings.md`〈三条采集路〉〈位数与框架〉内容重叠，入库要先定"哪一行归它"）。
 2. **Todo 49／1**：只剩 `uia-walk-subprocess`，触发线 dormant——别再为它建靶形（触发线①造过、造不出来，三发实录与复跑配方在 `progress.md`（续 9））。**#6 已收完**：`ui-portrait` 整份不做、只落 `editors[].windowThread`（D42），形状与那两个硬前提的落点见 `findings.md`〈控件的值〉最后那条。
 3. **现值**：9 工程／**12 产物、0 警告**；同构 **317/317、差集 0/0**；net10 靶 33/14/16·editors 7·`WithKey 15`·树 5+1+2==8·靶头 **⑲**（windowThread）；4.8 靶 ①–⑤ ＋ 期望段里那条 dump 闸门；`--watch` 的 30 s 等待上限**短于** ~120 s 自愈是有意的（别当 bug 改，D44 有注）。
 4. **新格子的读法红线**（进 README 与靶头了，别在结论里越过）：`windowThreadUnmatched` 非 0 时**别拿 `windowThread` 与 `threads[]` 互相印证**；dump 上这一格**整档缺席**（`notApplicable` 现在 4 项）；"借最近有句柄的祖先"那条分支**未验**（靶上不可达，D17 先例），谁要验得先造出"父有句柄、子没句柄"的形状。
-5. **待 Law 定夺**：**提交授权**（本轮与上一轮各有未推的笔，`git log origin/main..HEAD` 现取）。`--arch` 那句已按 D48 改完（dump 位数自读、`--arch` 可省的断言）。
+5. **待 Law 定夺的只剩一件**：那 3 个未跟踪文档要不要入库、哪一行归它（见第 1 条）。`--arch` 那句已按 D48 改完（dump 位数自读、`--arch` 降成可省的断言），不再是个待裁项。
 6. **复核补过的既有毛病**（2026-12-27）：`ValueReader` 里 `todo(claude): read-binding-member` 与 `ClrLayout` 里"袋里的 Name 这条没做"两条过期注释已清；net10 靶头排序简写改成十一级键；**dump 档 `TitleOf` 已加同一道闸**（不再拿快照里的句柄问 `GetWindowText`；见 `findings.md` dump 那条与 `progress.md` 续 12）；`Win32Ui.WindowThreadId` 加目标 pid 校验（句柄值已被回收给别的进程时当"问不出来"，不报别人家的 tid）。**"4.8 关掉不一定报得出标题"已查到机制**（`progress.md`（续 13）：窗口建起来时标题交出去、`WmCreate` 清空托管字段 ⇒ 带活句柄的窗体字段必空，活体只能问 `GetWindowText`；句柄销毁时按"不在 Dispose 链中"搬回，modern 搬回时读的是同一个空字段所以永远空壳）⇒ 现网 dump 上"当时活着的窗体没标题"是**预期**；只剩"泵未起时为何不搬回"那一格未证，别当已证因果。另两处口径残留注释（`ValueReader` 的 `PathOf` 与 `forms[].Text` 调用点没跟上 dump 只认托管字段）同轮补上。
 7. **不应继续做**：不擅自提交／推送；未经同意不打现网；不动 dormant 那条；不给 `diff`、画像加未裁的形状；**别把现场类名、私有协作件名、本机落点写进仓库**（PII 红线；写完带"现网"字样的段落，先扫一遍再交）。
