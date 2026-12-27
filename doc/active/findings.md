@@ -256,6 +256,8 @@
 - 共用的说明走 server instructions，不在每个工具描述里复述。
 
 ## 待决问题
-- （2026-12-27 已裁空；原三项与其余等裁项都落了决策，见 `plan.md`「已做决策」：袋里 key→值 对号＝D40 **做**、差分报 `pathCheck` 三数＝D35 **做**、`ui-portrait`＝D42 **暂排后**（开工主键用 HWND）；另 D36 off-screen 裁剪只做显式开关、D37 `--slow-uia` 收进靶、D38 互斥闸跟 worker 走、D39 dump 不开 `ignoreMismatch`、D41 计时归因提级 `Information`。）
+- （2026-12-27 已裁空；原三项与其余等裁项都落了决策，见 `plan.md`「已做决策」：袋里 key→值 对号＝D40 **做**、差分报 `pathCheck` 三数＝D35 **做**、`ui-portrait`＝D42 **整份不做、只留 `editors[].windowThread` 一格**（2026-12-27 二次改判，见下条那两个前提）；另 D36 off-screen 裁剪只做显式开关、D37 `--slow-uia` 收进靶、D38 互斥闸跟 worker 走、D39 dump 不开 `ignoreMismatch`、D41 计时归因提级 `Information`。）
 - （**2026-12-27 复核后挂着的四项也已全裁并落完**：①建了 `test/CtlTarget48/` 常驻 4.8 靶＝D46（产物 11→12；net48 产物打真 4.8 活进程就此可天天复跑，见〈位数与框架〉）；②CLI `--watch` 撞闸保持「等 ≤30 s 继续、等不到退 1」＝D44；③`SameCheck` 差分档不比元素级键＝D45（②③见〈两发之差〉）；④现网又扫了一发 `--referrers`，实证见〈反查引用链〉。另：值层排序键补成全序＝D43（现网抓到、靶抓不到，见〈值层〉）。）
-- **`entries` 那一档现网仍未撞上**（2026-12-27 又扫一屏还是没有）：要一个有未绑定原生 ListBox、或 `TreeListLookUpEdit` 展开后下拉宿主里那棵真 TreeList 的画面，得现场的人开——工具不驱动界面。判据照旧写死可证伪：`_meta.values.fields.entries` 给出 `["_entries"]` 或 `["entries"]` 才算过，只出 `["(未命中)"]` 不算。
+- **`editors[].windowThread`（D42 缩小后的唯一一片）开写前要先定两件事**——另一路的形状文档还没落：
+  - ⚠ **dump 档必须显式闸掉，不是"自然缺席"**：dump 里 `editors[].Hwnd` 是读得出的**真句柄数值**（2026-12-25 首跑 dump 实测；当年缺席的只有 `uiaPath`/`automationId`）。拿那个数值去问今天的系统，问到的是这台机器此刻恰好占着同一句柄值的某个窗口 ⇒ 会安静报回一个毫不相干的 tid。这一档要走 `notApplicable`，理由写进注释，别留成"看起来能用"。
+  - **tid 报得出、但在 `Threads[]` 里对不上**要有说法（线程已退出／非托管线程／`--attach` 下栈本就不全，而 attach 只在 net10 验过）。建议键照报 tid ＋ 一个自述计数"本发有几条 `windowThread` 在 `Threads[]` 里找不到"，否则"对不上"会被下游读成"数据一致"。

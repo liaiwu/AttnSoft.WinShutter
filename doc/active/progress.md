@@ -554,3 +554,8 @@ D37 进靶：`CtlTarget.exe --slow-uia [毫秒]`（默认 200、默认关、**�
 ### 留给下一步
 - 文档里凡写"`--arch` 可省"都带着"32 位目标要用同位数写手造 dump"这个前提；README、`test/README.md`、CLI 用法、MCP schema 与 `ServerInstructions`、`findings.md`〈位数与框架〉、块第 18/19 条都已同批改齐，别在任一处单独放宽。
 - `--attach` 仍只在 net10 跑过（这一路没碰）。
+
+### 顺带把两条挂账裁掉（Law 点头）
+- **`uia-walk-subprocess` → `dormant`**，触发线写死在 Todo 上：① 现网实录"worker 超时后仍不退出、host 必须重启才能继续采"；② 同一目标连续 2 次 UIA 超时后互斥闸一直关到重启。账已算清——省不了 provider 侧的单价，只买到"卡死也能杀"，而那种卡死目前没有现场证据。
+- **`ui-portrait` 整份不做，只留 `editors[].windowThread` 一格**（D42 二次改判）。**我那句"控件↔线程只能从栈里的窗口过程帧推断"被另一路纠正**：`GetWindowThreadProcessId(hwnd)` 一次跨进程调用就给出窗口归属线程的 OS tid，直接对上 `Threads[].OsThreadId`；`Hwnd==0` 的沿 `_parent` 链找第一个有句柄的祖先再问一次——那是系统自己的账，不是推断。**教训：断言"只能靠推断"之前，先问一句"系统自己有没有记这笔"。**
+- 开写前的两个前提已落进 `findings.md`〈待决问题〉：dump 档必须显式闸（dump 里 `Hwnd` 是真句柄数值，拿它问今天的系统会静默报错一个 tid），以及 tid 在 `Threads[]` 里对不上时要有自述计数。
