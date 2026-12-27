@@ -109,7 +109,11 @@ internal sealed class ClrLayout
         // DX 的 ListIEnumerable／ListIDictionary：本体懒物化，null 不等于空表
         [Slot.LazyList] = ["list", "_list"],
         [Slot.LazyArray] = ["array", "_array"],
-        [Slot.ListSize] = ["_size", "size"],
+        // 计数字段。**count 是 2026-12-27 补的**：4.8 的 `ListBox+ItemArray` 长这样
+        //   { int count; Entry[] entries; int version; }，计数在 count，而 entries 是**容量**数组。
+        //   原来只收 _size/size，这一步落空后就按 entries 数组长度报，于是未绑定的原生列表框被多报
+        //   （4.8 常驻靶 ⑤ 实测：真 30 条报成 256）。排在最后，是为了不惊动已有 _size/size 的那些档。
+        [Slot.ListSize] = ["_size", "size", "count"],
         // 父子链：4.8 是 parent，net10 是 _parent（两边都在活进程上实测过）。注意 WinForms 的 IsDisposed
         // 没有明面字段——它埋在 Control 的 state/BitVector32 里，位值随版本变，所以本工具不读它，
         // 只报「顶层窗体 + 有没有句柄 + 在不在界面树里」这三件站得住的事。

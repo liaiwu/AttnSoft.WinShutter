@@ -15,7 +15,7 @@ public sealed class CaptureReport
     public int TargetPtr { get; set; }
     public string ToolBitness => ToolIs64 ? "x64" : "x86";
     public string TargetBitness => TargetPtr switch { 8 => "x64", 4 => "x86", _ => "unknown" };
-    /// <summary>true=同位数，false=不匹配。null=目标位数没读到（dump 未给 arch 或探测失败），
+    /// <summary>true=同位数，false=不匹配。null=目标位数没读到（活目标问不出来，或 dump 的头里没有 SystemInfo 流），
     /// 与 <see cref="TargetBitness"/> 的 "unknown" 对齐——序列化时按 null 省略，不伪装成 true。</summary>
     public bool? ArchitectureMatch => TargetPtr == 0 ? null : (TargetPtr == 8) == ToolIs64;
     public int DeadThreadRecords { get; set; }

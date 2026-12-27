@@ -88,7 +88,9 @@ internal static class Program
 
     private const string Usage =
         "用法: WinShutter (--pid <n> | --name <进程名>) [选项]\n" +
-        "      WinShutter --dump <crash.dmp> [--arch x86|x64]\n" +
+        "      WinShutter --dump <crash.dmp> [--arch x86|x64]   位数一般从 dump 自己读，可以不给；\n" +
+        "             ⚠ 但那份头记的是**造 dump 那一侧**的视角：64 位写手给 32 位进程造的 dump 头里写 x64，这种读不动\n" +
+        "             （--arch 与 --dac 都救不回来，dac 照头校验），只能重造：dotnet run tools\\make-dump.cs -a x86 -- <pid> out.dmp\n" +
         "      WinShutter --list [--list-all]   列出候选目标（pid/位数/是否 .NET/窗口标题/工作集），不碰进程\n" +
         "      WinShutter --pid <n> --watch <秒> [--watch-count <发数>] [采集选项]   持续采样并逐拍报差\n" +
         "  watch: 第一行是一份完整快照，之后每拍两行（一行快照、一行它与上一发之差）；\n" +
@@ -259,6 +261,11 @@ internal static class Program
         { err = "--uia-trim-offscreen 只在 --uia 下有意义（它裁的就是 UIA 树的子树）"; return false; }
         if (a.UiaTrimOffscreen && hasDump)
         { err = "--uia-trim-offscreen 用不了：dump 模式没有 UIA 树（UIA 需要活进程）"; return false; }
+        // --arch / --attach 都是"只在一种目标形态下有意义"的开关：另一形态下收了不做事＝调用方以为生效了。
+        if (a.Arch is not null && !hasDump)
+        { err = "--arch 只在 --dump 下有意义（活目标的位数由工具自己问系统）"; return false; }
+        if (a.Attach && hasDump)
+        { err = "--attach 只对活进程有意义：dump 是离线静态快照，没有挂起一说"; return false; }
         // watch 的三条互斥都按"收了参数却不做事"来判：调用方以为生效了，就会把没有差的一份当差发出去。
         if (a.WatchSeconds == 0 && a.WatchCount > 0)
         { err = "--watch-count 只在 --watch <秒> 下有意义"; return false; }

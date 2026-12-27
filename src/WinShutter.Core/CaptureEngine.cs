@@ -50,19 +50,65 @@ public static class CaptureEngine
                 ProcessId = o.DumpPath is null ? o.Pid : 0,
                 ProcessName = ResolveName(o),
                 ToolIs64 = Environment.Is64BitProcess,
-                TargetPtr = Win32Ui.ResolveTargetPtr(o),
+                TargetPtr = o.DumpPath is null ? Win32Ui.ResolveTargetPtr(o) : 0,
                 Meta = new CaptureMeta { RunId = runId, Dac = o.DacPath ?? "auto" },
             };
+
+            // 建 DataTarget 分两处：dump 要先开文件才读得出位数，所以它在位数闸**之前**；活目标在闸之后。
+            // 两处之间用"dt 还是不是 null"接力——比再判一次 o.DumpPath 更实在：那条路走过必然有值，没值就是活目标那一路。
+            if (o.DumpPath is not null)
+            {
+                // dump 读不了是操作者可修正的错（路径写错／文件不是 minidump／没权限）：给一句话，别把 ClrMD 的
+                // 堆栈连本机源码路径甩出去（那是用户看见的第一眼，也是错误信息里最没用的部分）。
+                if (!System.IO.File.Exists(o.DumpPath))
+                    throw new TargetLookupException($"dump 文件不存在：{o.DumpPath}（--dump 要一个 minidump 文件的完整路径）");
+                try { dt = DataTarget.LoadDump(o.DumpPath); }
+                catch (Exception e)
+                {
+                    throw new TargetLookupException(
+                        $"读不了这份 dump（不是合法的 minidump、文件不完整，或没有读权限）：{e.GetType().Name}: {e.Message}");
+                }
+
+                // dump 的位数写在文件自己的 minidump 头（SystemInfo 流）里，ClrMD 直接给得出（2026-12-27 实测）
+                // ⇒ 绝大多数情况下 `--arch` 可以省。这一步走在位数闸**之前**：不然拿 32 位产物读 64 位 dump 会一路
+                //   走到 dac 才炸，报出来是 "Could not find matching DAC"——看着像缺 dac，其实是拿错产物。
+                // ⚠ **但 WoW64 的 dump 头里写的是宿主架构，不是进程架构**（本机实测：32 位 powershell 的 dump
+                //   读出来是 x64）。这种头会骗人，所以两者都给且不一致时**信 `--arch`**——调用方明确说出来时，
+                //   他知道的比头多；只把这一次冲突如实记一句，不静默。
+                int fromFile = DumpTargetPtr(dt);
+                int claimed = o.Arch switch { "x86" => 4, "x64" => 8, _ => 0 };
+                if (claimed != 0)
+                {
+                    if (fromFile != 0 && claimed != fromFile)
+                        Trace.Warn(r.Warnings, Trace.Core,
+                            $"按你给的 `--arch {o.Arch}` 走，不是按 dump 头：那份 dump 的头里写的是 {(fromFile == 8 ? "x64" : "x86")}" +
+                            "。⚠ 这只纠正本工具自己的位数闸与窗口树那层的位数口径——**dac 也是照 dump 头去校验的**，" +
+                            "所以如果这份 dump 是 64 位写手给 32 位进程造的（头里因此记成宿主架构），下面加载 dac 仍会报 " +
+                            "0x80131c30；那没救，得用同位数的写手重造（`dotnet run tools\\make-dump.cs -a x86 -- …`）。");
+                    r.TargetPtr = claimed;
+                }
+                else r.TargetPtr = fromFile;
+            }
+
             Trace.Info(Trace.Core, "目标 {Name} pid={Pid} 位数 工具={Tool}/目标={Target} 匹配={Match}",
                 r.ProcessName, r.ProcessId, r.ToolBitness, r.TargetBitness, r.ArchitectureMatch?.ToString() ?? "unknown");
 
-            // 位数这道闸在建 DataTarget 之前判：不匹配时 ClrMD 连读都起不来（抛 Mismatched architecture），
-            // 让它裸抛等于把整发采集打死。句柄数与两棵控件树走的是系统级 API、与位数无关，所以只跳过托管那层。
+            // 位数这道闸对活目标走在建 DataTarget 之前（不匹配时 ClrMD 连读都起不来，裸抛等于把整发采集打死），
+            // 对 dump 则只能走在 LoadDump 之后（位数得先从文件头读出来）。两边判据同一个：位数不同就只跳托管那层，
+            // 句柄数与两棵控件树照常交付（dump 侧那两样本就拿不到，见下面的 notApplicable）。
             if (r.ArchitectureMatch == false)
             {
                 CollectUiParts(o, r);
                 string m = $"位数不匹配：目标 {r.TargetBitness}、本工具 {r.ToolBitness}。ClrMD 要同位数才读得了托管层 → " +
                            $"用 dotnet publish -r win-{(r.TargetPtr == 8 ? "x64" : "x86")} --self-contained 出一份对应位数的产物再起一个。" +
+                           // dump 特有的那一句：位数是从头里读的，而 32 位进程的 dump 头记的是宿主架构——
+                           // 少了这句，拿 x86 产物来读会被指到"x64 产物"那条完全相反的路上去。
+                           (o.DumpPath is not null
+                                ? "⚠ 这是 dump：位数取自文件头，而**文件头记的是造这份 dump 的那一侧的视角**——" +
+                                  "64 位写手给 32 位进程造的 dump，头里就是 x64。所以先确认产物位数没选错；" +
+                                  "若这份 dump 其实来自 32 位进程，那它读不了（dac 也照头校验），只能用同位数的写手重造：" +
+                                  "`dotnet run tools\\make-dump.cs -a x86 -- <pid> <out.dmp>`。"
+                                : "") +
                            "本次只跳过了线程/栈与值层，句柄数与控件树照常输出。";
                 Trace.Warn(r.Warnings, Trace.Core, m);
                 Trace.Unread(r, Trace.Core, "clr.threads");
@@ -72,15 +118,16 @@ public static class CaptureEngine
             }
             if (o.DumpPath is not null && r.TargetPtr == 0)
             {
-                string m = "未能确定目标位数：dump 场景请用 --arch 指定，否则 ClrMD 可能加载错 dac。";
+                string m = "这份 dump 的头里读不出架构（没有标准 minidump 的 SystemInfo 流？）——只能由 `--arch x86|x64` 告诉本工具按哪份位数走。";
                 Trace.Warn(r.Warnings, Trace.Core, m);
             }
 
-            dt = o.DumpPath is not null
-                ? DataTarget.LoadDump(o.DumpPath)
-                : o.Attach
+            if (dt is null)
+            {
+                dt = o.Attach
                     ? DataTarget.AttachToProcess(o.Pid, suspend: false)
                     : DataTarget.CreateSnapshotAndAttach(o.Pid);
+            }
 
             CollectUiParts(o, r);
 
@@ -107,6 +154,8 @@ public static class CaptureEngine
             Trace.Info(Trace.Core, "runtime {Flavor} {Ver} → 读取档 {Profile}（dac={Dac}）",
                 first.Flavor, first.Version, r.Meta.ReadProfile, o.DacPath ?? "auto");
 
+            // dump 是离线静态快照：--attach 只对活进程有意义，混着给时不能把"没停住目标"这类警告打出去（Mode 已是 dump）。
+            bool attachLive = o.Attach && o.DumpPath is null;
             using ClrRuntime rt = o.DacPath is null
                 ? first.CreateRuntime()
                 : first.CreateRuntime(o.DacPath);   // 内网离线时手工指定 dac，避开符号服务器
@@ -166,7 +215,7 @@ public static class CaptureEngine
             if (lockCountUnknown)
             {
                 string m = "部分线程的 LockCount 取不出（ClrMD 给了 -1 哨兵），这些线程的输出里没有 LockCount 字段，别当成 0。" +
-                           (o.Attach ? " 另注意：attach 模式没停住目标，即使取到锁计数也高度不一致。" : "");
+                           (attachLive ? " 另注意：attach 模式没停住目标，即使取到锁计数也高度不一致。" : "");
                 Trace.Warn(r.Warnings, Trace.Core, m);
                 Trace.Unread(r, Trace.Core, "clr.lockCount");
             }
@@ -180,7 +229,7 @@ public static class CaptureEngine
             // 值层跟线程用同一份快照，所以不额外挂起目标；放在线程之后是因为它只读堆、不动栈。
             if (o.Values)
             {
-                if (o.Attach)
+                if (attachLive)
                 {
                     string m = "attach 模式没停住目标：值层读到的编辑器值与表格行可能前后不是同一刻，别拿来做逐格对账。";
                     Trace.Warn(r.Warnings, Trace.Core, m);
@@ -193,7 +242,7 @@ public static class CaptureEngine
             // 反查引用链要把所有 GC 根都走一遍，比值层还重，所以放最后，且只在显式给了类型名子串时才跑。
             if (!string.IsNullOrWhiteSpace(o.ReferrersOf))
             {
-                if (o.Attach)
+                if (attachLive)
                 {
                     string m = "attach 模式没停住目标：引用链的边可能在走的过程中被改写过，认不出来的边会带 edgeNote，" +
                                "别把「这条边没认出来」读成「这里没有引用」。";
@@ -229,7 +278,10 @@ public static class CaptureEngine
                     $"目标这份运行时是 {(targetRuntime ?? "没认出来（失败发生在枚举运行时之前，只能按下面的路径自己找）")}——要的就是这个构建的 dac。" +
                     @"Framework 4.x 的文件叫 mscordacwks.dll，本机在 C:\Windows\Microsoft.NET\Framework64\v4.0.30319\（x86 目标用 Framework\ 目录那份）；" +
                     "modern .NET 叫 mscordaccore.dll（按构建分文件的那份在 dotnet 目录下，形如 mscordaccore_amd64_amd64_<版本>.dll）。" +
-                    "手上有了就用 `--dac <路径>` 指过来；不给 --dac 时 ClrMD 自己上微软公共符号服务器找，内网机器到不了那条。");
+                    "手上有了就用 `--dac <路径>` 指过来；不给 --dac 时 ClrMD 自己上微软公共符号服务器找，内网机器到不了那条。" +
+                    "⚠ 若这份 dump 来自 32 位进程、却是**用 64 位写手造的**，头里记的是宿主架构，于是它按 x64 去找 dac：" +
+                    "这种情况 `--arch` 和 `--dac` 都救不回来（dac 也照头里的架构校验，硬指 x86 那份会报 0x80131c30），" +
+                    "只能用同位数的写手重造：`dotnet run tools\\make-dump.cs -a x86 -- <pid> <out.dmp>`。");
             throw;
         }
         finally
@@ -274,6 +326,26 @@ public static class CaptureEngine
 
     private static int CountUi(UiNode n) => n.Children.Sum(c => 1 + CountUi(c));
     private static int CountUia(UiANode n) => n.Children.Sum(c => 1 + CountUia(c));
+
+    /// <summary>dump 自己的位数：ClrMD 从 minidump 头的 SystemInfo 流读出来，放在 <c>DataReader.Architecture</c> 上
+    /// （本机 x64 的 4.8 dump 实测给 <c>Amd64</c>）。
+    /// ⚠ **这条流记的是"造这份 dump 的那一侧"的视角，不是被 dump 进程的视角**：用 64 位写手给 32 位进程造 dump，
+    ///   头里就是 x64（本机实测：32 位 powershell 的 dump 读回 x64，且 `--arch x86`、`--dac` 指 x86 那份都救不回来，
+    ///   因为 dac 也照这条流校验，报 0x80131c30）。⇒ 调用方显式给了 <c>--arch</c> 时以他为准（能纠正本工具的位数闸），
+    ///   但**别把这句话当成读得动的保证**——真要读 32 位进程的 dump，得用 <c>-a x86</c> 的同位数写手重造
+    ///   （见 <c>tools/make-dump.cs</c>）。读不出（非标准 minidump／这档枚举名没见过）返回 0，
+    /// 由调用方按 "unknown" 处理——**不要**在这里替它猜一个位数，猜错就是把整发采集带到别的档上去。
+    /// 按枚举名字比而不引那个类型：省一个跨两个目标框架的编译期依赖，代价是枚举加了新值时这里不会报错、只会退 0。</summary>
+    private static int DumpTargetPtr(DataTarget dt)
+    {
+        string arch = dt.DataReader.Architecture.ToString();
+        return arch switch
+        {
+            "X86" or "Arm" or "ARM" => 4,
+            "Amd64" or "X64" or "Arm64" or "ARM64" => 8,
+            _ => 0,
+        };
+    }
 
 
     /// <summary>按进程名解析到 pid 并回填 <see cref="CaptureOptions.Pid"/>。目标必须在改名/改 pid 前可确定：

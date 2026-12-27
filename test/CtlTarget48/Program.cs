@@ -11,6 +11,8 @@
 //      与 modern 的 `parent==_root` 不同档——这条错位 2026-12-26 在现网咬过一整批派生节点）。
 //   ④ 存值字段这一档（`fEditValue`）：编辑器判据就是"类型链上有它"，普通 BCL `TextBox` **没有**、
 //      所以不进 `editors`（这不是缺陷，是判据）；假类 `FakeEdit` 补上它才成编辑器——与 modern 靶同一手法。
+//   ⑤ 未绑定列表框的**条数**：4.8 的 `ListBox+ItemArray` 计数在 `count`、`entries` 是**容量**数组。
+//      这一格 2026-12-27 之前只能靠现网证据（真 3522 被报成 4096），现在靶上自己就能揭穿。
 //
 // 期望（跑法见 `test/README.md`；条数按下"实测"那几行核）：
 //   `fields.bagnamekey=["PropName"]`、`ctlbag=["propertyStore"]`、`bagobjentries=["objEntries"]`、
@@ -26,6 +28,11 @@
 //     `2026-12-27 08:30:00`（DateTime，按固定区域性解析写死）；没设 Name 那条的 UIA AutomationId 是**数字**
 //     （拿 HWND 顶的，`IsRealName=false`），不是"真名读错了"。
 //   树 1 棵：`TopLevelNodes 2`、节点账 `4 ＝ 堆上 3 ＋ 无主 0 ＋ 内部虚拟根 1`、`texts` 三条非空（空文本排最后）。
+//   未绑定的原生 ListBox（`listOwn`）：进 `unresolved[]`／`gridNotes` 的 objectList，**条数必须报 30**
+//     （130 条加进去、再删掉最前 100 条）。报出 256 就是没走 `ItemArray.count`、把 `entries` 的容量当了条数
+//     ——这一格 2026-12-27 在现网就是这么多报的，靶头是它唯一的常驻判据。
+//     另有两条不依赖 `count` 字段的交叉判据（同一发 `--values --ui --uia` 里核）：UIA 那个 `listOwn` 节点
+//     `ChildCount 31 ＝ 1 滚动条 ＋ 30 个 ListItem`（名字从 `行100` 到 `行129`），Win32 树里它是 `LISTBOX#5`。
 //   `forms` 4 条里三条 `Hwnd==0`（`closedButAliveTopForms=3`），**标题不是三条都能报**（2026-12-27 实测、两发逐字节等）：
 //     `关掉的窗·晚`（消息泵起来之后 Show/Close）**报得出**、`没显示过的窗` **报得出**、
 //     `关掉的窗·早`（泵起来之前就 Show/Close）**报不出**（字段已空 ⇒ 报成字段缺席，不报空串）。
@@ -68,7 +75,15 @@ TreeNode topA = tree.Nodes.Add("根一");
 topA.Nodes.Add("子一");
 tree.Nodes.Add("根二");
 
-form.Controls.AddRange(new Control[] { editNamed, editNamed2, editUnnamed, editSited, tree });
+// ⑤ 未绑定的原生 ListBox：条目不在数据源里，躺在 `itemsCollection`→`ListBox+ItemArray` 上。
+//   4.8 的 ItemArray 里计数字段叫 **count**、条目数组叫 **entries**，两者不是一回事（entries 是容量）。
+//   先加 130 条再删掉最前面 100 条，就是要让"容量 ≠ 条数"这一格**在靶上真存在**：只加 7 条时数组刚好是 7，
+//   按长度数和按 count 数报出来一样，靶就成了假靶。
+ListBox list = new() { Name = "listOwn", Location = new Point(12, 132), Size = new Size(180, 90) };
+for (int i = 0; i < 130; i++) list.Items.Add("行" + i.ToString(CultureInfo.InvariantCulture));
+for (int i = 0; i < 100; i++) list.Items.RemoveAt(0);
+
+form.Controls.AddRange(new Control[] { editNamed, editNamed2, editUnnamed, editSited, tree, list });
 
 // ② 三种"关掉的窗"：早关（消息泵起来之前 Show/Close）、晚关（泵跑起来之后由计时器关）、从没显示过。
 Form closedEarly = new() { Name = "formEarly", Text = "关掉的窗·早" };

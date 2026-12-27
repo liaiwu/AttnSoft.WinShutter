@@ -35,7 +35,9 @@ internal static class CaptureTool
         Title = "采一份进程快照",
         Description =
             "对目标进程采一份快照，返回单个 JSON（SchemaVersion 守契约，_meta 报这次读到了什么）。\n"
-            + "目标用 pid 或 name 给；离线崩溃转储用 dump 给，三者互斥；dump 场景位数只能由 arch 告知。"
+            + "目标用 pid 或 name 给；离线崩溃转储用 dump 给，三者互斥；dump 的位数一般由工具自己从文件头读，arch 可省。"
+            + "⚠ 但那份头记的是**造 dump 那一侧**的视角：64 位写手给 32 位进程造的 dump 头里写 x64，这种读不动"
+            + "（arch 与 dac 都救不回来），要用 `dotnet run tools\\make-dump.cs -a x86` 重造。"
             + "name 按进程名找活目标（可不带 .exe，大小写不敏感），同名多实例时先按是否 .NET 进程、再按有无可见主窗过滤，仍不唯一则报错要求改用 pid。\n"
             + "ui=Win32 窗口树（快、零打扰，含祖先链算出的真可见性）；uia=UIA 控件树（慢一个数量级，"
             + "多给控件真名 AutomationId、界面文字、菜单项与表格列头，节点带 NativeHwnd）。默认都不开。\n"
@@ -63,7 +65,7 @@ internal static class CaptureTool
         "pid":   { "type": "integer", "description": "活目标进程 pid。与 name、dump 三选一。" },
         "name":  { "type": "string",  "description": "活目标进程名（可不带 .exe，大小写不敏感）。与 pid、dump 三选一；同名多实例先按是否 .NET 进程、再按有无可见主窗过滤，仍不唯一则报错并要求改用 pid。" },
         "dump":  { "type": "string",  "description": "离线崩溃转储路径。与 pid、name 三选一；此模式下窗口树与句柄数给不了。" },
-        "arch":  { "type": "string", "enum": [ "x86", "x64" ], "description": "仅 dump 用：由调用方告知目标位数，不给则无法确定该加载哪份 dac。" },
+        "arch":  { "type": "string", "enum": [ "x86", "x64" ], "description": "仅 dump 用，一般**可省**：位数本工具自己从 dump 的头读（minidump 的 SystemInfo 流）。⚠ 那条流记的是**造这份 dump 的那一侧**的视角——64 位写手给 32 位进程造的 dump 头里写 x64；给了 arch 会以它为准并在结果里记一句不一致，但**救不动加载 dac 那一步**（dac 也照头校验），那种 dump 只能用同位数写手重造。活目标不要给。" },
         "dac":   { "type": "string",  "description": "手工指定 mscordacwks.dll，用于内网离线场景，避开公共符号服务器。" },
         "attach":  { "type": "boolean", "description": "true=不挂起附加（栈可能不全），false=默认的一致性快照。" },
         "ui":    { "type": "boolean", "description": "采 Win32 窗口树。" },
@@ -132,6 +134,12 @@ internal static class CaptureTool
             if (request.Arguments is not null)
                 foreach (string k in request.Arguments.Keys)
                     if (!AllowedArgs.Contains(k)) throw new ArgumentException($"未知参数: {k}");
+            // 与 CLI 同一纪律：只在一种目标形态下有意义的开关，在另一形态下收了不做事就得报错，不静默忽略。
+            bool hasDumpArg = !string.IsNullOrEmpty(ReadString(request.Arguments, "dump"));
+            if (ReadString(request.Arguments, "arch") is not null && !hasDumpArg)
+                throw new ArgumentException("arch 只在 dump 下有意义（活目标的位数由工具自己问系统）");
+            if (ReadBool(request.Arguments, "attach") && hasDumpArg)
+                throw new ArgumentException("attach 只对活进程有意义：dump 是离线静态快照，没有挂起一说");
 
             CaptureReport r = CaptureEngine.Capture(new CaptureOptions
             {

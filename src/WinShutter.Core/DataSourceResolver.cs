@@ -307,10 +307,12 @@ internal static class DataSourceResolver
     }
 
     /// <summary>数条数，四步按代价从低到高：①数组长度 ②集合自带的计数字段 ③往集合本体降一层再走①②
-    /// （ComboBox.ObjectCollection→_innerList(List&lt;Entry&gt;)._size、ListBox→_items(ItemArray)→_entries、
-    /// TreeListNodes→nodesCore._size、ListView._listViewItems._size、4.8 的 listItemsArray/entries 同理）
+    /// （ComboBox.ObjectCollection→_innerList(List&lt;Entry&gt;)._size、ListBox.ObjectCollection→ItemArray 的计数、
+    /// TreeListNodes→nodesCore._size、ListView._listViewItems._size）
     /// ④四步都不中才逐个元素数，**数到 MaxListElements 就停并按「≥」报**——旧写法在这里借了列上限（300），
     /// 于是 305 条的下拉框被报成 300 条；列上限管的是列，不该管条数。
+    /// ⚠ ②必须走在③之前、且候选名要收全：**降到条目数组后①只会看到容量**（4.8 的 ItemArray.entries 长度＝容量、
+    /// 计数在 count），少收一个名字就是把"256 个空位"报成"256 条"。
     /// 0 与读不出是两件事：①②③拿到 0 就是"确实是空"，只有四步全落空才返回 -1。</summary>
     private static (int Count, bool Exact) CountOf(ClrLayout lay, ClrObject list, int depth = 0)
     {

@@ -50,13 +50,11 @@ internal static class Win32Ui
     private const uint GR_GDIOBJECTS_PEAK = 2;
     private const uint GR_USEROBJECTS_PEAK = 4;
 
-    /// <summary>活目标的位数问操作系统（见 <see cref="ProcessProbe"/>，只要最小权利句柄），dump 只能由调用方告知
-    /// （ClrMD 4.x 的 DataTarget 不暴露该信息）。读不到返回 0，调用方按 "unknown" 处理。</summary>
+    /// <summary>**只对活目标**：位数问操作系统（见 <see cref="ProcessProbe"/>，只要最小权利句柄）。读不到返回 0，
+    /// 调用方按 "unknown" 处理。dump 不走这里——ClrMD 从 minidump 头就给了（<c>CaptureEngine.DumpTargetPtr</c>，
+    /// 2026-12-27 实测；旧口径"dump 只能由调用方告知、ClrMD 4.x 不暴露该信息"已被推翻）。</summary>
     public static int ResolveTargetPtr(CaptureOptions o)
     {
-        if (o.DumpPath is not null)
-            return o.Arch switch { "x86" => 4, "x64" => 8, _ => 0 };
-
         int? ptr = ProcessProbe.Bitness(o.Pid);
         if (ptr is null)
         {
