@@ -91,7 +91,8 @@ internal static class UiaWalker
                 if (prev.IsAlive)
                     throw new InvalidOperationException(
                         "上一发的 UIA 遍历仍在收手（超时返回后 worker 还没退出）：同一进程不叠第二发 UIA 遍历。" +
-                        "等它收手后再采；若是 provider 卡死，请重启前端进程。");
+                        "等它收手后再采就行——实测最狠的慢 provider 形状（每次 `WM_GETOBJECT` 睡 10 分钟）下 worker 也在" +
+                        "约 120 s 自己退出；**超过约 2 分钟还卡着**才去重启前端进程。");
                 Interlocked.CompareExchange(ref _activeWorker, null, prev);
             }
             worker.SetApartmentState(ApartmentState.STA);
@@ -112,7 +113,8 @@ internal static class UiaWalker
             {
                 Trace.Warn(r.Warnings, Trace.Uia, $"采集 UIA 树超时（>{EngineLimits.UiaTimeoutMs / 1000} s，目标 UI 线程可能没在响应），本次 UIA 树未输出；" +
                                "线程/栈与 Win32 结果不受影响。已发停止标志，worker 会在下一个节点边界收手" +
-                               "（**在途的那一次请求要等它自己回**，provider 卡死时仍然拦不住）。");
+                               "（**在途的那一次请求要等它自己回**：实测最狠的慢 provider 形状下 worker 约 120 s 才收手，" +
+                               "这期间新的 UIA 请求会被拒而不排队——**不用重启前端**，超过约 2 分钟仍不放行再考虑。）");
                 Trace.Unread(r, Trace.Uia, "uia.ui");
                 return;
             }
@@ -126,7 +128,8 @@ internal static class UiaWalker
                            "这棵树不完整，**没走到的那些窗口里没有控件，不等于界面上没有那些控件**。" +
                            $"已走 {pst.Nodes} 个节点、属性读取失败 {pst.Errors} 次；用时 {sw.ElapsedMilliseconds} ms。" +
                            "线程/栈与 Win32 结果不受影响。已发停止标志，worker 会在下一个节点边界收手" +
-                           "（**在途的那一次请求要等它自己回**，provider 卡死时仍然拦不住）。" +
+                           "（**在途的那一次请求要等它自己回**：实测最狠的慢 provider 形状下 worker 约 120 s 才收手，" +
+                           "这期间新的 UIA 请求会被拒而不排队——**不用重启前端**，超过约 2 分钟仍不放行再考虑。）" +
                            // 部分树上"节点少"有两个来源（没走到的窗口 ＋ 裁掉的子树），两句得出在一处，
                            // 否则使用者会把一个来源的账归到另一个头上。
                            TrimTail(o, pst.TrimmedSubtrees));

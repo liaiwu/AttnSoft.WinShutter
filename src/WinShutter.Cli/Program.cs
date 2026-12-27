@@ -346,8 +346,10 @@ internal static class Program
 
     /// <summary>采下一拍之前，先等前一发的 UIA worker 真收手（D38 那道闸在 CLI 同进程这条路上同样会拒绝叠第二发）。
     /// 慢靶实测两档：`--slow-uia 1500` 时 worker 1.4 s 就收手（等得到，第二拍照采）；`--slow-uia 5000` 时 30 s 都没退
-    /// ——在途那一次调用没回来就拦不住，这不是本刀能解决的事，所以等满就交回调用方按失败收场（退出码 1，
-    /// <b>不是</b>原来那个"目标退了"的 0）。没有 worker 在跑时这就是一次空判，普通目标的节奏一点不变。</summary>
+    /// ——那是 worker 自己的自愈点在 ~120 s（实测，见 `progress.md`（续 9）），而 30 s 上限是**有意的**：不让 watch
+    /// 陪着它空等两分钟，所以等满就交回调用方按失败收场（退出码 1，<b>不是</b>原来那个"目标退了"的 0）。
+    /// ⚠ 这两个数不一致是设计，不是漏：worker 会自愈，watch 只是不等它。没有 worker 在跑时这就是一次空判，
+    /// 普通目标的节奏一点不变。</summary>
     private const int DrainWaitMs = 30_000;
 
     private static bool WaitPreviousUiaDrain(int tick)
@@ -359,7 +361,9 @@ internal static class Program
         while (w.IsAlive && sw.ElapsedMilliseconds < DrainWaitMs) Thread.Sleep(200);
         if (w.IsAlive)
         {
-            Trace.Warn(Trace.Cli, "等满 {S} s 上一发的 UIA worker 仍没退出（provider 多半卡死）：这一拍不再试", DrainWaitMs / 1000);
+            Trace.Warn(Trace.Cli, "等满 {S} s 上一发的 UIA worker 仍没退出：这一拍不再试" +
+                      "（30 s 是本刀的等待上限，比 worker 的自愈时间短——实测最狠的慢 provider 形状约 120 s 才自退，" +
+                      "所以**下一拍很可能就放开了**，不必当成 provider 卡死）", DrainWaitMs / 1000);
             return false;
         }
         Trace.Info(Trace.Cli, "worker 已收手（等了 {Ms} ms），继续采第 {N} 拍", sw.ElapsedMilliseconds, tick + 1);

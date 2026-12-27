@@ -25,7 +25,8 @@ internal static class CaptureTool
         + "（dump 没有窗口树、没有句柄数），字段里的空串是\"取到了，确实是空\"。\n"
         + "快照会挂起目标几百毫秒，动生产进程前先取得现场同意。\n"
         + "一个 host 一次只接一发 capture：上一发没回来就直接拒（不排队），慢的是 UIA，等它或先不带 uia。\n"
-        + "UIA 超时返回后若 worker 还在收手，闸跟着 worker 走：它退出前新 capture 也直接拒（不排队）；provider 真卡死时需重启 host。\n"
+        + "UIA 超时返回后若 worker 还在收手，闸跟着 worker 走：它退出前新 capture 也直接拒（不排队）。"
+        + "实测最狠的慢 provider 形状下约 120 s 自动放闸，**不用重启 host**；超过约 2 分钟仍在拒才重启。\n"
         + "要看变化就连续 capture 几发再调 `diff`（默认比最近两发，也可按 _meta.runId 指定）；host 只留最近 " + SnapshotDiff.MaxRing + " 发，更早的比不了。\n"
         + "本工具抓到什么就报什么，不做任何掩码：结果里就是界面上的真实业务数据，写进文件、工单或对话外传之前由使用者自己摘。";
 
@@ -118,7 +119,8 @@ internal static class CaptureTool
                 : "上一发 capture 还没结束，这一发直接拒绝（host 内互斥）");
             return Fail(draining
                 ? "上一发 capture 已超时返回，但它的 UIA 遍历 worker 还在收手（未退出）：本 host 在它退出前不接受新发 capture，不排队。" +
-                  "等它收手后再试；若是 provider 真卡死了，这个 host 会一直拒收，请重启 host。"
+                  "等它收手后再试就行：实测最狠的慢 provider 形状（每次 `WM_GETOBJECT` 睡 10 分钟）下 worker 约 120 s 自己退出、闸自动放开，" +
+                  "**不用重启 host**；超过约 2 分钟还在拒才重启。"
                 : "上一发 capture 还在跑：本 host 一次只接一发，不排队。等它返回再发，或者先别带 uia——" +
                   "UIA 慢的时候两发叠在同一个目标上会把界面压死，结果也对不上是哪个时刻的。");
         }
@@ -180,8 +182,9 @@ internal static class CaptureTool
 
     /// <summary>采完/异常后怎么放闸（D38）：没有仍在收手的 UIA worker 就立刻放；有就把闸交给它——
     /// 主线程此时**不放**（置 2），后台等它 <see cref="Thread.Join()"/> 到真退出再放。那个 worker 可能还要
-    /// 几十毫秒、也可能永远卡在 provider 里：前者下一发稍等就通，后者 host 从此拒收直到重启——两样都比
-    /// 悄悄放行后两发叠在同一个 UI 线程上安全。</summary>
+    /// 几十毫秒，也可能要等到在途那次调用自己回来——实测最狠的慢 provider 形状（每次 `WM_GETOBJECT` 睡 10 分钟）
+    /// 下是 **约 120 s** 后 worker 自退、闸自动放开，host **不需要重启**（"从此拒收直到重启"是 2026-12-27 之前的写法，
+    /// 见 `progress.md`（续 9））。两样都比悄悄放行后两发叠在同一个 UI 线程上安全。</summary>
     private static void ReleaseOrHoldForWorker()
     {
         Thread? w = CaptureEngine.ActiveUiaWorker;
