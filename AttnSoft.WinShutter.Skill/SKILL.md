@@ -1,6 +1,6 @@
 ---
 name: winshutter
-description: "用 WinShutter 从进程外部透视运行中的 .NET 桌面程序（WinForms / DevExpress）：托管线程与完整调用栈、每线程锁计数、未处理异常、GDI/USER 句柄压力及其峰值、Win32 窗口树与 UIA 控件树、编辑器控件的托管值与绑定的数据列、网格背后的数据表、原生 TreeView 节点账、反查引用链（判\"窗口关了却不释放\"是持有还是等回收）、崩溃转储离线读取、x86/x64 位数 launcher、两发快照差分成 NDJSON。CLI 与 MCP host 两个前端共用同一份 Core 与同一份 JSON 契约。触发关键词：WinShutter / 卡死 / 点了没反应 / 越用越慢 / 窗口关了内存不降 / 关了还活着 / 进程透视 / 托管线程栈 / UIA 控件树 / 取控件的值 / 绑定哪一列 / 网格数据源 / 引用链 / dump / --watch / MCP capture"
+description: "用 WinShutter 从进程外部透视运行中的 .NET 桌面程序（WinForms / DevExpress），输出机器可读 JSON：线程栈、锁计数、未处理异常、GDI/USER 句柄峰值、Win32/UIA 控件树、编辑器值与绑定列、网格数据表、原生 TreeView、GC 引用链、崩溃转储离线读取、两发快照差分，CLI 与 MCP host 共用同一份 Core。触发：WinShutter；卡死、点了没反应、越用越慢、窗口关了内存不降/关了还活着；线程栈、控件树、控件值、网格数据、引用链；读 dump；x86/x64 位数不匹配。"
 agent_created: true
 ---
 
@@ -11,7 +11,7 @@ agent_created: true
 - **不是调试器**：不下断点、不单步、不写目标内存；除按快门那一瞬（快照模式挂起几十~几百 ms）外不动目标。
 - **不做掩码**：抓到的就是界面上的真实内容（用户名、账号、单据号、金额）。红线在"把结果写进文件／工单／对话"那一刻，由使用者自己摘要。
 
-## 工具在哪（随技能附带，先认清再动手）
+## 工具在哪（先认清再动手）
 
 三份可执行件都在 `scripts/`（64 位 Windows；exe 别单独拷走，同目录那堆 dll 是必需的）：
 
@@ -22,14 +22,15 @@ agent_created: true
 | `scripts/mcp/WinShutter.Mcp.exe` | MCP host（stdio，.NET 10 档） |
 
 > **`scripts/` 里的 exe 不在 git 里**（`.gitignore` 把 `AttnSoft.WinShutter.Skill/scripts/` 整包挡住——18 MB 二进制不进公开仓库）。
-> 新克隆的机器自己出一次：仓库根 `dotnet build -c Release`，再把三个输出目录**整目录**拷进来——
-> `src/WinShutter.Cli/bin/Release/net10.0-windows` → `scripts/cli/`、`src/WinShutter.Cli/bin/Release/net48` → `scripts/cli-net48/`、
+> 新克隆的机器自己出一次：仓库根 `dotnet build -c Release`，把三个输出目录**整目录**拷进来：
+> `src/WinShutter.Cli/bin/Release/net10.0-windows` → `scripts/cli/`、
+> `src/WinShutter.Cli/bin/Release/net48` → `scripts/cli-net48/`、
 > `src/WinShutter.Mcp/bin/Release/net10.0-windows` → `scripts/mcp/`。
-> ⚠ **别只拷 `*.exe`**：net10 那两份要连 `*.runtimeconfig.json`／`*.deps.json` 一起带（少了起不来，退 131）；
-> net48 那份要带 `WinShutter.exe.config`（bindingRedirect 在里面——少了它 `--help` 照样过，一跑 `--list` 就 CLR 异常）。
-> `.pdb` 不要带（里面是编译机的源码路径）。要"丢过去就能跑、还能读 32 位目标"的那套，用 `tools\publish-both.cmd` 出 `publish\`。
+> ⚠ **别只拷 `*.exe`**：net10 两份必须带 `*.runtimeconfig.json`／`*.deps.json`（少了起不来，退 131）；
+> net48 那份必须带 `WinShutter.exe.config`（bindingRedirect 在里面——少了它 `--help` 照样过，一跑 `--list` 就 CLR 异常）。
+> `.pdb` 不要带（里面是编译机的源码路径）。要"丢过去就能跑、还能读 32 位目标"，用 `tools\publish-both.cmd` 出 `publish\`。
 
-下文命令里的 `WinShutter` 就指 `scripts/cli/WinShutter.exe`（或 net48 那份）。⚠ 两份 CLI 在 64 位 Windows 上都是 64 位进程 ⇒ **读不了 32 位目标**（退出码 4）；要读 x86 目标得用仓库 `tools\publish-both.cmd` 出的 `publish\`（自选位数的 launcher ＋ x86／x64 两份自包含产物）——本技能没带 x86 那份。
+下文命令里的 `WinShutter` 就指 `scripts/cli/WinShutter.exe`（或 net48 那份）。⚠ 两份 CLI 在 64 位 Windows 上都是 64 位进程 ⇒ **读不了 32 位目标**（退出码 4）；本技能没带 x86 产物，要读 x86 目标用仓库 `tools\publish-both.cmd` 出的 `publish\`（位数 launcher ＋ `x86\`／`x64\` 两份自包含产物；launcher 只看目标位数再原样转发参数与输出，现场只记一个名字）。
 
 ## 第一步：定住目标，别先猜 pid
 
@@ -40,8 +41,8 @@ WinShutter --name MyApp --ui      # 可不带 .exe；同名多实例先按"是�
 
 两堵常见的墙，先过掉再谈结果：
 
-- **位数**：透视 .NET 进程的工具位数必须与目标一致（x64 读不了 x86；自带的 64 位产物打 32 位目标直接退 4）。要双位数就跑仓库里的 `tools\publish-both.cmd` 出 `publish\`＝位数 launcher ＋ `x86\`／`x64\`，launcher 只看目标位数再原样转发参数与输出，现场只记一个名字。
-- **完整性级别**：目标以管理员运行而工具不是 ⇒ 连模块都枚举不了，`--list` 的 `Targets[]` 里它那条的 `Managed` 会**缺席**（缺席＝读不到，不是"不是 .NET"；`Bitness`／`WorkingSetMb` 同理），capture 直接报拒绝访问。用管理员身份再起一个。
+- **位数**：工具位数必须与目标一致；`--list` 的 `Bitness` 先看一眼。x64 读不了 x86，双位数用 `tools\publish-both.cmd` 出的 `publish\` 那一套。
+- **完整性级别**：目标以管理员运行而工具不是 ⇒ 连模块都枚举不了，capture 直接报拒绝访问。`--list` 里它那条的 `Managed` 会**缺席**（缺席＝读不到，不是"不是 .NET"；`Bitness`／`WorkingSetMb` 同理）。用管理员身份再起一个。
 
 ## 常用五发
 
@@ -53,21 +54,20 @@ WinShutter --dump crash.dmp --values                       # 离线读崩溃转�
 WinShutter --pid 12345 --values --watch 2 --watch-count 5  # 持续采样并逐拍报差（stdout 变 NDJSON）
 ```
 
-`stdout` 只有一份结果 JSON，日志一律 `stderr`（`--log-file <path>` 可另落），**绝不混**；`--quiet` / `--verbose` / `--log-json`（JSONL）。
+`stdout` 只有一份结果 JSON，日志一律 `stderr`（`--log-file <path>` 可另落），**绝不混**；`--quiet`／`--verbose`／`--log-json`（JSONL）。
 
 退出码：`0` 成功 ｜ `2` 参数错 ｜ `1` 采集失败 ｜ `4` 位数不匹配（结果里没有线程/栈，只有句柄数与控件树）。
 
 ## 读结果的第一条规矩：键是 PascalCase
 
-结果里的键**除顶层 `_meta` 外全部是 PascalCase**：`Threads`、`Editors`、`Tables`、`Warnings`、`_meta.Values`、`_meta.Values.EditorsNoHandle`、`_meta.RunId`。
-仓库文档里写成 `editors[]`、`_meta.values.fields` 那种 camelCase **只是行文**——照它去取 JSON 会取到空，而"取到空"最容易被读成"这里没有"。
+结果里的键**除顶层 `_meta` 外全部是 PascalCase**：`Threads`、`Editors`、`Tables`、`Warnings`、`_meta.Values`、`_meta.Values.EditorsNoHandle`、`_meta.RunId`。仓库文档里写成 `editors[]`、`_meta.values.fields` 那种 camelCase **只是行文**——照它去取 JSON 会取到空，而"取到空"最容易被读成"这里没有"。
 
 ```python
 r = json.load(...)
 r["Editors"], r["_meta"]["Values"]["TreeViews"], r["_meta"].get("Unread", [])
 ```
 
-`_meta` 整块回答的是**这次到底读到了什么、没读到什么**（`Unread`／`NotApplicable`／各子系统耗时与计数／`Fields` 字段档命中回显），先看它再看数据根。⚠ 唯一例外：清单里那些**值**（`Kind`、`ValueState` 的内容，如 `"Kind": "nullListSource"`）是 lowerCamel，别按键名规矩去猜。
+先看 `_meta` 再看数据根：它回答**这次到底读到了什么、没读到什么**（`Unread`／`NotApplicable`／各子系统耗时与计数／`Fields` 字段档命中回显）。⚠ 唯一例外：清单里的**值**（如 `"Kind": "nullListSource"`）是 lowerCamel，别按键名规矩去猜。
 
 ## 四态读法：缺席 ≠ 空 ≠ 0
 
@@ -83,17 +83,17 @@ r["Editors"], r["_meta"]["Values"]["TreeViews"], r["_meta"].get("Unread", [])
 逐条要命的分辨键：
 
 - **`ValueState` 五档**：`value`／`null`／`dbnull`／`unsupported`（这一档不会解它的类型）／`unread`（读取出错）。**别把"没读到"读成"空"**。
-- **`BindingMember` 缺席**有两种意思：`_meta.Values.BindingBagsUnread == 0` 时才读作"这个编辑器确实没绑"；不为 0 时那些缺席一律按"不知道有没有绑"读。旁边的 `BindingPath` 是原始路径的表段（数据源给 DataSet 时界面常写 `Table.SP_NO`，这里就是 `Table`）——**两个必须一起看**，只报列名等于把来源说假。
-- **`GridNotes` 的每种假空都有名字**：`nullListSource`／`lazyList`／`typeSource`／`objectList`，兜底两种 `unresolved`／`tableNotScanned`。**没有一种代表"这表没行"**。结构化那一份在 `_meta.Values.Unresolved[]`（`Type`／`SiteName`／`Hwnd`／`Path`／`UiaPath`／`AutomationId`／`Kind`／`Via`／`Note`），`GridNotes` 是它的文本视图。判据：`GridsUnresolved == len(Unresolved) == len(GridNotes)`。
-- **`RootsSwept=false` 时，"某个对象没报出引用链"这句话不成立**（超时／中途失败／每个目标都已取满链三种情形都会让它 false）。`Paths[].Hops[]` **只列对象之间的边**，根直接拿着目标时它是**合法的 0 跳**；根的身份看 `RootKind`／`RootType`／`RootAddress`（那是根自己的地址：栈槽、句柄表项，不是对象地址）。走深度优先、**不保证最短**，已按跳数升序，只看第一条。取目标名额有限时按 本体 → 嵌套（`IsNested`）→ 编译器生成 排，所以判"某某窗体被扣住"只认 `IsNested=false` 那几条。
-- **`ClosedButAliveTopForms` 不等于"泄漏了几个窗体"**：它只说"此刻没有原生句柄"——关掉后 Dispose 掉 与 从没 Show 过 在堆上分不出。而且它**按全量数、不受截断影响**（`Forms` 清单只报 60 条时它可能仍是 69，两个数不该互相对）。坐实"关了没走掉"要配 `--referrers`。
-- **原生树另走一根 `_meta.Values.TreeViews[]`**（节点不是表，不进 `Tables`／`Unresolved`，不计入 `GridsFound`）。判据等式：各棵树 `NodesOnHeap` 之和 ＋ `TreeNodesUnowned` ＋ `TreeNodesInternal` ＝ `TreeNodesSeen`。`NodesOnHeap` 只是**下限**（`VirtualMode` 与没 Databind 的绑定层压根没有节点实例）；`NodeTypes` 是按类型记的账，专治"归进来的不是同一批节点"。"确实没有节点"是空集合，"text 这一档没认出来"才是字段缺席。
-- **`WindowThread`（窗口归属线程，OS 线程号，对上 `Threads[].OsThreadId`）**说的是"谁创建了这条窗口"，**不是**"此刻谁在为它服务"。三条读法红线：`_meta.Values.WindowThreadUnmatched` **非 0 时别拿它与 `Threads[]` 互相印证**；`WindowThreadViaAncestor` 告诉你有几条是自己没句柄、**借最近有句柄的祖先**问来的；**dump 上这一格整档缺席**（见下节）。
-- **回溯键有两条**：人读的 `Path`（`顶层窗体标题/容器/本控件/`，走托管 `_parent` 链）与机走的 `UiaPath`／`AutomationId`（UIA 树算，以后的点击/改值按它定位）。**两条只管逻辑归属，不管几何**（谁挨着谁看 `Rect`）；工具不拿这两条互校。纯数字的 `AutomationId` **不是真名**（WinForms 拿 HWND 顶的，跨启动就变，已标 `IsRealName=false`）。唯一性看 `_meta.Values.PathCheck` 的 `DuplicatePaths`／`DuplicateIds`；覆盖率看 `WithKey == Anchored + ViaHandle`，等式 `Anchored + ViaHandle + HandleFailed + NoHandle == ValueItems` 与 `NotInUia == ViaHandle + HandleFailed`（`HandleTimeout=true` 时 `ViaHandle` 只是下限：补键预算用完、剩下的没补）。
+- **绑定看两格**：`BindingMember` 缺席时，只有 `_meta.Values.BindingBagsUnread == 0` 才读作"确实没绑"，不为 0 一律按"不知道"。`BindingPath` 是原始路径的表段（数据源是 DataSet 时界面常写 `Table.SP_NO`，这里就是 `Table`）——**两个一起看**，只报列名等于把来源说假。
+- **`GridNotes` 的假空都有名字**：`nullListSource`／`lazyList`／`typeSource`／`objectList`，兜底 `unresolved`／`tableNotScanned`——**没有一种代表"这表没行"**。结构化那份在 `_meta.Values.Unresolved[]`（`Type`／`SiteName`／`Hwnd`／`Path`／`UiaPath`／`AutomationId`／`Kind`／`Via`／`Note`），`GridNotes` 是它的文本视图。判据：`GridsUnresolved == len(Unresolved) == len(GridNotes)`。
+- **引用链先看 `RootsSwept`**：为 `false` 时"某个对象没报出引用链"这句话不成立（超时／中途失败／每个目标都已取满链三种情形都会让它 false）。`Paths[].Hops[]` **只列对象之间的边**，根直接拿着目标时是**合法的 0 跳**；根身份看 `RootKind`／`RootType`／`RootAddress`（根自己的地址：栈槽、句柄表项，不是对象地址）。深度优先、**不保证最短**，已按跳数升序，只看第一条。名额有限时按 本体 → 嵌套（`IsNested`）→ 编译器生成 排，判"某某窗体被扣住"只认 `IsNested=false` 那几条。
+- **`ClosedButAliveTopForms` 不是"泄漏了几个窗体"**：它只说"此刻没有原生句柄"——关掉后 Dispose 与从没 Show 过在堆上分不出。而且**按全量数、不受截断影响**（`Forms` 只报 60 条时它可能仍是 69，两个数不该互相对）。坐实"关了没走掉"要配 `--referrers`。
+- **原生树走单独的 `_meta.Values.TreeViews[]`**（节点不是表，不进 `Tables`／`Unresolved`，不计入 `GridsFound`）。判据等式：各棵树 `NodesOnHeap` 之和 ＋ `TreeNodesUnowned` ＋ `TreeNodesInternal` ＝ `TreeNodesSeen`。`NodesOnHeap` 只是**下限**（`VirtualMode` 与没 Databind 的绑定层压根没有节点实例）；`NodeTypes` 按类型记账，专治"归进来的不是同一批节点"。"确实没有节点"是空集合，"text 这档没认出来"才是字段缺席。
+- **`WindowThread`**（窗口归属线程，OS 线程号，对上 `Threads[].OsThreadId`）说的是"谁创建了这条窗口"，**不是**"此刻谁在为它服务"。三条红线：`_meta.Values.WindowThreadUnmatched` **非 0 时别拿它与 `Threads[]` 互证**；`WindowThreadViaAncestor` 表示这条是**借最近有句柄的祖先**问来的；**dump 上整档缺席**（见下节）。
+- **回溯键两条**：人读的 `Path`（`顶层窗体标题/容器/本控件/`，走托管 `_parent` 链）与机走的 `UiaPath`／`AutomationId`（UIA 树算，以后的点击/改值按它定位）。**两条只管逻辑归属，不管几何**（谁挨着谁看 `Rect`），工具不拿这两条互校。纯数字的 `AutomationId` **不是真名**（WinForms 拿 HWND 顶的，跨启动就变，已标 `IsRealName=false`）。唯一性看 `_meta.Values.PathCheck` 的 `DuplicatePaths`／`DuplicateIds`；覆盖率：`WithKey == Anchored + ViaHandle`，等式 `Anchored + ViaHandle + HandleFailed + NoHandle == ValueItems` 与 `NotInUia == ViaHandle + HandleFailed`（`HandleTimeout=true` 时 `ViaHandle` 只是下限：补键预算用完、剩下的没补）。
 
 ## dump（离线转储）能读什么、不能读什么
 
-同一套值层从 dump 里出得来，但**凡是要问"今天的操作系统"的读数一律缺席**——dump 里的句柄值是**当年那份快照的数值**，同一数值今天可能已被回收给别的窗口，拿它去问会安静地报回一个毫不相干却长得完全正常的结果。已定死的三格：
+同一套值层从 dump 里出得来，但**凡是要问"今天的操作系统"的读数一律缺席**——dump 里的句柄值是**当年那份快照的数值**，同一数值今天可能已被回收给别的窗口，拿它去问会安静地报回一个毫不相干却长得完全正常的结果。已定死四格：
 
 - `UiaPath`／`AutomationId`／`PathCheck` 缺席（UIA 派生），`_meta.Unread` 记 `values.pathCheck`。
 - `Editors[].WindowThread` 整档缺席，`_meta.NotApplicable` 点名 `values.windowThread`，两个自述计数也缺席（**写 0 会被读成"全对上"**）。
@@ -112,10 +112,10 @@ stdio server（本技能里就是 `scripts/mcp/WinShutter.Mcp.exe`），三个�
 | `capture` | `pid` \| `name` \| `dump`、`arch`、`dac`、`attach`、`ui`、`uia`、`trimOffscreen`、`values`、`referrers` | 采一份快照，返回与 CLI **同形**的单个 JSON |
 | `diff` | `prev`、`cur` | 比会话里**已经采过**的两发，**不再打扰目标**；不给参数＝比最近两发 |
 
-- 不常驻：每个目标起一个 host、位数与目标一致，会话结束退。会话内多次快照与 `diff` 在进程内做，**环只留最近 10 发**，被挤出的比不了（这时它会把现在有哪几发摊出来）。
-- 两前端的差由同一份比较器出（在 Core），交出去的差逐字段同形；键路径同构由仓库里的 `test/SameCheck/` 钉着。
+- 不常驻：每个目标起一个 host、位数与目标一致，会话结束退。多次快照与 `diff` 在进程内做，环只留最近 10 发，被挤出的比不了（这时它会把现在有哪几发摊出来）。
+- 两前端的差由 Core 里同一份比较器出，逐字段同形；键路径同构由 `test/SameCheck/` 钉着。
 - **`diff` 的文档**：`DiffReport` 是**独立文档、不进 `CaptureReport`**，`Mode = "diff"`，两侧身份在 `Prev`／`Cur`，内容在 `EditorValues`／`TableRowCounts`／`Counters`／`Added`／`Removed`／`Truncated`。
-- **UIA 超时后的行为**：worker 在节点边界自己收手（实测最狠的慢 provider 形状下总寿命约 120 s），这期间新的 `capture` 被**拒而不排队**，`isError` 里会说清"上一发 UIA 遍历还在收手"。**不用重启前端**；超过约 2 分钟仍不放行再考虑重启。
+- **UIA 超时**：worker 在节点边界自己收手（实测最狠的慢 provider 形状下总寿命约 120 s），这期间新的 `capture` 被**拒而不排队**，`isError` 里会说清"上一发 UIA 遍历还在收手"。**不用重启前端**；超过约 2 分钟仍不放行再考虑重启。
 
 ## 已知的坑（读错比读不到更贵）
 
